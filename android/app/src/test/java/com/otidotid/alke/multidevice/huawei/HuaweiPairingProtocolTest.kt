@@ -112,6 +112,29 @@ class HuaweiPairingProtocolTest {
         assertTrue("connect status" !in watch.events)
     }
 
+    @Test fun explicitRecoveryAcknowledgesOnlyAuthenticatedWatchYes() {
+        val watch=Watch().apply { differentAccount=true; accountSelection=0 }
+        watch.open().use { link ->
+            assertThrows(HuaweiAccountResetAcknowledged::class.java) {
+                protocol(link).authenticate(IDENTITY,MODEL,null,false,true,{},
+                    { error("Reset must not promote old credential") },allowAccountReset=true)
+            }
+        }
+        assertEquals("account reset ACK",watch.events.last())
+        assertTrue("connect status" !in watch.events)
+    }
+
+    @Test fun watchBackDoesNotSendResetAck() {
+        val watch=Watch().apply { differentAccount=true; accountSelection=1 }
+        watch.open().use { link ->
+            assertThrows(HuaweiAccountResetDeclined::class.java) {
+                protocol(link).authenticate(IDENTITY,MODEL,null,false,true,{},
+                    { error("Declined reset must not promote credential") },allowAccountReset=true)
+            }
+        }
+        assertTrue("account reset ACK" !in watch.events)
+    }
+
     @Test fun optionalConnectTimeoutAndLateSetupReplyDoNotAbortAuthentication() {
         val watch = Watch().apply {
             silentConnectStatus = true
@@ -267,6 +290,7 @@ class HuaweiPairingProtocolTest {
         var silentBattery = false
         var unconfirmedConnect = false
         var differentAccount = false
+        var accountSelection: Int? = null
         var silentConnectStatus = false
         var lateSetupReply = false
         var plainFitness = false
@@ -296,10 +320,21 @@ class HuaweiPairingProtocolTest {
                 val command = unsigned(frame[5])
                 val body = frame.copyOfRange(6, frame.size - 2)
                 reply = if (service == 0x1a) {
-                    assertEquals(5, command)
-                    events += "account"
-                    assertArrayEquals(bytes(1, 1, 0, 3, 1, 1), decryptRequest(body))
-                    packet(command, bytes(2, 1, if (differentAccount) 1 else 0), service = 0x1a)
+                    when(command) {
+                        5 -> {
+                            events += "account"
+                            assertArrayEquals(bytes(1,1,0,3,1,1),decryptRequest(body))
+                            val judgment=packet(command,bytes(2,1,if(differentAccount) 1 else 0),service=0x1a)
+                            judgment+(accountSelection?.let { encryptedReply(6,bytes(1,1,it),service=0x1a) } ?: byteArrayOf())
+                        }
+                        6 -> {
+                            assertEquals(0,accountSelection)
+                            assertArrayEquals(bytes(0x7f,4,0,1,0x86,0xa0),decryptRequest(body))
+                            events+="account reset ACK"
+                            byteArrayOf()
+                        }
+                        else -> error("Unexpected account command")
+                    }
                 } else if (service == 7) {
                     when (command) {
                         3 -> {

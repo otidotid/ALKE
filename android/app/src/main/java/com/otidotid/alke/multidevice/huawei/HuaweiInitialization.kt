@@ -3,7 +3,9 @@ package com.otidotid.alke.multidevice.huawei
 import java.io.IOException
 import java.net.SocketTimeoutException
 
-internal class HuaweiAccountSelectionRequired : IOException("Watch requires account selection; no automatic reset")
+internal class HuaweiAccountSelectionRequired : IOException("Watch requires account selection")
+internal class HuaweiAccountResetAcknowledged : IOException("Watch-approved account reset acknowledged")
+internal class HuaweiAccountResetDeclined : IOException("Watch declined account reset")
 
 /**
  * Post-HiChain setup, based on public Huawei interoperability command schemas.
@@ -29,7 +31,7 @@ internal class HuaweiInitialization(
 
     private val notes = mutableListOf<String>()
 
-    fun run(deviceName: String): Report {
+    fun run(deviceName: String, allowAccountReset: Boolean = false): Report {
         val serviceFlags = query(1, 2, fields(1 to SERVICES), "Supported services", true) { f, _ ->
             val flags = requireNotNull(HuaweiTlv.one(f, 2))
             require(flags.size <= SERVICES.size)
@@ -58,18 +60,37 @@ internal class HuaweiInitialization(
             // Empty account only: owner explicitly requested vendor-account-free pairing.
             val body = if (bit(172)) fields(1 to byteArrayOf(0), 3 to byteArrayOf(1))
                 else fields(1 to byteArrayOf(0))
-            query(0x1a, 5, body, "Vendor-free account judgment", true) { f, _ ->
+            val accountMismatch = query(0x1a, 5, body, "Vendor-free account judgment", true) { f, _ ->
+                var mismatch = false
                 val result = HuaweiTlv.one(f, 2)
                 if (result != null) {
                     require(result.size == 1)
                     when (result[0].toInt() and 255) {
-                        1 -> throw HuaweiAccountSelectionRequired()
+                        1 -> mismatch = true
                         0, 4 -> Unit
                         else -> throw IOException("Unsupported account judgment result")
                     }
                 }
                 require(result != null || HuaweiTlv.one(f, 0x7f) != null)
-                true
+                mismatch
+            } == true
+            if (accountMismatch) {
+                if (!allowAccountReset) throw HuaweiAccountSelectionRequired()
+                // The watch sends 1A/06 after the owner's tap. Keep this exact
+                // authenticated socket open; never ACK merely because 1A/05 says mismatch.
+                onStage("Waiting for watch reset confirmation")
+                onMetadata("")
+                val selection = try {
+                    reads.receiveAccountSelection(transport.receive(6,0x1a,60_000))
+                } catch (_: SocketTimeoutException) {
+                    throw HuaweiAccountSelectionRequired()
+                }
+                if (!selection) throw HuaweiAccountResetDeclined()
+                onStage("Acknowledging watch-approved reset")
+                transport.send(reads.requestInitialization(0x1a,6,fields(0x7f to SUCCESS)))
+                reads.finishInitializationWithoutReply(0x1a,6)
+                // Old keys may now be invalid. No fitness reads and no binding promotion.
+                throw HuaweiAccountResetAcknowledged()
             }
         }
         if (supports(1, 0x31)) query(1, 0x31,
@@ -139,7 +160,7 @@ internal class HuaweiInitialization(
 
         fun allowed(service: Int, command: Int) =
             (service == 1 && command in setOf(2, 3, 8, 0x31, 0x35, 0x37, 0x3d, 0x3e)) ||
-                (service == 0x1a && command == 5) || (service == 7 && command in setOf(3, 10, 11, 12, 13)) ||
+                (service == 0x1a && command in setOf(5,6)) || (service == 7 && command in setOf(3, 10, 11, 12, 13)) ||
                 (service == 0x17 && command in setOf(7, 8, 10, 12)) ||
                 (service == 0x2c && command in setOf(1, 3, 4, 6))
 

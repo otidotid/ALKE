@@ -27,11 +27,14 @@ internal object HuaweiPairingDiagnostic {
     private val attemptLock = Mutex()
     const val SESSION_ROTATION = "Huawei session rotation requested."
     const val SESSION_LINK_LOST = "Huawei fitness session Bluetooth link lost."
+    const val ACCOUNT_RESET_ACK = "Watch confirmed reset. Wait until the watch displays its pairing screen, then pair Bluetooth again and choose Pair GT5. ALKE Huawei history and WHOOP are unchanged."
+    const val ACCOUNT_MISMATCH = "GT5 still holds a different account. Use Recover pairing (watch-confirmed reset), or reset the watch manually after backing up unsynced data. Disable Huawei Health before pairing."
     private class HuaweiSessionRotation : IOException()
 
     suspend fun run(context: Context, device: BluetoothDevice, allowFirstBind: Boolean,
         onStatus: (Boolean, Int?, Boolean) -> Unit = { _, _, _ -> },
-        onVerified: (String) -> Unit = {}, testFiles: Boolean = false): String = attemptLock.withLock {
+        onVerified: (String) -> Unit = {}, testFiles: Boolean = false,
+        allowAccountReset: Boolean = false): String = attemptLock.withLock {
         coroutineScope {
             val link = HuaweiRfcommTransport(device)
             val closeOnCancellation = launch(start = CoroutineStart.UNDISPATCHED) {
@@ -40,7 +43,7 @@ internal object HuaweiPairingDiagnostic {
             try {
                 withContext(Dispatchers.IO) {
                     val attemptContext = coroutineContext
-                    attempt(context, device, link, allowFirstBind, onStatus, onVerified, testFiles) { attemptContext.ensureActive() }
+                    attempt(context, device, link, allowFirstBind, onStatus, onVerified, testFiles,allowAccountReset) { attemptContext.ensureActive() }
                 }
             } finally {
                 link.close()
@@ -51,13 +54,13 @@ internal object HuaweiPairingDiagnostic {
 
     private fun attempt(context: Context, device: BluetoothDevice, link: HuaweiRfcommTransport,
         allowFirstBind: Boolean, onStatus: (Boolean, Int?, Boolean) -> Unit,
-        onVerified: (String) -> Unit, testFiles: Boolean, ensureActive: () -> Unit): String {
+        onVerified: (String) -> Unit, testFiles: Boolean, allowAccountReset: Boolean, ensureActive: () -> Unit): String {
         val expired = AtomicBoolean(false)
         val watchdog = Executors.newSingleThreadScheduledExecutor()
         val timeout = watchdog.schedule({
             expired.set(true)
             link.close()
-        }, 90, TimeUnit.SECONDS)
+        }, if(allowAccountReset) 150 else 90, TimeUnit.SECONDS)
         fun checkActive() {
             ensureActive()
             if (expired.get()) throw IOException("Huawei pairing timeout")
@@ -272,14 +275,23 @@ internal object HuaweiPairingDiagnostic {
                             Thread.sleep(250)
                         }
                     }
+                },allowAccountReset=allowAccountReset,onPairingStage={ stage ->
+                    onVerified("Huawei pairing · $stage")
                 })
             return "Huawei session ended."
         } catch (e: CancellationException) {
             throw e
         } catch (_: HuaweiSessionRotation) {
             return SESSION_ROTATION
+        } catch (_: HuaweiAccountResetAcknowledged) {
+            // Only after a GCM-verified Yes and transmitted ACK. Clear local
+            // pairing material, not the staged Huawei history or WHOOP database.
+            HuaweiCredentialStore(context.applicationContext).forget(device.address)
+            return ACCOUNT_RESET_ACK
+        } catch (_: HuaweiAccountResetDeclined) {
+            return "Reset declined on watch. Existing watch account retained."
         } catch (_: HuaweiAccountSelectionRequired) {
-            return "Watch requests account selection. ALKE will not confirm a reset or switch account."
+            return ACCOUNT_MISMATCH
         } catch (_: HuaweiPairingProtocol.BindingRequired) {
             return "The watch requests a new pairing. Use first-time ALKE binding to confirm."
         } catch (_: SecurityException) {

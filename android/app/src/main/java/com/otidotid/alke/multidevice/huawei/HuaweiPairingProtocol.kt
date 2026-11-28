@@ -20,6 +20,8 @@ internal class HuaweiPairingProtocol(private val transport: HuaweiHiChainTranspo
         saveVerified: (ByteArray) -> Unit,
         deviceName: String = "Huawei Watch GT 5",
         onSession: ((HuaweiSessionReads.Readback, HuaweiFitnessSession) -> Unit)? = null,
+        allowAccountReset: Boolean = false,
+        onPairingStage: (String) -> Unit = {},
     ): HuaweiSessionReads.Readback {
         require(!pending || credential != null)
         stage = "Link parameters"
@@ -82,7 +84,7 @@ internal class HuaweiPairingProtocol(private val transport: HuaweiHiChainTranspo
                         transport.ignoreLateReply(1, HuaweiDeviceInfo.BATTERY)
                     }
                     val init = HuaweiInitialization(reads, transport,
-                        { stage = it }, { lastResponse = it }).run(deviceName)
+                        { stage = it; onPairingStage(it) }, { lastResponse = it }).run(deviceName,allowAccountReset)
                     val verified = requireNotNull(reads.readback()).copy(
                         connectStatusAcknowledged = init.connectReply,
                         connectStatusEncrypted = init.connectEncrypted,

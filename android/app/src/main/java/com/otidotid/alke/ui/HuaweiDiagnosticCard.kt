@@ -44,6 +44,8 @@ internal fun HuaweiDiagnosticCard() {
     val connection by HuaweiConnectionController.state.collectAsStateWithLifecycle()
     val busy = probeBusy || connection.running
     var pendingBind by remember { mutableStateOf<BluetoothDevice?>(null) }
+    var pendingRecovery by remember { mutableStateOf<BluetoothDevice?>(null) }
+    var pendingForget by remember { mutableStateOf<BluetoothDevice?>(null) }
 
     fun authenticate(device: BluetoothDevice, firstBind: Boolean, testFiles: Boolean = false) {
         report = null
@@ -59,6 +61,27 @@ internal fun HuaweiDiagnosticCard() {
                 authenticate(device, true)
             }) { Text("Start binding test") } },
             dismissButton = { TextButton(onClick = { pendingBind = null }) { Text("Cancel") } })
+    }
+
+    pendingRecovery?.let { device ->
+        AlertDialog(onDismissRequest={pendingRecovery=null},
+            title={Text("Recover GT5 pairing?")},
+            text={Text("Disable Huawei Health first. This operation may erase data stored on the watch. Back up unsynced workouts and wallet information before proceeding. ALKE only acknowledges a reset if you explicitly choose Yes on the watch. Your existing ALKE and WHOOP history is not deleted.")},
+            confirmButton={TextButton(onClick={
+                pendingRecovery=null;report=null
+                HuaweiConnectionController.connect(context.applicationContext,device,true,allowAccountReset=true)
+            }){Text("Continue to watch confirmation")}},
+            dismissButton={TextButton(onClick={pendingRecovery=null}){Text("Cancel")}})
+    }
+    pendingForget?.let { device ->
+        AlertDialog(onDismissRequest={pendingForget=null},
+            title={Text("Forget local GT5 binding?")},
+            text={Text("Clears only the Huawei pairing credential saved in ALKE. Does not reset the watch, remove WHOOP, or erase ALKE history. Use after a manual watch reset or stale pairing.")},
+            confirmButton={TextButton(onClick={
+                pendingForget=null;report=null
+                HuaweiConnectionController.forgetBinding(context.applicationContext,device)
+            }){Text("Forget binding")}},
+            dismissButton={TextButton(onClick={pendingForget=null}){Text("Cancel")}})
     }
 
     Card(Modifier.fillMaxWidth()) {
@@ -110,8 +133,10 @@ internal fun HuaweiDiagnosticCard() {
                     Text("Test GPS & TruSleep files (experimental)")
                 }
                 TextButton(enabled = !busy, onClick = { pendingBind = device }) {
-                    Text("Test first-time ALKE binding")
+                    Text("Pair GT5")
                 }
+                TextButton(enabled=!busy,onClick={pendingRecovery=device}) { Text("Recover pairing (watch-confirmed reset)") }
+                TextButton(enabled=!busy,onClick={pendingForget=device}) { Text("Forget local GT5 binding") }
             }
             if (connection.running) TextButton(onClick = { HuaweiConnectionController.disconnect() }) { Text("Disconnect Huawei") }
             val workoutRevision by com.otidotid.alke.multidevice.huawei.HuaweiTimelineSource.revision.collectAsStateWithLifecycle()

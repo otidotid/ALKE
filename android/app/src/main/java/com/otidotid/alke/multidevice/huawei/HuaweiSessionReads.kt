@@ -182,6 +182,27 @@ internal class HuaweiSessionReads(
         InitializationReply(plain, encrypted)
     }
 
+    /** The only unsolicited account message accepted, and only while the
+     * owner explicitly waits after a different-account judgment. Require GCM;
+     * a plaintext or replayed selection cannot authorize destructive action. */
+    fun receiveAccountSelection(message: HuaweiLinkFrames.Message): Boolean = guarded {
+        check(!closed && product!=null && batteryAttempted && pending==null && initializationPending==null)
+        require(message.service==0x1a && message.command==6)
+        val outer=HuaweiTlv.decode(message.payload)
+        val iv=requireNotNull(HuaweiTlv.one(outer,0x7d))
+        remember(iv)
+        val plain=HuaweiEncryptedPayload.open(HuaweiEncryptedPayload.Mode.GCM,secret,message.payload)
+        try {
+            val f=HuaweiTlv.decode(plain)
+            require(f.size==1 && f[0].tag==1 && f[0].value.size==1)
+            when(f[0].value[0].toInt() and 255) {
+                0 -> true
+                1 -> false
+                else -> error("Unknown account selection")
+            }
+        } finally { plain.fill(0) }
+    }
+
     /** Only a pending 0x2c/04 burst may consume authenticated raw block packets. */
     fun receiveFileBurst(message: HuaweiLinkFrames.Message): InitializationReply = guarded {
         check(!closed && initializationPending == (HuaweiFileRead.SERVICE to HuaweiFileRead.REQUEST))

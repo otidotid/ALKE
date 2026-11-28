@@ -55,7 +55,8 @@ internal object HuaweiConnectionController {
         minOf(300_000L, 2_000L * (1L shl failures.coerceIn(0,8)))
 
     // Both entry points are invoked on the UI thread; do not start two sockets.
-    fun connect(context: Context, device: BluetoothDevice, firstBind: Boolean, testFiles: Boolean = false) {
+    fun connect(context: Context, device: BluetoothDevice, firstBind: Boolean, testFiles: Boolean = false,
+        allowAccountReset: Boolean = false) {
         if (job?.isActive == true || mutableState.value.running) return
         ownerContext = context.applicationContext
         val prefs = context.applicationContext.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
@@ -66,6 +67,7 @@ internal object HuaweiConnectionController {
                 var failures = 0
                 var fileProbe = testFiles
                 var persisted = false
+                var resetConsent = allowAccountReset
                 var result: String
                 while (true) {
                     result = HuaweiPairingDiagnostic.run(context.applicationContext, device, allowFirstBind,
@@ -80,7 +82,17 @@ internal object HuaweiConnectionController {
                             }
                         }, onVerified = {
                             mutableState.value = mutableState.value.copy(running = true, report = it)
-                        }, testFiles = fileProbe)
+                        }, testFiles = fileProbe,allowAccountReset=resetConsent)
+                    if(result==HuaweiPairingDiagnostic.ACCOUNT_RESET_ACK || result==HuaweiPairingDiagnostic.ACCOUNT_MISMATCH) {
+                        prefs.edit().putBoolean(ENABLED,false).commit()
+                        break
+                    }
+                    // Never carry destructive consent into an automatic reconnect.
+                    if(resetConsent && result==HuaweiPairingDiagnostic.SESSION_LINK_LOST) {
+                        result="Recovery link ended before completion. Check the watch screen; no automatic reset retry."
+                        break
+                    }
+                    resetConsent=false
                     // Explicit file probe is attempted only once, never retried on rotation/link loss.
                     fileProbe = false
                     // Never automatically repeat first bind or account/reset decisions.
@@ -112,6 +124,21 @@ internal object HuaweiConnectionController {
             }
         }
     }
+    /** Explicit local-only recovery, cannot run while the socket owner is active. */
+    fun forgetBinding(context: Context,device: BluetoothDevice) {
+        if(job?.isActive==true || mutableState.value.running) return
+        val app=context.applicationContext
+        try {
+            val prefs=app.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
+            if(prefs.getString(ADDRESS,null)==device.address)
+                prefs.edit().remove(ADDRESS).putBoolean(ENABLED,false).commit()
+            HuaweiCredentialStore(app).forget(device.address)
+            mutableState.value=State(report="ALKE Huawei binding cleared. Watch and health history unchanged. If the watch is reset, pair Bluetooth then choose Pair GT5.")
+        } catch(_: Exception) {
+            mutableState.value=State(report="Could not clear local Huawei binding.")
+        }
+    }
+
     fun disconnect() {
         ownerContext?.getSharedPreferences(PREFS,Context.MODE_PRIVATE)?.edit()
             ?.putBoolean(ENABLED,false)?.commit()

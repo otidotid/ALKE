@@ -34,7 +34,7 @@ internal object HuaweiPairingDiagnostic {
     suspend fun run(context: Context, device: BluetoothDevice, allowFirstBind: Boolean,
         onStatus: (Boolean, Int?, Boolean) -> Unit = { _, _, _ -> },
         onVerified: (String) -> Unit = {}, testFiles: Boolean = false,
-        allowAccountReset: Boolean = false): String = attemptLock.withLock {
+        allowAccountReset: Boolean = false, freshAfterWatchReset: Boolean = false): String = attemptLock.withLock {
         coroutineScope {
             val link = HuaweiRfcommTransport(device)
             val closeOnCancellation = launch(start = CoroutineStart.UNDISPATCHED) {
@@ -43,7 +43,7 @@ internal object HuaweiPairingDiagnostic {
             try {
                 withContext(Dispatchers.IO) {
                     val attemptContext = coroutineContext
-                    attempt(context, device, link, allowFirstBind, onStatus, onVerified, testFiles,allowAccountReset) { attemptContext.ensureActive() }
+                    attempt(context, device, link, allowFirstBind, onStatus, onVerified, testFiles,allowAccountReset,freshAfterWatchReset) { attemptContext.ensureActive() }
                 }
             } finally {
                 link.close()
@@ -54,7 +54,8 @@ internal object HuaweiPairingDiagnostic {
 
     private fun attempt(context: Context, device: BluetoothDevice, link: HuaweiRfcommTransport,
         allowFirstBind: Boolean, onStatus: (Boolean, Int?, Boolean) -> Unit,
-        onVerified: (String) -> Unit, testFiles: Boolean, allowAccountReset: Boolean, ensureActive: () -> Unit): String {
+        onVerified: (String) -> Unit, testFiles: Boolean, allowAccountReset: Boolean,
+        freshAfterWatchReset: Boolean, ensureActive: () -> Unit): String {
         val expired = AtomicBoolean(false)
         val watchdog = Executors.newSingleThreadScheduledExecutor()
         val timeout = watchdog.schedule({
@@ -79,8 +80,17 @@ internal object HuaweiPairingDiagnostic {
             val store = HuaweiCredentialStore(context.applicationContext)
             val address = device.address
             val deviceKey = HuaweiFitnessStore.deviceKey(address)
+            if(freshAfterWatchReset) {
+                require(allowFirstBind && !allowAccountReset)
+                // User has already reset the watch. Forget only per-address ALKE
+                // authentication material, not Huawei fitness or WHOOP history.
+                onVerified("Fresh pairing: clearing only the old local GT5 binding.")
+                store.forget(address)
+                checkActive()
+            }
             val pending = store.loadPending(address)
             binding = pending ?: store.load(address)
+            check(!freshAfterWatchReset || binding==null) { "Old Huawei binding not cleared" }
             canResume = binding != null
             if (binding == null && !allowFirstBind) return "First-time binding requires your confirmation."
             val identity = binding?.identity ?: UUID.randomUUID().toString().replace("-", "").uppercase(Locale.ROOT)
@@ -277,7 +287,7 @@ internal object HuaweiPairingDiagnostic {
                     }
                 },allowAccountReset=allowAccountReset,onPairingStage={ stage ->
                     onVerified("Huawei pairing · $stage")
-                })
+                },freshAfterWatchReset=freshAfterWatchReset)
             return "Huawei session ended."
         } catch (e: CancellationException) {
             throw e
@@ -291,9 +301,10 @@ internal object HuaweiPairingDiagnostic {
         } catch (_: HuaweiAccountResetDeclined) {
             return "Reset declined on watch. Existing watch account retained."
         } catch (_: HuaweiAccountSelectionRequired) {
-            return ACCOUNT_MISMATCH
+            // Never imply the watch needs another reset solely from this result.
+            return if(freshAfterWatchReset) "GT5 still reports a different account after fresh binding. Disable Huawei Health completely; do not reset again automatically. " + ACCOUNT_MISMATCH else ACCOUNT_MISMATCH
         } catch (_: HuaweiPairingProtocol.BindingRequired) {
-            return "The watch requests a new pairing. Use first-time ALKE binding to confirm."
+            return "Watch requests a fresh pairing. If it is already factory-reset, use Pair GT5 after reset; otherwise Resume saved binding."
         } catch (_: SecurityException) {
             return "Nearby devices permission required to connect Huawei."
         } catch (e: Exception) {

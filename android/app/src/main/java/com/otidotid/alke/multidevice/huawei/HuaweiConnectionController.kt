@@ -56,11 +56,12 @@ internal object HuaweiConnectionController {
 
     // Both entry points are invoked on the UI thread; do not start two sockets.
     fun connect(context: Context, device: BluetoothDevice, firstBind: Boolean, testFiles: Boolean = false,
-        allowAccountReset: Boolean = false) {
+        allowAccountReset: Boolean = false, freshAfterWatchReset: Boolean = false) {
         if (job?.isActive == true || mutableState.value.running) return
+        require(!freshAfterWatchReset || (firstBind && !allowAccountReset && !testFiles))
         ownerContext = context.applicationContext
         val prefs = context.applicationContext.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
-        mutableState.value = State(true, "Connecting Huawei GT 5...")
+        mutableState.value = State(true, if(freshAfterWatchReset) "Preparing fresh GT5 pairing..." else "Connecting Huawei GT 5...")
         job = scope.launch {
             try {
                 var allowFirstBind = firstBind
@@ -68,7 +69,12 @@ internal object HuaweiConnectionController {
                 var fileProbe = testFiles
                 var persisted = false
                 var resetConsent = allowAccountReset
+                var fresh = freshAfterWatchReset
                 var result: String
+                if(fresh) {
+                    // Do not let app startup or a stale auto-reconnect race the explicit fresh bind.
+                    check(prefs.edit().remove(ADDRESS).putBoolean(ENABLED,false).commit())
+                }
                 while (true) {
                     result = HuaweiPairingDiagnostic.run(context.applicationContext, device, allowFirstBind,
                         onStatus = { authenticated, percent, syncing ->
@@ -82,7 +88,10 @@ internal object HuaweiConnectionController {
                             }
                         }, onVerified = {
                             mutableState.value = mutableState.value.copy(running = true, report = it)
-                        }, testFiles = fileProbe,allowAccountReset=resetConsent)
+                        }, testFiles = fileProbe,allowAccountReset=resetConsent,freshAfterWatchReset=fresh)
+                    // Clearing credentials is strictly a one-shot operation. Any recovery of
+                    // a pending newly issued token must keep that new token and identity.
+                    fresh=false
                     if(result==HuaweiPairingDiagnostic.ACCOUNT_RESET_ACK || result==HuaweiPairingDiagnostic.ACCOUNT_MISMATCH) {
                         prefs.edit().putBoolean(ENABLED,false).commit()
                         break

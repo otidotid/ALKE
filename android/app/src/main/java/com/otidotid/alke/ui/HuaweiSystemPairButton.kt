@@ -58,11 +58,11 @@ internal fun HuaweiSystemPairButton(enabled: Boolean, onReport: (String) -> Unit
                     !HuaweiRfcommTransport.isGt5Name(device.name) ->
                         onReport("The selected device is not identified as a GT 5.")
                     device.bondState == BluetoothDevice.BOND_BONDED ->
-                        onReport("Android Bluetooth bond exists. Select Find paired GT 5, then Probe. Huawei authentication still pending.")
+                        onReport("Android Bluetooth bond exists. Select Find paired GT 5, then Pair GT5 after reset if the watch is already reset. No Probe needed.")
                     device.bondState == BluetoothDevice.BOND_BONDING ->
                         onReport("Confirm Bluetooth pairing on the phone and watch, then select Find paired GT 5.")
                     device.createBond() ->
-                        onReport("Bluetooth bonding requested. Confirm on the phone and watch, then select Find paired GT 5. Huawei authentication still pending.")
+                        onReport("Bluetooth bonding requested. Confirm on the phone and watch, then select Find paired GT 5 and Pair GT5 after reset. No Probe needed.")
                     else -> onReport("Android could not start Bluetooth bonding.")
                 }
             } catch (_: SecurityException) {

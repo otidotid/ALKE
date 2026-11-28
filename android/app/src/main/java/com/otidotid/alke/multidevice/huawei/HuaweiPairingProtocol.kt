@@ -22,9 +22,12 @@ internal class HuaweiPairingProtocol(private val transport: HuaweiHiChainTranspo
         onSession: ((HuaweiSessionReads.Readback, HuaweiFitnessSession) -> Unit)? = null,
         allowAccountReset: Boolean = false,
         onPairingStage: (String) -> Unit = {},
+        freshAfterWatchReset: Boolean = false,
     ): HuaweiSessionReads.Readback {
         require(!pending || credential != null)
-        stage = "Link parameters"
+        require(!freshAfterWatchReset || (credential==null && !pending && allowFirstBind && !allowAccountReset))
+        fun pairingStage(label:String) { stage=label; onPairingStage(label) }
+        pairingStage("Link parameters")
         transport.send(listOf(HuaweiLinkNegotiation.request()))
         val parameters = HuaweiAuthCapabilities.parse(transport.receive(1))
         require(parameters.supportType == 4)
@@ -32,11 +35,11 @@ internal class HuaweiPairingProtocol(private val transport: HuaweiHiChainTranspo
         parameters.mtu?.let(transport::setMtu)
         val frameBudget = HuaweiAuthCapabilities.hiChainFrameBudget(parameters)
 
-        stage = "Device status"
+        pairingStage("Device status")
         transport.send(listOf(HuaweiAuthCapabilities.statusRequest()))
         require(HuaweiAuthCapabilities.parseStatus(transport.receive(0x16)) in listOf(0, 1, 255))
 
-        stage = "Security negotiation"
+        pairingStage("Security negotiation")
         transport.send(listOf(HuaweiSecurityNegotiation.request(parameters, identity, model)))
         val mode = HuaweiSecurityNegotiation.parse(transport.receive(0x33))
         require(mode != HuaweiSecurityNegotiation.AuthMode.UNSUPPORTED)
@@ -44,7 +47,7 @@ internal class HuaweiPairingProtocol(private val transport: HuaweiHiChainTranspo
             ?: throw BindingRequired()
 
         val bound = if (operation == HuaweiIsoExchange.Operation.BIND) {
-            stage = "First-bind credential"
+            pairingStage("First-bind credential — confirm on watch")
             transport.send(listOf(HuaweiFirstBind.request(parameters, allowFirstBind)))
             val pin = HuaweiFirstBind.credential(parameters, transport.receive(HuaweiFirstBind.COMMAND))
             try {
@@ -60,7 +63,7 @@ internal class HuaweiPairingProtocol(private val transport: HuaweiHiChainTranspo
             val info = try {
                 HuaweiSessionReads(key, frameBudget).use { reads ->
                     fun read(command: Int, label: String) {
-                        stage = label
+                        pairingStage(label)
                         lastResponse = ""
                         transport.resetTrace()
                         transport.send(reads.request(command))
@@ -84,14 +87,14 @@ internal class HuaweiPairingProtocol(private val transport: HuaweiHiChainTranspo
                         transport.ignoreLateReply(1, HuaweiDeviceInfo.BATTERY)
                     }
                     val init = HuaweiInitialization(reads, transport,
-                        { stage = it; onPairingStage(it) }, { lastResponse = it }).run(deviceName,allowAccountReset)
+                        { stage = it; onPairingStage(it) }, { lastResponse = it }).run(deviceName,allowAccountReset,freshAfterWatchReset)
                     val verified = requireNotNull(reads.readback()).copy(
                         connectStatusAcknowledged = init.connectReply,
                         connectStatusEncrypted = init.connectEncrypted,
                         initialization = init,
                     )
                     if (bound != null || pending) {
-                        stage = "Saving verified binding"
+                        pairingStage("Saving verified binding")
                         saveVerified(reconnectCredential)
                     }
                     // Never expose the key or socket beyond the serialized owner.

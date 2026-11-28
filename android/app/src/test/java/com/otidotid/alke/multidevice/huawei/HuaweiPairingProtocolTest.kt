@@ -112,6 +112,34 @@ class HuaweiPairingProtocolTest {
         assertTrue("connect status" !in watch.events)
     }
 
+    @Test fun freshResetUsesNewBindingAndGadgetbridgeFinalizationOrder() {
+        val watch=Watch()
+        val result=watch.open().use { link ->
+            protocol(link).authenticate(IDENTITY,MODEL,null,false,true,{},
+                { watch.events += "verified" },freshAfterWatchReset=true)
+        }
+        assertTrue(result.connectStatusAcknowledged)
+        assertTrue(watch.events.contains("iso:1"))
+        assertTrue(watch.events.indexOf("connect status") < watch.events.indexOf("setup"))
+        assertTrue(watch.events.indexOf("setup") < watch.events.indexOf("wear"))
+        assertEquals("verified",watch.events.last())
+    }
+
+    @Test fun freshResetCannotReuseCredentialOrAuthorizeAnotherReset() {
+        val watch=Watch()
+        watch.open().use { link ->
+            assertThrows(IllegalArgumentException::class.java) {
+                protocol(link).authenticate(IDENTITY,MODEL,ByteArray(32),false,true,{}, {},freshAfterWatchReset=true)
+            }
+        }
+        watch.open().use { link ->
+            assertThrows(IllegalArgumentException::class.java) {
+                protocol(link).authenticate(IDENTITY,MODEL,null,false,true,{}, {},allowAccountReset=true,freshAfterWatchReset=true)
+            }
+        }
+        assertTrue(watch.events.isEmpty())
+    }
+
     @Test fun explicitRecoveryAcknowledgesOnlyAuthenticatedWatchYes() {
         val watch=Watch().apply { differentAccount=true; accountSelection=0 }
         watch.open().use { link ->

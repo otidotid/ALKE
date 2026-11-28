@@ -46,6 +46,7 @@ internal fun HuaweiDiagnosticCard() {
     var pendingBind by remember { mutableStateOf<BluetoothDevice?>(null) }
     var pendingRecovery by remember { mutableStateOf<BluetoothDevice?>(null) }
     var pendingForget by remember { mutableStateOf<BluetoothDevice?>(null) }
+    var pendingFresh by remember { mutableStateOf<BluetoothDevice?>(null) }
 
     fun authenticate(device: BluetoothDevice, firstBind: Boolean, testFiles: Boolean = false) {
         report = null
@@ -63,6 +64,16 @@ internal fun HuaweiDiagnosticCard() {
             dismissButton = { TextButton(onClick = { pendingBind = null }) { Text("Cancel") } })
     }
 
+    pendingFresh?.let { device ->
+        AlertDialog(onDismissRequest={pendingFresh=null},
+            title={Text("Pair factory-reset GT5?")},
+            text={Text("Use this when the watch is already reset and Huawei Health is disabled. ALKE clears only this watch's old local binding, then starts a new pairing. Keep the watch on its pairing screen and confirm its prompt. No reset command is sent. WHOOP and saved health history remain unchanged.")},
+            confirmButton={TextButton(onClick={
+                pendingFresh=null;report=null
+                HuaweiConnectionController.connect(context.applicationContext,device,true,freshAfterWatchReset=true)
+            }){Text("Start fresh pairing")}},
+            dismissButton={TextButton(onClick={pendingFresh=null}){Text("Cancel")}})
+    }
     pendingRecovery?.let { device ->
         AlertDialog(onDismissRequest={pendingRecovery=null},
             title={Text("Recover GT5 pairing?")},
@@ -87,7 +98,7 @@ internal fun HuaweiDiagnosticCard() {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Huawei GT 5 — connection diagnostic")
-            Text("Experimental. Authenticate and maintain a read-only session while ALKE runs. WHOOP settings remain unchanged.")
+            Text("For a factory-reset watch: disable Huawei Health, bond the GT5 with Android, then select Pair GT5 after reset. Do not reset again. WHOOP settings remain unchanged.")
             HuaweiSystemPairButton(enabled = !busy) { report = it }
             Button(enabled = !busy, onClick = {
                 probeBusy = true
@@ -132,8 +143,11 @@ internal fun HuaweiDiagnosticCard() {
                 TextButton(enabled = !busy, onClick = { authenticate(device, false, true) }) {
                     Text("Test GPS & TruSleep files (experimental)")
                 }
+                Button(enabled = !busy, onClick = { pendingFresh = device }) {
+                    Text("Pair GT5 after reset")
+                }
                 TextButton(enabled = !busy, onClick = { pendingBind = device }) {
-                    Text("Pair GT5")
+                    Text("Pair existing GT5")
                 }
                 TextButton(enabled=!busy,onClick={pendingRecovery=device}) { Text("Recover pairing (watch-confirmed reset)") }
                 TextButton(enabled=!busy,onClick={pendingForget=device}) { Text("Forget local GT5 binding") }

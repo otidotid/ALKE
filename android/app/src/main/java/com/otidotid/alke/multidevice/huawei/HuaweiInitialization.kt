@@ -31,7 +31,8 @@ internal class HuaweiInitialization(
 
     private val notes = mutableListOf<String>()
 
-    fun run(deviceName: String, allowAccountReset: Boolean = false): Report {
+    fun run(deviceName: String, allowAccountReset: Boolean = false,
+        freshAfterWatchReset: Boolean = false): Report {
         val serviceFlags = query(1, 2, fields(1 to SERVICES), "Supported services", true) { f, _ ->
             val flags = requireNotNull(HuaweiTlv.one(f, 2))
             require(flags.size <= SERVICES.size)
@@ -98,6 +99,15 @@ internal class HuaweiInitialization(
 
         if (supports(1, 0x30)) notes += "Agreement command advertised; not sent without explicit consent."
 
+        val connectSupported = supports(1, 0x35)
+        fun finalizeConnection() = if (connectSupported) query(1, 0x35, fields(1 to byteArrayOf(1)),
+            "ConnectStatus finalization", false) { fields, encrypted ->
+                (HuaweiTlv.one(fields, 0x7f)?.contentEquals(SUCCESS) == true) to encrypted
+            } else null
+        // Gadgetbridge's dynamic initialization sequence finalizes ConnectStatus
+        // before SetUpDeviceStatus and WearStatus. Fresh reset follows that order.
+        val earlyConnect = if(freshAfterWatchReset) finalizeConnection() else null
+
         if (bit(109)) {
             // The reference marks this device setup command as one-way (no response expected).
             onStage("Device setup status")
@@ -111,11 +121,7 @@ internal class HuaweiInitialization(
             notes += "Device setup sent (one-way)."
             query(1, 0x3d, fields(1 to byteArrayOf()), "Wear status", false) { _, _ -> true }
         }
-        val connectSupported = supports(1, 0x35)
-        val connect = if (connectSupported) query(1, 0x35, fields(1 to byteArrayOf(1)),
-            "ConnectStatus finalization", false) { fields, encrypted ->
-                (HuaweiTlv.one(fields, 0x7f)?.contentEquals(SUCCESS) == true) to encrypted
-            } else null
+        val connect = if(freshAfterWatchReset) earlyConnect else finalizeConnection()
 
         if (connect != null && !connect.first) notes += "ConnectStatus: no explicit success acknowledgement."
         return Report(serviceFlags, connectSupported, connect?.first == true, connect?.let { it.first && it.second } == true, notes.toList(), commands[7].orEmpty(), commands[0x17].orEmpty(), commands[0x2c].orEmpty())

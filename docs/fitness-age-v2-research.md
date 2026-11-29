@@ -37,3 +37,22 @@ NOT activate a new score or change the APK version.
 - Fitness Age consumes existing outputs; no changes to VO2max, HR, sleep, recovery, strain, HRV, steps, calories, workouts, BLE, sync, database, backup, Drive, snapshots, cloud worker, AI configuration, UI design or navigation.
 - Preserve the V1 history and isolate the method transition for pace of aging.
 - No production activation until the candidate and its source-of-truth integration pass regression.
+
+## Provisional candidate implementation
+- FRIEND 2022 Table 3 treadmill RER >= 1.0 medians are transcribed by sex;
+  https://doi.org/10.1016/j.mayocp.2021.08.020. The US sample and CPET vs wearable
+  differences limit transfer. Decade midpoint interpolation is a product policy.
+- CRF sensitivity scenarios use 0.89 and 0.83 per MET from
+  https://doi.org/10.1136/bjsports-2023-107849; the age slope 0.1 is illustrative.
+- The joint PA/sleep cohort, https://doi.org/10.1016/j.jshs.2022.07.003,
+  supplies adjusted recommended-sleep stratum hazard ratios for aerobic and
+  strength guideline status. No estimate for unknown status or other sleep
+  strata. Wearable/log equivalence to self-reported exposure is NOT validated.
+- Overlapping CRF and joint behavior contrasts are not multiplied; their
+  midpoint is a provisional sensitivity heuristic, not a clinical model.
+- The weekly adapter reads existing VO2 outputs and daily metrics with a
+  Saturday anchor, excludes future records, and requires three weekly VO2
+  points. It is not yet hooked into the automatic publication pipeline.
+- Steps, HR zone dose-response, sleep regularity, body composition, and labs
+  still require defensible incremental calibration/coverage; no fabricated
+  age deltas. The candidate does not yet replace the V1 headline.

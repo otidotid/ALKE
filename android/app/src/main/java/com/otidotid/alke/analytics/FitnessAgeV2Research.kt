@@ -15,7 +15,7 @@ import kotlin.math.ln
  * neither coefficient is a combined risk model.
  */
 internal object FitnessAgeV2Research {
-    const val WINDOW_DAYS = 180L
+    const val WINDOW_DAYS = 90L
     const val MET_VO2 = 3.5
     const val CONSERVATIVE_CRF_HR_PER_MET = 0.89
     const val ALTERNATE_CRF_HR_PER_MET = 0.83
@@ -29,7 +29,7 @@ internal object FitnessAgeV2Research {
     fun window(through: LocalDate): Window =
         Window(through.minusDays(WINDOW_DAYS - 1), through)
 
-    /** Calendar days, not the last 180 rows. Missing days are not zeros. */
+    /** Calendar days, not the last 90 rows. Missing days are not zeros. */
     fun observedDays(days: Iterable<LocalDate>, through: LocalDate): Int {
         val w = window(through)
         return days.filter(w::contains).distinct().size

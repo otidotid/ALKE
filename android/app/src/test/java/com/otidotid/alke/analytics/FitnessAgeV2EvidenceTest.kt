@@ -17,7 +17,7 @@ class FitnessAgeV2EvidenceTest {
             DailyMetric("a", day.toString(), restingHr = 48, steps = 9000),
             DailyMetric("a", day.minusDays(1).toString(), totalSleepMin = 480.0),
             DailyMetric("a", day.plusDays(1).toString(), steps = 1),
-            DailyMetric("a", day.minusDays(180).toString(), steps = 1)
+            DailyMetric("a", day.minusDays(90).toString(), steps = 1)
         ), day)
         assertEquals(2, d.observedDays)
         assertEquals(1, d.stepDays)

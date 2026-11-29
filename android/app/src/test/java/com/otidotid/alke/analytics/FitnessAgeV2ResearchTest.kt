@@ -9,10 +9,10 @@ class FitnessAgeV2ResearchTest {
     @Test fun calendarWindowIncludesAnchorAndExcludesFuture() {
         val anchor = LocalDate.parse("2026-11-28")
         val w = FitnessAgeV2Research.window(anchor)
-        assertEquals(anchor.minusDays(179), w.from)
+        assertEquals(anchor.minusDays(89), w.from)
         assertTrue(w.contains(anchor))
         assertFalse(w.contains(anchor.plusDays(1)))
-        assertFalse(w.contains(anchor.minusDays(180)))
+        assertFalse(w.contains(anchor.minusDays(90)))
         assertEquals(2, FitnessAgeV2Research.observedDays(
             listOf(w.from, anchor, anchor, anchor.plusDays(1)), anchor))
     }

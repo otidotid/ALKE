@@ -13,7 +13,7 @@ NOT activate a new score or change the APK version.
 
 ## Integration contract
 - Use the same as-of anchor for manual and automatic weekly publication.
-  Use 180 calendar days inclusive; distinguish missing days from inactive days.
+  Use 90 calendar days inclusive; distinguish missing days from inactive days.
 - Resolve measured/estimated VO2 provenance and age/sex/modality referent before
   treating it as a direct contributor. Never treat an estimated value as CPET.
 - Extract actual HR exposure, strength duration, steps, sleep duration and timing
@@ -31,3 +31,9 @@ NOT activate a new score or change the APK version.
 - Pace of aging must use the same model on comparable time horizons.
 - Run full Personal regression, including sleep/nap and HR, before signing.
 - No clinical validation or guarantee of agreement with another product.
+
+## Owner-approved scope lock
+- 90 calendar days, weekly Saturday publication; no change to data retention or history routing.
+- Fitness Age consumes existing outputs; no changes to VO2max, HR, sleep, recovery, strain, HRV, steps, calories, workouts, BLE, sync, database, backup, Drive, snapshots, cloud worker, AI configuration, UI design or navigation.
+- Preserve the V1 history and isolate the method transition for pace of aging.
+- No production activation until the candidate and its source-of-truth integration pass regression.

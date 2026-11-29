@@ -47,4 +47,23 @@ class FitnessAgeV2WeeklyCandidateTest {
         assertEquals(rows to withoutTrace,
             FitnessAgeV2WeeklyCandidate.publication(rows, withoutTrace, sat, result))
     }
+    @Test fun historicalVo2NeedsAnExactKnownEstimatorTrace() {
+        val row = MetricSeriesRow("s", "2026-11-21", "vo2max_est", 49.0)
+        fun trace(source: String, version: String) = ScoreInputProvenanceRow(
+            deviceId = row.deviceId, day = row.day, key = row.key,
+            sourceId = source, algorithmVersion = version, observedInputs = "estimate",
+        )
+        val nes = trace("nes", FitnessAgeEngine.ALGORITHM_VERSION)
+        assertTrue(FitnessAgeV2WeeklyCandidate.hasKnownEstimator(row, nes))
+        assertTrue(FitnessAgeV2WeeklyCandidate.hasKnownEstimator(row,
+            trace("uth", "vo2max-uth-hr-ratio-v1")))
+        assertTrue(FitnessAgeV2WeeklyCandidate.hasKnownEstimator(row,
+            trace("pace", WorkoutPaceVo2Engine.ALGORITHM_VERSION)))
+        assertFalse(FitnessAgeV2WeeklyCandidate.hasKnownEstimator(row, null))
+        assertFalse(FitnessAgeV2WeeklyCandidate.hasKnownEstimator(row, nes.copy(day = "2026-11-14")))
+        assertFalse(FitnessAgeV2WeeklyCandidate.hasKnownEstimator(row, nes.copy(deviceId = "other")))
+        assertFalse(FitnessAgeV2WeeklyCandidate.hasKnownEstimator(row, nes.copy(key = "fitness_age")))
+        assertFalse(FitnessAgeV2WeeklyCandidate.hasKnownEstimator(row, nes.copy(algorithmVersion = "unknown")))
+        assertFalse(FitnessAgeV2WeeklyCandidate.hasKnownEstimator(row, nes.copy(sourceId = "cpET")))
+    }
 }

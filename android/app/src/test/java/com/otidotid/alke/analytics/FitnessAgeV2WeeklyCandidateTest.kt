@@ -2,6 +2,7 @@ package com.otidotid.alke.analytics
 
 import com.otidotid.alke.data.MetricSeriesRow
 import com.otidotid.alke.data.DailyMetric
+import com.otidotid.alke.data.ScoreInputProvenanceRow
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -19,5 +20,31 @@ class FitnessAgeV2WeeklyCandidateTest {
         assertEquals(49.0, result.vo2Median, 1e-9)
         assertEquals(3, result.vo2Weeks)
         assertNull(FitnessAgeV2WeeklyCandidate.compare("2026-11-29", 40.0, "male", d, rows, current))
+    }
+    @Test fun publicationChangesOnlyCurrentHeadlineAndItsProvenance() {
+        val sat = "2026-11-28"
+        val old = MetricSeriesRow("s", "2026-11-21", "fitness_age", 40.0)
+        val age = MetricSeriesRow("s", sat, "fitness_age", 41.0)
+        val vo2 = MetricSeriesRow("s", sat, "vo2max_est", 50.0)
+        val factor = MetricSeriesRow("s", sat, "fitness_factor_metabolic_delta", 0.0)
+        val rows = listOf(old, age, vo2, factor)
+        val traces = rows.map { ScoreInputProvenanceRow(
+            deviceId = it.deviceId, day = it.day, key = it.key,
+            sourceId = it.deviceId, algorithmVersion = "legacy", observedInputs = "original",
+        ) }
+        val result = FitnessAgeV2WeeklyCandidate.compare(sat, 40.0, "male", emptyList(),
+            listOf(MetricSeriesRow("s", "2026-11-14", "vo2max_est", 48.0),
+                MetricSeriesRow("s", "2026-11-21", "vo2max_est", 49.0)), vo2)!!
+        val (updated, updatedTraces) = FitnessAgeV2WeeklyCandidate.publication(rows, traces, sat, result)
+        assertEquals(listOf(old, age.copy(value = result.estimatedAge), vo2, factor), updated)
+        assertEquals(traces.filterIndexed { i, _ -> i != 1 },
+            updatedTraces.filterIndexed { i, _ -> i != 1 })
+        assertEquals(FitnessAgeV2Candidate.VERSION, updatedTraces[1].algorithmVersion)
+        assertTrue(updatedTraces[1].observedInputs!!.contains("illustrative age slope"))
+        assertEquals(rows to traces, FitnessAgeV2WeeklyCandidate.publication(rows, traces, sat, null))
+        assertEquals(rows to traces, FitnessAgeV2WeeklyCandidate.publication(rows, traces, "2026-11-29", result))
+        val withoutTrace = traces.filter { it.day != sat || it.key != "fitness_age" }
+        assertEquals(rows to withoutTrace,
+            FitnessAgeV2WeeklyCandidate.publication(rows, withoutTrace, sat, result))
     }
 }

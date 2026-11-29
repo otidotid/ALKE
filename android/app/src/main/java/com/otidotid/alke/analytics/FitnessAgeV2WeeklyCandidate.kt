@@ -35,7 +35,16 @@ internal object FitnessAgeV2WeeklyCandidate {
         val from = FitnessAgeV2Research.window(anchor).from.toString()
         val daily = (repo.daysMerged(importedDeviceId) + freshDaily)
             .filter { it.day in from..saturday }.associateBy { it.day }.values.toList()
-        val vo2 = repo.metricSeriesComputedUnion(importedDeviceId, "vo2max_est", from, saturday)
+        val historical = repo.metricSeriesComputedUnion(importedDeviceId, "vo2max_est", from, saturday)
+        // The current computed point is supplied by the existing publication path.
+        // Older points must have a matching estimator trace; never interpret an
+        // arbitrary imported or unversioned number as measured CPET.
+        val vo2 = ArrayList<MetricSeriesRow>()
+        for (row in historical) {
+            if (row.day == saturday || row.key != "vo2max_est" || row.day !in from..saturday) continue
+            val trace = repo.scoreInputDetails(row.deviceId, row.day, row.key)
+            if (hasKnownEstimator(row, trace)) vo2.add(row)
+        }
         // Bounded existing workout output only. Unknown strength remains unknown;
         // even a truncated result can establish a positive lower bound.
         val zone = java.time.ZoneId.systemDefault()
@@ -47,6 +56,17 @@ internal object FitnessAgeV2WeeklyCandidate {
             FitnessAgeV2Evidence.strengthGuidelineEvidence(workouts, anchor, zone)
         return compare(saturday, age, sex, daily, vo2, currentVo2,
             aerobicGuidelineMet, strength)
+    }
+
+    internal fun hasKnownEstimator(row: MetricSeriesRow, trace: ScoreInputProvenanceRow?): Boolean {
+        if (trace == null || row.key != "vo2max_est" ||
+            trace.deviceId != row.deviceId || trace.day != row.day || trace.key != row.key) return false
+        return when (trace.sourceId) {
+            "nes" -> trace.algorithmVersion == FitnessAgeEngine.ALGORITHM_VERSION
+            "uth" -> trace.algorithmVersion == "vo2max-uth-hr-ratio-v1"
+            "pace" -> trace.algorithmVersion == WorkoutPaceVo2Engine.ALGORITHM_VERSION
+            else -> false
+        }
     }
 
     fun compare(
@@ -96,6 +116,7 @@ internal object FitnessAgeV2WeeklyCandidate {
             "90-day window=${window.from} through ${window.through}; " +
             "estimated VO2 median=${result.vo2Median}; FRIEND reference=${result.referenceVo2}; " +
             "VO2 weeks=${result.vo2Weeks}; observed daily rows=${result.observedDays}; " +
+            "historical VO2 estimator provenance required; all VO2 values are estimates, not CPET; " +
             "illustrative age slope=${FitnessAgeV2Research.EXAMPLE_LOG_HAZARD_PER_YEAR}; " +
             "sensitivity scenarios=${result.sensitivityLow} to ${result.sensitivityHigh}; " +
             "contrasts (not additive)=" + result.contrasts.joinToString { "${it.key}=${it.years}" } +

@@ -2262,19 +2262,8 @@ object IntelligenceEngine {
             )
 
             if (publishFitnessAge) {
-                val (publishedRows, paceApplied) = applyWorkoutPaceVo2(
-                    repo, faPts, faGate7, profile, importedDeviceId, weeklyDay,
-                )
-                repo.upsertMetricSeriesWithProvenance(
-                    rows = publishedRows,
-                    provenance = weeklyScoreProvenance(
-                        weeklyLabs,
-                        publishedRows,
-                        computedId,
-                        faGate7,
-                        profile,
-                        paceApplied = paceApplied,
-                    ),
+                publishCurrentFitnessAge(
+                    repo, weeklyLabs, faPts, faGate7, profile, importedDeviceId, computedId, weeklyDay,
                 )
             }
             val currentVitalityRows = vitalityRows(fa7, profile, computedId, saturdayKeyOnOrBefore(newestDay))
@@ -2931,6 +2920,35 @@ object IntelligenceEngine {
     }
 
     /**
+     * One current-Saturday publication path for automatic and manual calculation.
+     * V2 uses only existing output rows; historical backfill remains V1.
+     * This branch is experimental until the scientific and regression gates pass.
+     */
+    private suspend fun publishCurrentFitnessAge(
+        repo: WhoopRepository,
+        labs: WeeklyLabInputs,
+        baseline: List<MetricSeriesRow>,
+        gateDays: List<DailyMetric>,
+        profile: UserProfile,
+        importedDeviceId: String,
+        computedId: String,
+        saturday: String,
+    ) {
+        val (rows, paceApplied) = applyWorkoutPaceVo2(
+            repo, baseline, gateDays, profile, importedDeviceId, saturday,
+        )
+        val currentVo2 = rows.singleOrNull { it.key == "vo2max_est" && it.day == saturday }
+        val candidate = if (currentVo2 != null) FitnessAgeV2WeeklyCandidate.read(
+            repo, importedDeviceId, saturday, profile.age, profile.sex, currentVo2, gateDays,
+        ) else null
+        val provenance = weeklyScoreProvenance(
+            labs, rows, computedId, gateDays, profile, paceApplied = paceApplied,
+        )
+        val publication = FitnessAgeV2WeeklyCandidate.publication(rows, provenance, saturday, candidate)
+        repo.upsertMetricSeriesWithProvenance(publication.first, publication.second)
+    }
+
+    /**
      * Optional, bounded exercise calibration of the existing Nes/Uth result. No qualifying
      * recorded GPS running sessions means the original value is returned EXACTLY.
      * No new database tables, per-pass raw HR scan, or modification to Fitness Age.
@@ -3302,10 +3320,8 @@ object IntelligenceEngine {
         // weekday preview is NOT a persisted weekly score and must not be
         // reported as a successful refresh.
         if (originalRows.isNotEmpty() && newestDay == weeklyDay) {
-            val (rows, paceApplied) = applyWorkoutPaceVo2(repo, originalRows, gate7, profile, importedDeviceId, weeklyDay)
-            repo.upsertMetricSeriesWithProvenance(
-                rows = rows,
-                provenance = weeklyScoreProvenance(labs, rows, computedId, gate7, profile, paceApplied = paceApplied),
+            publishCurrentFitnessAge(
+                repo, labs, originalRows, gate7, profile, importedDeviceId, computedId, weeklyDay,
             )
         }
         originalRows.isNotEmpty() && newestDay == weeklyDay

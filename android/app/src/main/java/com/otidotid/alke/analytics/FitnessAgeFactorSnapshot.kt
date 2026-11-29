@@ -13,6 +13,9 @@ internal fun currentFitnessAgeMetabolicFactor(
 ): MetricSeriesRow? {
     if (factor == null || factor.deviceId != scoreSource || factor.day != scoreDay ||
         factor.key != "fitness_factor_metabolic_delta") return null
+    // No legacy delta may be attributed to a V2 score until a V2 metabolic
+    // component with matching score provenance has been implemented.
+    if (scoreProvenance?.algorithmVersion?.startsWith("fitness-age-v2-") == true) return null
     val legacyAi = MetabolicFitnessAge.ALGORITHM_VERSION
     val newAi = AlkeWeightedFitnessAge.AI_ALGORITHM_VERSION
     // Composite headlines and their metabolic factors may use different version IDs.

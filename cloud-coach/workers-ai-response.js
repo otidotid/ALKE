@@ -65,3 +65,10 @@ export function extractWorkersAIText(result, maxBytes = 128 * 1024) {
   }
   return "";
 }
+
+// Accept one complete JSON answer with an optional Markdown wrapper.
+export function parseStructuredAnswer(raw) {
+  const text = raw.trim();
+  const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(text);
+  return JSON.parse(fenced ? fenced[1] : text);
+}

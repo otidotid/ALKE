@@ -36,6 +36,10 @@ test('cloud candidate contract: all categories, missing data, edges, overlap, co
   predictions=[{type:'NAP',startBin:2,endBin:4,confidence:'HIGH'}];assert.equal((await result({excludedIntervals:[[now-3000,now-2700]]})).episodes.length,0);
   predictions=[{type:'NAP',startBin:2,endBin:4,confidence:'HIGH'},{type:'DAY_SLEEP',startBin:3,endBin:5,confidence:'HIGH'}];
   assert.equal((await worker.fetch(request(),env)).status,502);
+  predictions=[{type:'NAP',startBin:2,endBin:6,confidence:'HIGH'},{type:'DAY_SLEEP',startBin:2,endBin:8,confidence:'MODERATE'}];
+  const noHrv=[awake,awake,...Array(8).fill(asleep),awake,awake].map(b=>[b[0],b[1],null,b[3],b[4],0]);
+  const completed=await result({habitualMidsleepSec:null,bins:noHrv});
+  assert.deepEqual(completed.episodes.map(e=>e.type),['NAP']);
   const before=calls;const missing=Array.from({length:12},()=>[null,null,null,0,0,0]);
   assert.equal((await result({bins:missing})).status,'INSUFFICIENT_DATA');assert.equal(calls,before);
 });

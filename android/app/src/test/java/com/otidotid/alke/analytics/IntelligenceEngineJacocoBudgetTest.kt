@@ -90,9 +90,7 @@ class IntelligenceEngineJacocoBudgetTest {
             // the message: `maskCommentsAndLiterals` has already blanked every string, so the two newer
             // diagnostics are identifiable only because they pass a call rather than a literal.
             "fitness diagnostic" to Regex("""\bdiag\s*\((?!\s*(?:StepsMotionCache|AnalysisPhaseTally)\b)"""),
-            "Fitness upsert" to Regex(
-                """\brepo\s*\.\s*upsertMetricSeriesWithProvenance\s*\(\s*rows\s*=\s*publishedRows\b""",
-            ),
+            "Fitness publication" to Regex("""\bpublishCurrentFitnessAge\s*\("""),
             "Vitality compute" to Regex("""\bvitalityRows\s*\(\s*fa7\b"""),
             "Vitality upsert" to Regex("""\brepo\s*\.\s*upsertMetricSeriesWithProvenance\s*\(\s*currentVitalityRows\b"""),
             "missing weekly history" to Regex("""\bbackfillWeeklyFitnessAndVitalityIfNeeded\s*\("""),
@@ -114,6 +112,42 @@ class IntelligenceEngineJacocoBudgetTest {
             assertTrue("$label moved out of the required serial order", positions.single() > previous)
             previous = positions.single()
         }
+        // The write moved into a shared helper; guard the real write as well as its
+        // position in the automatic pipeline. Both paths must use the same helper.
+        val publicationName = "publishCurrentFitnessAge"
+        val publicationDecl = Regex("""private\s+suspend\s+fun\s+($publicationName)\s*\(""")
+            .findAll(code).toList()
+        assertEquals("Expected one shared publication helper", 1, publicationDecl.size)
+        val publicationOpen = code.indexOf('{', publicationDecl.single().range.last + 1)
+        assertTrue("Missing shared publication body", publicationOpen >= 0)
+        val publicationCode = code.substring(publicationOpen, matchingBrace(code, publicationOpen) + 1)
+        val write = requireExactlyOne(publicationCode,
+            Regex("""\brepo\s*\.\s*upsertMetricSeriesWithProvenance\s*\("""))
+        val prepare = requireExactlyOne(publicationCode,
+            Regex("""\bFitnessAgeV2WeeklyCandidate\s*\.\s*publication\s*\("""))
+        val candidate = requireExactlyOne(publicationCode,
+            Regex("""\bFitnessAgeV2WeeklyCandidate\s*\.\s*read\s*\("""))
+        val vo2 = requireExactlyOne(publicationCode, Regex("""\bapplyWorkoutPaceVo2\s*\("""))
+        val provenance = requireExactlyOne(publicationCode, Regex("""\bweeklyScoreProvenance\s*\("""))
+        assertTrue("Publication must use the unchanged VO2 output and matching provenance",
+            vo2 < candidate && candidate < provenance && provenance < prepare && prepare < write)
+        assertEquals("Expected exactly two publication callers and one declaration", 3,
+            Regex("""\b$publicationName\s*\(""").findAll(code).count())
+        val manualDecl = requireExactlyOne(code, Regex("""\bsuspend\s+fun\s+recomputeFitnessAgeOnly\s*\("""))
+        val manualOpen = code.indexOf('{', manualDecl)
+        assertTrue("Missing manual publication body", manualOpen >= 0)
+        val manualCode = code.substring(manualOpen, matchingBrace(code, manualOpen) + 1)
+        requireExactlyOne(manualCode, Regex("""\b$publicationName\s*\("""))
+        assertEquals("No duplicate direct Fitness write in automatic caller", 0,
+            Regex("""\brepo\s*\.\s*upsertMetricSeriesWithProvenance\s*\(\s*(?:rows\s*=\s*)?publishedRows\b""")
+                .findAll(helperCode).count())
+        assertEquals("Manual caller must not directly write another score", 0,
+            Regex("""\brepo\s*\.\s*upsertMetricSeriesWithProvenance\s*\(""").findAll(manualCode).count())
+        for (name in listOf("withContext", "async", "launch", "coroutineScope", "supervisorScope", "catch")) {
+            assertTrue("Shared publication must remain serial and propagate failures: $name",
+                !Regex("""\b$name\s*\(""").containsMatchIn(publicationCode))
+        }
+
         // Find the call token in literal/comment-masked code first, so commented-out code or a string
         // containing `stepsTraceSink("stepsEst day=...`) cannot satisfy the guard. Then inspect only the
         // corresponding raw first argument, whose literal contents were deliberately masked above.

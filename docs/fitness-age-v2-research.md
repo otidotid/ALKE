@@ -78,3 +78,9 @@ NOT activate a new score or change the APK version.
   changes to workout detection, source metrics or storage. Aerobic status
   still requires validated measured exposure and is not inferred from labels.
 - These are candidate calculation changes, not a production activation.
+
+## Aerobic exposure candidate (read-only)
+- ACSM/ESSA intensity consensus (doi:10.1249/mss.0000000000003795): use 40% to below 60% HR reserve as moderate, and 60% or above as vigorous-or-higher, separate from the existing 30/70 research bands.
+- WHO guideline: https://www.who.int/health-topics/noncommunicable-diseases/physical-activity — 150 moderate-equivalent minutes per week. The 90-day lower bound uses moderate seconds plus twice vigorous seconds; incomplete logs can establish a positive lower bound but never non-adherence. A 90-day average does not prove adherence in every week.
+- The adapter is not wired to this helper: callers must provide independently verified aerobic windows, canonical HR samples and validated HR reserve inputs. No inference from HR alone, no change to existing activity detection or HR zone UI. Wearable exposure has not been calibrated against the cohort's self-reported exposure.
+- Tests cover boundaries, overlapping workouts, missing coverage, mixed dose and impossible exposure totals. Production publication remains unchanged.

@@ -3,6 +3,7 @@ package com.otidotid.alke.analytics
 import com.otidotid.alke.data.DailyMetric
 import com.otidotid.alke.data.MetricSeriesRow
 import com.otidotid.alke.data.WhoopRepository
+import com.otidotid.alke.data.ScoreInputProvenanceRow
 import java.time.LocalDate
 
 /**
@@ -70,5 +71,38 @@ internal object FitnessAgeV2WeeklyCandidate {
         return FitnessAgeV2Candidate.calculate(age, sex, anchor, history,
             FitnessAgeV2Evidence.daily(daily, anchor),
             aerobicGuidelineMet, strengthGuidelineMet)
+    }
+    /**
+     * Experimental V2 publication on the development branch only. Never apply
+     * a new estimate to historical backfill, other keys or incomplete evidence.
+     * Method metadata identifies the provisional model and its limitations.
+     */
+    fun publication(
+        rows: List<MetricSeriesRow>,
+        provenance: List<ScoreInputProvenanceRow>,
+        saturday: String,
+        result: FitnessAgeV2Candidate.Result?,
+    ): Pair<List<MetricSeriesRow>, List<ScoreInputProvenanceRow>> {
+        val anchor = runCatching { LocalDate.parse(saturday) }.getOrNull()
+        if (anchor?.dayOfWeek != java.time.DayOfWeek.SATURDAY ||
+            result == null || !result.estimatedAge.isFinite()) return rows to provenance
+        val headline = rows.singleOrNull { it.key == "fitness_age" && it.day == saturday }
+            ?: return rows to provenance
+        val trace = provenance.singleOrNull {
+            it.key == headline.key && it.day == headline.day && it.deviceId == headline.deviceId
+        } ?: return rows to provenance
+        val window = FitnessAgeV2Research.window(anchor)
+        val summary = "Provisional CRF-derived Fitness Age estimate, not a clinically validated combined age; " +
+            "90-day window=${window.from} through ${window.through}; " +
+            "estimated VO2 median=${result.vo2Median}; FRIEND reference=${result.referenceVo2}; " +
+            "VO2 weeks=${result.vo2Weeks}; observed daily rows=${result.observedDays}; " +
+            "illustrative age slope=${FitnessAgeV2Research.EXAMPLE_LOG_HAZARD_PER_YEAR}; " +
+            "sensitivity scenarios=${result.sensitivityLow} to ${result.sensitivityHigh}; " +
+            "contrasts (not additive)=" + result.contrasts.joinToString { "${it.key}=${it.years}" } +
+            "; sleep, activity, steps, body composition and labs are not independently calibrated headline contributions"
+        return rows.map { if (it == headline) it.copy(value = result.estimatedAge) else it } to
+            provenance.map { if (it == trace) it.copy(
+                algorithmVersion = FitnessAgeV2Candidate.VERSION, observedInputs = summary,
+            ) else it }
     }
 }

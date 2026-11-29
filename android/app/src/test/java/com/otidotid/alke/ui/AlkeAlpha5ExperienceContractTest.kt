@@ -300,4 +300,16 @@ class AlkeAlpha5ExperienceContractTest {
         assertTrue(demo.contains("private const val DAYS = 120"))
         assertTrue(demo.contains("seedRecentHeartRateIfMissing(repo)"))
     }
+    @Test fun agingCoachLivesDirectlyBelowProgressFitnessAgeHeroAndBeforeFactors() {
+        val ui = source("src/main/java/com/otidotid/alke/ui/AlkeExperience.kt")
+        val progress = ui.substringAfter("fun AlkeProgressExperience(").substringBefore("\n@Composable")
+        val hero = progress.indexOf("AlkeFitnessAgeHero(")
+        val coach = progress.indexOf("FitnessAgeAiCard(")
+        val factors = progress.indexOf("AlkeSectionTitle(\"Fitness Factors\")")
+        assertTrue("Aging Coach must be on Progress between the hero and factors",
+            hero >= 0 && coach > hero && factors > coach)
+        assertTrue(Regex("FitnessAgeAiCard\\(").findAll(ui).count() == 1)
+        val health = source("src/main/java/com/otidotid/alke/ui/HealthScreen.kt")
+        assertFalse("No duplicate on secondary Health route", health.contains("FitnessAgeAiCard("))
+    }
 }

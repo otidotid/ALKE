@@ -77,4 +77,31 @@ class FitnessAgeV2EvidenceTest {
             endTs = m.bounds(day, zone).end + 1800)
         assertEquals(26, m.strengthDays(workouts + future, day, zone))
     }
+    @Test fun guidelineIntensitySeparatesLightModerateAndVigorous() {
+        val b = FitnessAgeV2Evidence.Span(100, 120)
+        val workout = WorkoutRow("a", 100, 120, "Running", "manual")
+        val rows = listOf(HrSample("a", 100, 99), HrSample("a", 104, 100),
+            HrSample("a", 108, 119), HrSample("a", 112, 120),
+            HrSample("a", 116, 140))
+        val result = m.hrExposure(rows, listOf(workout, workout.copy(deviceId = "b")),
+            b, 60.0, 160.0)!!
+        assertEquals(16L, result.observedSeconds)
+        assertEquals(8L, result.moderateGuidelineSeconds)
+        assertEquals(4L, result.vigorousGuidelineSeconds)
+        assertNull(m.aerobicGuidelineEvidence(result))
+    }
+
+    @Test fun aerobicEvidenceRequiresPositiveNinetyDayLowerBound() {
+        val target = (150L * 60 * 90 + 6) / 7
+        fun exposure(moderate: Long, vigorous: Long) =
+            FitnessAgeV2Evidence.ZoneExposure(moderate + vigorous, 0, 0, moderate, vigorous)
+        assertEquals(true, m.aerobicGuidelineEvidence(exposure(target, 0)))
+        assertNull(m.aerobicGuidelineEvidence(exposure(target - 1, 0)))
+        assertEquals(true, m.aerobicGuidelineEvidence(exposure(0, (target + 1) / 2)))
+        assertEquals(true, m.aerobicGuidelineEvidence(exposure(target - 200, 100)))
+        assertNull(m.aerobicGuidelineEvidence(null))
+        assertNull(m.aerobicGuidelineEvidence(exposure(0, 0)))
+        assertNull(m.aerobicGuidelineEvidence(
+            FitnessAgeV2Evidence.ZoneExposure(100, 0, 0, 100, 100)))
+    }
 }

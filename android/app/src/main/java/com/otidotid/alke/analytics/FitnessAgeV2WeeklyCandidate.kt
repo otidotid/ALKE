@@ -2,6 +2,7 @@ package com.otidotid.alke.analytics
 
 import com.otidotid.alke.data.DailyMetric
 import com.otidotid.alke.data.MetricSeriesRow
+import com.otidotid.alke.data.WhoopRepository
 import java.time.LocalDate
 
 /**
@@ -11,6 +12,33 @@ import java.time.LocalDate
  * The caller must use the exact Saturday anchor of the production pipeline.
  */
 internal object FitnessAgeV2WeeklyCandidate {
+    /**
+     * Read the canonical repository's existing outputs, never raw HR or snapshots.
+     * Called only for an eligible Saturday; no write, no source-engine invocation.
+     * The production caller must still supply validated behavioral evidence before
+     * replacing a headline. This read path does not activate the candidate.
+     */
+    suspend fun read(
+        repo: WhoopRepository,
+        importedDeviceId: String,
+        saturday: String,
+        age: Double,
+        sex: String,
+        currentVo2: MetricSeriesRow?,
+        freshDaily: List<DailyMetric> = emptyList(),
+        aerobicGuidelineMet: Boolean? = null,
+        strengthGuidelineMet: Boolean? = null,
+    ): FitnessAgeV2Candidate.Result? {
+        val anchor = runCatching { LocalDate.parse(saturday) }.getOrNull() ?: return null
+        if (anchor.dayOfWeek != java.time.DayOfWeek.SATURDAY) return null
+        val from = FitnessAgeV2Research.window(anchor).from.toString()
+        val daily = (repo.daysMerged(importedDeviceId) + freshDaily)
+            .filter { it.day in from..saturday }.associateBy { it.day }.values.toList()
+        val vo2 = repo.metricSeriesComputedUnion(importedDeviceId, "vo2max_est", from, saturday)
+        return compare(saturday, age, sex, daily, vo2, currentVo2,
+            aerobicGuidelineMet, strengthGuidelineMet)
+    }
+
     fun compare(
         saturday: String,
         age: Double,

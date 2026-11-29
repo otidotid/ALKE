@@ -50,4 +50,12 @@ class FitnessAgeFactorSnapshotTest {
         assertNull(visible(row = null))
         assertNull(visible(row = factor.copy(key = "fitness_factor_bmi")))
     }
+
+    @Test fun v2CannotDisplayAnUncalibratedLegacyMetabolicDelta() {
+        val v2 = scoreTrace.copy(algorithmVersion = FitnessAgeV2Candidate.VERSION)
+        assertNull(visible(score = v2))
+        assertNull(visible(score = v2, trace = factorTrace.copy(
+            algorithmVersion = FitnessAgeEngine.ALGORITHM_VERSION)))
+        assertNull(visible(score = v2, trace = null))
+    }
 }

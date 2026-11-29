@@ -192,7 +192,6 @@ fun HealthScreen(
         // Fitness Age is the module's hero, not a buried section below live vitals.
         // The readiness state is still visible when no score exists yet.
         item { FitnessAgeSection(vm = vm, days = days, profile = profile, onOpenSettings = onOpenSettings) }
-        item { FitnessAgeAiCard(vm = vm, profile = profile, days = days) }
         if (today == null && !hasLiveHr) {
             // Even with no history yet, a freshly-connected strap can be told to sync now (#364) — the
             // manual "Sync now" + honest status sits above the empty state so it's always reachable.

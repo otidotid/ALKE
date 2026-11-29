@@ -1694,6 +1694,7 @@ fun AlkeProgressExperience(
             onClick = onFitnessAge,
             history = ageHistory.takeLast(12).map { it.fitnessAge },
         )
+        FitnessAgeAiCard(vm = vm, profile = remember(context) { ProfileStore.from(context.applicationContext) }, days = days)
         AlkeSectionTitle("Fitness Factors")
         val rhr = days.takeLast(7).mapNotNull { it.restingHr?.toDouble() }
             .average().takeIf { it.isFinite() }

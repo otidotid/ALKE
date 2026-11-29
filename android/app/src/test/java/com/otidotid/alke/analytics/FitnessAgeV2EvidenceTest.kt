@@ -1,0 +1,63 @@
+package com.otidotid.alke.analytics
+
+import com.otidotid.alke.data.DailyMetric
+import com.otidotid.alke.data.HrSample
+import com.otidotid.alke.data.WorkoutRow
+import com.otidotid.alke.data.SleepSession
+import java.time.LocalDate
+import java.time.ZoneId
+import org.junit.Assert.*
+import org.junit.Test
+
+class FitnessAgeV2EvidenceTest {
+    private val m = FitnessAgeV2Evidence
+    private val day = LocalDate.parse("2026-11-28")
+    @Test fun missingDaysNotZeroAndFutureExcluded() {
+        val d = m.daily(listOf(
+            DailyMetric("a", day.toString(), restingHr = 48, steps = 9000),
+            DailyMetric("a", day.minusDays(1).toString(), totalSleepMin = 480.0),
+            DailyMetric("a", day.plusDays(1).toString(), steps = 1),
+            DailyMetric("a", day.minusDays(180).toString(), steps = 1)
+        ), day)
+        assertEquals(2, d.observedDays)
+        assertEquals(1, d.stepDays)
+        assertEquals(9000.0, d.meanSteps!!, 0.001)
+        assertEquals(8.0, d.meanSleepHours!!, 0.001)
+        assertEquals(48.0, d.medianRhr!!, 0.001)
+        assertNull(m.daily(emptyList(), day).meanSteps)
+    }
+    @Test fun overlapNotDoubleCounted() {
+        val b = FitnessAgeV2Evidence.Span(100, 200)
+        val a = WorkoutRow("a", 90, 160, "Strength", "manual")
+        val duplicate = WorkoutRow("b", 120, 210, "Strength training", "health-connect")
+        assertEquals(100L, m.strengthSeconds(listOf(a, duplicate), b)!!)
+        assertNull(m.strengthSeconds(listOf(a.copy(sport = "Running")), b))
+    }
+    @Test fun measuredHrDoesNotFillGapsOrCountOverlaps() {
+        val b = FitnessAgeV2Evidence.Span(100, 200)
+        val workout = WorkoutRow("a", 100, 200, "Running", "manual")
+        val rows = listOf(HrSample("a", 100, 120), HrSample("a", 104, 170),
+            HrSample("a", 108, 170), HrSample("a", 190, 170))
+        val result = m.hrExposure(rows, listOf(workout, workout.copy(deviceId = "b")), b, 60.0, 200.0)!!
+        assertEquals(8L, result.observedSeconds)
+        assertEquals(4L, result.lowToModerateSeconds)
+        assertEquals(4L, result.vigorousSeconds)
+        assertNull(m.hrExposure(emptyList(), listOf(workout), b, 60.0, 200.0))
+    }
+    @Test fun clockMidnightWrapDoesNotMakeRegularSleepIrregular() {
+        val zone = ZoneId.of("UTC")
+        val starts = (0L..2L).map { offset ->
+            day.minusDays(offset).atStartOfDay(zone).toEpochSecond() + if (offset == 1L) 60 else -60
+        }
+        val nights = starts.map { SleepSession("a", it, it + 8 * 3600) }
+        val result = m.timing(nights, day, zone)!!
+        assertTrue(result.onsetConcentration > 0.99)
+        assertTrue(result.wakeConcentration > 0.99)
+    }
+    @Test fun bodyCompositionDoesNotConfuseFatWithLeanMass() {
+        val c = m.composition(80.0, 175.0, 15.0)!!
+        assertEquals(68.0, c.leanKg, 0.001)
+        assertEquals(12.0, c.fatKg, 0.001)
+        assertNull(m.composition(80.0, 175.0, Double.NaN))
+    }
+}

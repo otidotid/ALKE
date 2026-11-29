@@ -58,7 +58,7 @@ test('R2 increases completion allowance and records fixed diagnostic on truncate
   assert.ok(logs.every(x=>!x.includes('PRIVATE_TEST_MARKER')&&!x.includes(token)));
 });
 
-test('HIGH walking accepts partial counter evidence but never guesses gait or stairs',async t=>{
+test('HIGH walking accepts missing counters with sustained HR and motion, and requires elevation for stairs',async t=>{
   const original=globalThis.fetch, originalInfo=console.info;
   const logs=[];
   t.after(()=>{globalThis.fetch=original;console.info=originalInfo;});
@@ -74,7 +74,7 @@ test('HIGH walking accepts partial counter evidence but never guesses gait or st
   }
   const unknown=[110,0.4,null,null,1,1];
   assert.equal((await detect(bin,unknown)).length,1);
-  assert.equal((await detect(unknown,unknown)).length,0);
+  assert.equal((await detect(unknown,unknown)).length,1);
   assert.equal((await detect(bin,[110,0.4,0,null,1,1])).length,0);
   assert.equal((await detect(bin,[110,0,null,null,1,1])).length,0);
   assert.equal((await detect(bin,[110,0.4,null,null,0.1,1])).length,0);
@@ -89,7 +89,7 @@ test('HIGH walking accepts partial counter evidence but never guesses gait or st
 });
 
 
-test('v629: sparse cadence, ambiguity rejection and unchanged client safeguards',async t=>{
+test('Sparse cadence, sustained generic workouts and client safeguards',async t=>{
   const original=globalThis.fetch;
   t.after(()=>{globalThis.fetch=original;});
   let prediction={type:'RUNNING',startBin:0,endBin:6,confidence:'HIGH'};
@@ -110,16 +110,16 @@ test('v629: sparse cadence, ambiguity rejection and unchanged client safeguards'
     return result.activities;
   }
   assert.equal((await detect('HIGH',[measured,missing,measured,missing,measured,missing])).length,1);
-  assert.equal((await detect('MEDIUM',[measured,missing,measured,missing,measured,missing])).length,0);
+  assert.equal((await detect('MEDIUM',[measured,missing,measured,missing,measured,missing])).length,1);
   assert.equal((await detect('MEDIUM',[measured,measured,missing,measured,measured,missing])).length,1);
-  assert.equal((await detect('LOW',[measured,missing,measured,missing,measured,missing])).length,0);
-  assert.equal((await detect('HIGH',Array(6).fill(missing))).length,0);
+  assert.equal((await detect('LOW',[measured,missing,measured,missing,measured,missing])).length,1);
+  assert.equal((await detect('HIGH',Array(6).fill(missing))).length,1);
   assert.equal((await detect('HIGH',[weakCadence,missing,weakCadence,missing,weakCadence,missing])).length,0);
   assert.equal((await detect('HIGH',[measured,zero,measured,missing,measured,missing])).length,0);
   assert.equal((await detect('HIGH',[measured,[145,0.4,null,null,0.1,1],measured,missing,measured,missing])).length,0);
   assert.equal((await detect('HIGH',Array(6).fill(measured),[[now-900,now-870]])).length,0);
   prediction={type:'WORKOUT',startBin:0,endBin:6,confidence:'HIGH'};
-  assert.equal((await detect('HIGH',Array(6).fill(missing))).length,0);
+  assert.equal((await detect('HIGH',Array(6).fill(missing))).length,1);
   assert.equal((await detect('MEDIUM',Array(6).fill(missing))).length,0);
   assert.equal((await detect('HIGH',Array(6).fill([145,0,null,null,1,1]))).length,0);
   assert.equal((await detect('HIGH',Array(6).fill([null,0.4,65,null,0,1]))).length,0);
@@ -129,7 +129,7 @@ test('v629: sparse cadence, ambiguity rejection and unchanged client safeguards'
   assert.equal((await detect('HIGH',Array(6).fill(measured))).length,0);
 });
 
-test('v629 native gait corroboration, missing data, and no generic exertion auto-log',async t=>{
+test('Native gait corroboration and HR-motion detection without a counter',async t=>{
   const original=globalThis.fetch;
   t.after(()=>{globalThis.fetch=original;});
   const bins=Array.from({length:30},()=>[145,0.4,null,null,1,1]);
@@ -142,14 +142,62 @@ test('v629 native gait corroboration, missing data, and no generic exertion auto
     return (await response.json()).activityDetection.activities;
   }
   assert.equal((await detect(gait)).length,1);
-  assert.equal((await detect(undefined)).length,0);
+  assert.equal((await detect(undefined)).length,1);
   assert.equal((await detect(Array.from({length:30},()=>[0,8,10]))).length,0);
   assert.equal((await detect(Array.from({length:30},()=>[25,0,30]))).length,0);
   const missingMotion=bins.map((b,i)=>i===4?[145,null,null,null,1,0]:b);
   assert.equal((await detect(gait,missingMotion)).length,0);
   prediction={...prediction,type:'WORKOUT'};
-  assert.equal((await detect(gait)).length,0);
-  assert.equal((await detect(undefined)).length,0);
+  assert.equal((await detect(gait)).length,1);
+  assert.equal((await detect(undefined)).length,1);
   const invalid=await worker.fetch(req('MEDIUM',bins,[],Array.from({length:30},()=>[20,20,30])),env);
   assert.equal(invalid.status,400);
+});
+
+test('v666 auto-logs WHOOP 4 walks, runs and generic workouts without step or gait data', async t => {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  let prediction;
+  globalThis.fetch = async () => Response.json({
+    choices: [{finish_reason:'stop', message:{content:JSON.stringify({activities:[prediction]})}}],
+    usage: {total_tokens:100},
+  });
+  const start = now - 900;
+  async function detect(type, bins, { mode, excluded = [], restingHr = 60, confidence = 'HIGH' } = {}) {
+    prediction = {type, startBin:0, endBin:bins.length, confidence};
+    const template = req(mode, bins, excluded);
+    const body = await template.json();
+    body.restingHr = restingHr;
+    const response = await worker.fetch(new Request(template.url, {
+      method:'POST', headers:template.headers, body:JSON.stringify(body),
+    }), env);
+    assert.equal(response.status, 200);
+    return (await response.json()).activityDetection.activities;
+  }
+  const samples = (hr, motion, n = 20) => Array.from({length:n}, () => [hr,motion,null,null,1,1]);
+  for (const mode of [undefined,'LOW','MEDIUM','HIGH']) {
+    for (const [type, hr, motion, kind] of [
+      ['WALKING',86,0.15,'ACTIVITY'], ['RUNNING',132,0.23,'WORKOUT'], ['WORKOUT',112,0.14,'WORKOUT'],
+    ]) {
+      const rows = samples(hr,motion);
+      const events = await detect(type, rows, {mode});
+      assert.equal(events.length, 1);
+      const [event] = events;
+      const end = start + rows.length*30;
+      // The installed Android v666 parser checks the ID, time bounds, kind, source and confidence.
+      const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(
+        'activity-detection-v1:'+start+':'+end+':'+type));
+      assert.deepEqual(event, {id:Buffer.from(digest).toString('hex'),type,startTs:start,endTs:end,
+        confidence:'HIGH',source:'cloud-ai',kind});
+      assert.equal((await detect(type,rows,{mode,excluded:[[start,start+30]]})).length,0);
+    }
+  }
+  assert.equal((await detect('RUNNING',samples(132,0.23),{restingHr:null})).length,1);
+  assert.equal((await detect('WORKOUT',samples(112,0.14),{confidence:'MODERATE'})).length,0);
+  assert.equal((await detect('WORKOUT',samples(130,0.001))).length,0);
+  assert.equal((await detect('WORKOUT',samples(64,0.4))).length,0);
+  assert.equal((await detect('WORKOUT',samples(64,0.01).with(5,[155,1.3,null,null,1,1]))).length,0);
+  assert.equal((await detect('RUNNING',samples(73,0.15))).length,0);
+  assert.equal((await detect('WALKING',samples(86,0.15,2))).length,0); // MEDIUM needs 3 bins.
+  assert.equal((await detect('CLIMBING_STAIRS',samples(130,0.3))).length,0);
 });

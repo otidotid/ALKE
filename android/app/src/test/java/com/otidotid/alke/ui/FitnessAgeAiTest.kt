@@ -69,13 +69,21 @@ class FitnessAgeAiTest {
         ))!!
         assertEquals("Sleep was steady. Keep easy runs consistent.", review.summary)
         assertEquals("Sleep was steady.", review.well)
-        assertEquals("Aerobic volume may be lower.", review.improve)
-        assertEquals("Add one easy run if recovered.", review.next)
+        assertEquals("Aerobic volume may be lower.\n\nAdd one easy run if recovered.", review.improve)
         assertTrue(review.retrieved)
         assertEquals(1, review.references.size)
         assertEquals("https://europepmc.org/article/MED/12345", review.references.first().url)
         assertEquals("Keep your easy runs consistent.", FitnessAgeAi.completeSentences("Keep your easy runs consistent. A half finished", 55, 3))
-        assertFalse(FitnessAgeAi.parseReview("Sleep was steady.", emptyList())!!.retrieved)
+        assertFalse(FitnessAgeAi.parseReview(raw, emptyList())!!.retrieved)
+        assertNull(FitnessAgeAi.parseReview("Sleep was steady.", emptyList()))
         assertNull(FitnessAgeAi.parseReview("Unfinished sentence", emptyList()))
+    }
+    @Test fun legacyWorkerHeadingsRetainSpecificActionsWithinImprove() {
+        val raw = "Direction: Fitness Age can benefit from aerobic consistency. What helped: Sleep stayed steady. What held you back: Recorded aerobic volume was lower. Next-week priority: Add two easy 30-minute runs if recovered."
+        val review = FitnessAgeAi.parseReview(raw, emptyList())!!
+        assertEquals("Sleep stayed steady.", review.well)
+        assertTrue(review.improve!!.contains("Recorded aerobic volume was lower."))
+        assertTrue(review.improve!!.contains("Add two easy 30-minute runs if recovered."))
+        assertNull(FitnessAgeAi.parseReview("SUMMARY: All is well. WELL: Sleep was steady.", emptyList()))
     }
 }

@@ -9,7 +9,7 @@ class FitnessAgeV2CandidateTest {
     private val m = FitnessAgeV2Candidate
     private val anchor = LocalDate.parse("2026-11-28")
     private val daily = FitnessAgeV2Evidence.Daily(80, 70, 48.0, 70, 8.0, 75, 9000.0)
-    private fun points(v: Double) = (0L..4L).map { m.Vo2(anchor.minusWeeks(it), v) }
+    private fun points(v: Double) = (0L..4L).map { FitnessAgeV2Candidate.Vo2(anchor.minusWeeks(it), v) }
 
     @Test fun friendMediansAndSexAreExplicit() {
         assertEquals(35.3, m.referenceVo2(44.5, "male")!!, 1e-9)
@@ -50,8 +50,8 @@ class FitnessAgeV2CandidateTest {
     }
 
     @Test fun historicalVo2DoesNotLeakOrMultiplyDuplicateWeeks() {
-        val data = points(45.0) + m.Vo2(anchor.plusDays(1), 80.0) +
-            m.Vo2(anchor.minusDays(90), 80.0) + m.Vo2(anchor.minusDays(7), 45.0)
+        val data = points(45.0) + FitnessAgeV2Candidate.Vo2(anchor.plusDays(1), 80.0) +
+            FitnessAgeV2Candidate.Vo2(anchor.minusDays(90), 80.0) + FitnessAgeV2Candidate.Vo2(anchor.minusDays(7), 45.0)
         val result = m.calculate(44.5, "male", anchor, data, daily)!!
         assertEquals(5, result.vo2Weeks)
         assertEquals(45.0, result.vo2Median, 1e-9)

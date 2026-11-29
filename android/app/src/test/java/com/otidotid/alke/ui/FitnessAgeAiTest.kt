@@ -61,4 +61,21 @@ class FitnessAgeAiTest {
         assertFalse(envelope(false, scoreTrace).contains("Previously validated"))
         assertFalse(envelope(true, scoreTrace.copy(algorithmVersion = "fitness-age-v2-90d-product-policy-1")).contains("Previously validated"))
     }
+    @Test fun reviewUsesCompleteSentencesAndOnlyReturnedReferences() {
+        val raw = "SUMMARY: Sleep was steady. Keep easy runs consistent. WELL: Sleep was steady. IMPROVE: Aerobic volume may be lower. NEXT: Add one easy run if recovered."
+        val review = FitnessAgeAi.parseReview(raw, listOf(
+            "Europe PMC | Aerobic training and fitness | https://europepmc.org/article/MED/12345",
+            "Unknown | Sleep | https://example.org/fake"
+        ))!!
+        assertEquals("Sleep was steady. Keep easy runs consistent.", review.summary)
+        assertEquals("Sleep was steady.", review.well)
+        assertEquals("Aerobic volume may be lower.", review.improve)
+        assertEquals("Add one easy run if recovered.", review.next)
+        assertTrue(review.retrieved)
+        assertEquals(1, review.references.size)
+        assertEquals("https://europepmc.org/article/MED/12345", review.references.first().url)
+        assertEquals("Keep your easy runs consistent.", FitnessAgeAi.completeSentences("Keep your easy runs consistent. A half finished", 55, 3))
+        assertFalse(FitnessAgeAi.parseReview("Sleep was steady.", emptyList())!!.retrieved)
+        assertNull(FitnessAgeAi.parseReview("Unfinished sentence", emptyList()))
+    }
 }

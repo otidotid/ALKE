@@ -16,12 +16,7 @@ object FitnessAgePaceEngine {
     const val MIN_DISPLAY = -2.0
     const val MAX_DISPLAY = 3.0
 
-    data class Point(val day: String, val fitnessAge: Double, val algorithmVersion: String? = null)
-
-    // Preserve the pre-V2 behavior for historical/untagged scores. A V2 method
-    // change is a discontinuity, not a physiological trend.
-    private fun methodGroup(version: String?): String =
-        version?.takeIf { it.startsWith("fitness-age-v2-") } ?: "legacy"
+    data class Point(val day: String, val fitnessAge: Double)
 
     enum class Confidence { CALIBRATING, LOW, MEDIUM, HIGH }
 
@@ -37,21 +32,17 @@ object FitnessAgePaceEngine {
     fun calculate(points: List<Point>): Result {
         // Invalid values are ignored. Duplicate dates are consolidated by keeping
         // the last supplied result for that weekly anchor.
-        val ordered = points.asSequence()
+        val clean = points.asSequence()
             .filter { it.fitnessAge.isFinite() }
             .mapNotNull { point ->
                 runCatching { LocalDate.parse(point.day) }.getOrNull()
-                    ?.let { it to point }
+                    ?.let { it to point.fitnessAge }
             }
             .toList()
             .groupBy({ it.first }, { it.second })
             .map { (date, values) -> date to values.last() }
             .sortedBy { it.first }
-        val latestMethod = methodGroup(ordered.lastOrNull()?.second?.algorithmVersion)
-        val clean = ordered.asReversed()
-            .takeWhile { methodGroup(it.second.algorithmVersion) == latestMethod }
-            .take(MAX_POINTS).asReversed()
-            .map { it.first to it.second.fitnessAge }
+            .takeLast(MAX_POINTS)
 
         val confidence = when {
             clean.size < MIN_POINTS -> Confidence.CALIBRATING

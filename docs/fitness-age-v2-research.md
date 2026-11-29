@@ -26,16 +26,16 @@ NOT activate a new score or change the APK version.
   provisional model and sensitivity testing is required before activation.
 - Preserve V1 historical rows and provenance; do not backdate new coefficients
   into an old snapshot. Introduce explicit V2 method metadata, coverage, and
-  factor-level contribution explanation. Do not compare across a method
-  discontinuity as if it were a change in physiology.
-- Pace of aging must use the same model on comparable time horizons.
+  factor-level contribution explanation. Method changes may affect the displayed trend.
+- Owner decision: preserve existing Pace of Aging behavior using the continuous stored
+  Fitness Age history across method versions, with no additional calibration period.
 - Run full Personal regression, including sleep/nap and HR, before signing.
 - No clinical validation or guarantee of agreement with another product.
 
 ## Owner-approved scope lock
 - 90 calendar days, weekly Saturday publication; no change to data retention or history routing.
 - Fitness Age consumes existing outputs; no changes to VO2max, HR, sleep, recovery, strain, HRV, steps, calories, workouts, BLE, sync, database, backup, Drive, snapshots, cloud worker, AI configuration, UI design or navigation.
-- Preserve the V1 history and isolate the method transition for pace of aging.
+- Preserve the V1 history and keep the existing continuous Pace of Aging calculation.
 - No production activation until the candidate and its source-of-truth integration pass regression.
 
 ## Provisional candidate implementation
@@ -56,3 +56,10 @@ NOT activate a new score or change the APK version.
 - Steps, HR zone dose-response, sleep regularity, body composition, and labs
   still require defensible incremental calibration/coverage; no fabricated
   age deltas. The candidate does not yet replace the V1 headline.
+
+## Owner decision: continuous Pace of Aging
+- Restore the existing pace calculation and history reader exactly, including the
+  original minimum four points and maximum twelve points. No V2-specific reset,
+  version filtering, or additional calibration. Method changes may contribute
+  to the displayed trend; it is a trend in Fitness Age estimates, not a measured
+  physiological aging rate. Keep the original score history unchanged.

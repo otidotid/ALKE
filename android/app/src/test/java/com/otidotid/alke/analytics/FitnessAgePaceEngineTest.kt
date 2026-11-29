@@ -67,30 +67,4 @@ class FitnessAgePaceEngineTest {
         assertEquals(12, result.sampleWeeks)
         assertEquals(FitnessAgePaceEngine.Confidence.HIGH, result.confidence)
     }
-
-    @Test fun newFitnessAgeMethodDoesNotCreateArtificialPace() {
-        val legacy = weekly(32.0, 32.0, 32.0, 32.0)
-        val version = FitnessAgeV2Candidate.VERSION
-        val first = FitnessAgePaceEngine.Point("2026-01-31", 28.0, version)
-        val recalibrating = FitnessAgePaceEngine.calculate(legacy + first)
-        assertFalse(recalibrating.ready)
-        assertEquals(1, recalibrating.sampleWeeks)
-        val more = (1L..3L).map {
-            FitnessAgePaceEngine.Point(LocalDate.parse(first.day).plusWeeks(it).toString(), 28.0, version)
-        }
-        val steady = FitnessAgePaceEngine.calculate(legacy + first + more)
-        assertEquals(0.0, steady.pace!!, 0.0)
-        assertEquals(4, steady.sampleWeeks)
-        val revised = FitnessAgePaceEngine.Point("2026-02-28", 30.0, "fitness-age-v2-revision-2")
-        assertEquals(1, FitnessAgePaceEngine.calculate(legacy + first + more + revised).sampleWeeks)
-    }
-
-    @Test fun missingProvenanceBreaksV2SequenceRatherThanBridgingIt() {
-        val version = FitnessAgeV2Candidate.VERSION
-        val points = weekly(28.0, 29.0, 31.0, 28.0, 28.0).mapIndexed { i, p ->
-            p.copy(algorithmVersion = if (i == 2) null else version)
-        }
-        assertEquals(2, FitnessAgePaceEngine.calculate(points).sampleWeeks)
-        assertFalse(FitnessAgePaceEngine.calculate(points).ready)
-    }
 }

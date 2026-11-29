@@ -1634,17 +1634,9 @@ fun AlkeProgressExperience(
         initialValue = emptyList(), key1 = vm.activeStrapId, key2 = days,
     ) {
         value = runCatching {
-            val history = vm.repo.metricSeriesComputedUnion(vm.activeStrapId, "fitness_age", "0000-01-01", "9999-12-31")
+            vm.repo.metricSeriesComputedUnion(vm.activeStrapId, "fitness_age", "0000-01-01", "9999-12-31")
                 .filter { it.value.isFinite() }.sortedBy { it.day }
-            // Keep the entire chart history. Only the bounded pace window needs
-            // exact stored method metadata; no source metric is recomputed.
-            val paceStart = (history.size - FitnessAgePaceEngine.MAX_POINTS).coerceAtLeast(0)
-            history.mapIndexed { index, row ->
-                val version = if (index >= paceStart) vm.repo.scoreInputDetails(
-                    row.deviceId, row.day, row.key,
-                )?.algorithmVersion else null
-                FitnessAgePaceEngine.Point(row.day, row.value, version)
-            }
+                .map { FitnessAgePaceEngine.Point(it.day,it.value) }
         }.getOrDefault(emptyList())
     }
     val agePace = remember(ageHistory) { FitnessAgePaceEngine.calculate(ageHistory) }

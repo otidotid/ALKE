@@ -1,5 +1,7 @@
 package com.otidotid.alke.ui
 
+import com.otidotid.alke.analytics.AlkeWeightedFitnessAge
+import com.otidotid.alke.analytics.MetabolicFitnessAge
 import com.otidotid.alke.data.DailyMetric
 import com.otidotid.alke.data.MetricSeriesRow
 import com.otidotid.alke.data.ScoreInputProvenanceRow
@@ -33,5 +35,30 @@ class FitnessAgeAiTest {
     @Test fun noEvidenceDoesNotTriggerAi() {
         assertNull(FitnessAgeAi.evidence(LocalDate.parse("2026-11-29"), ZoneId.of("UTC"), 40.0,
             emptyList(), emptyList(), emptyList(), emptyList(), null))
+    }
+    @Test fun aiMetabolicFactorIsReadOnlyAndRequiresExactPublishedProvenanceAndConsent() {
+        val score = MetricSeriesRow("s", "2026-11-28", "fitness_age", 32.0)
+        val factor = MetricSeriesRow("s", "2026-11-28", "fitness_factor_metabolic_delta", -1.0)
+        val scoreTrace = ScoreInputProvenanceRow("s", score.day, score.key, "s",
+            AlkeWeightedFitnessAge.AI_ALGORITHM_VERSION, "captured request A")
+        val factorTrace = ScoreInputProvenanceRow("s", factor.day, factor.key, "s",
+            MetabolicFitnessAge.ALGORITHM_VERSION, "captured request A")
+        fun delta(st: ScoreInputProvenanceRow? = scoreTrace, ft: ScoreInputProvenanceRow? = factorTrace,
+                  allowed: Boolean = true) = FitnessAgeAi.publishedAiMetabolicDelta(score, st, factor, ft, allowed)
+        assertEquals(-1.0, delta()!!, 0.0)
+        assertNull(delta(allowed = false))
+        assertNull(delta(ft = null))
+        assertNull(delta(ft = factorTrace.copy(observedInputs = "captured request B")))
+        assertNull(delta(ft = factorTrace.copy(day = "2026-11-21")))
+        assertNull(delta(st = scoreTrace.copy(algorithmVersion = "fitness-age-v2-90d-product-policy-1")))
+        val date = LocalDate.parse("2026-11-29")
+        fun envelope(allowed: Boolean, st: ScoreInputProvenanceRow) = FitnessAgeAi.evidence(
+            date, ZoneId.of("UTC"), 40.0, emptyList(), listOf(score), emptyList(), emptyList(),
+            st, labAllowed = allowed, aiMetabolicDelta = -1.0)!!
+        val permitted = envelope(true, scoreTrace)
+        assertTrue(permitted.contains("Previously validated and score-matched AI metabolic estimate: -1.0"))
+        assertFalse(permitted.contains("captured request A"))
+        assertFalse(envelope(false, scoreTrace).contains("Previously validated"))
+        assertFalse(envelope(true, scoreTrace.copy(algorithmVersion = "fitness-age-v2-90d-product-policy-1")).contains("Previously validated"))
     }
 }

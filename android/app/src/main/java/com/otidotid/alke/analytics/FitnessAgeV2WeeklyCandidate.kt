@@ -35,8 +35,17 @@ internal object FitnessAgeV2WeeklyCandidate {
         val daily = (repo.daysMerged(importedDeviceId) + freshDaily)
             .filter { it.day in from..saturday }.associateBy { it.day }.values.toList()
         val vo2 = repo.metricSeriesComputedUnion(importedDeviceId, "vo2max_est", from, saturday)
+        // Bounded existing workout output only. Unknown strength remains unknown;
+        // even a truncated result can establish a positive lower bound.
+        val zone = java.time.ZoneId.systemDefault()
+        val bounds = FitnessAgeV2Evidence.bounds(anchor, zone)
+        val workouts = if (strengthGuidelineMet == null)
+            repo.workoutsForPaceCalibration(bounds.start, bounds.end - 1, limit = 1000)
+            else emptyList()
+        val strength = strengthGuidelineMet ?:
+            FitnessAgeV2Evidence.strengthGuidelineEvidence(workouts, anchor, zone)
         return compare(saturday, age, sex, daily, vo2, currentVo2,
-            aerobicGuidelineMet, strengthGuidelineMet)
+            aerobicGuidelineMet, strength)
     }
 
     fun compare(

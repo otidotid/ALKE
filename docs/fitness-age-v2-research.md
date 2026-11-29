@@ -45,11 +45,12 @@ NOT activate a new score or change the APK version.
 - CRF sensitivity scenarios use 0.89 and 0.83 per MET from
   https://doi.org/10.1136/bjsports-2023-107849; the age slope 0.1 is illustrative.
 - The joint PA/sleep cohort, https://doi.org/10.1016/j.jshs.2022.07.003,
-  supplies adjusted recommended-sleep stratum hazard ratios for aerobic and
-  strength guideline status. No estimate for unknown status or other sleep
-  strata. Wearable/log equivalence to self-reported exposure is NOT validated.
-- Overlapping CRF and joint behavior contrasts are not multiplied; their
-  midpoint is a provisional sensitivity heuristic, not a clinical model.
+  supplies adjusted age-specific sleep stratum hazard ratios for aerobic and
+  strength guideline status. Unknown status and fractional category gaps remain unclassified. Wearable/log equivalence to self-reported exposure is NOT validated.
+- Overlapping CRF and joint behavior contrasts are not multiplied or averaged;
+  CRF remains the center and behavior is a separate sensitivity scenario until
+  a defensible incremental coefficient is available. A neutral behavior factor
+  cannot pull a favorable CRF estimate toward chronological age.
 - The weekly adapter reads existing VO2 outputs and daily metrics with a
   Saturday anchor, excludes future records, and requires three weekly VO2
   points. It is not yet hooked into the automatic publication pipeline.
@@ -63,3 +64,17 @@ NOT activate a new score or change the APK version.
   version filtering, or additional calibration. Method changes may contribute
   to the displayed trend; it is a trend in Fitness Age estimates, not a measured
   physiological aging rate. Keep the original score history unchanged.
+
+## Verified reference and workout coverage refinement
+- Rechecked the FRIEND registry medians (PMID 34809986), CRF umbrella review
+  (PMID 38599681), and the full joint activity/sleep Table 2 (PMC9923431).
+- Estimated CRF also has population-level outcome associations (PMID 39271056);
+  this does not establish individual accuracy of ALKE's specific VO2 estimator.
+- Read-only strength evidence counts distinct recorded training days after
+  unioning overlapping sessions. A positive lower bound can establish an
+  average of two recorded days per week; absence of records cannot establish
+  non-adherence. Never use strength minutes as strength training frequency.
+- The candidate adapter reads a bounded existing workout query only; no
+  changes to workout detection, source metrics or storage. Aerobic status
+  still requires validated measured exposure and is not inferred from labels.
+- These are candidate calculation changes, not a production activation.

@@ -37,7 +37,8 @@ class FitnessAgeV2CandidateTest {
         assertEquals(listOf("crf"), a.contrasts.map { it.key })
         assertNull(m.behaviorLogHazard(null, false, 8.0, 80))
         assertNull(m.behaviorLogHazard(false, false, 8.0, 5))
-        assertNull(m.behaviorLogHazard(false, false, 10.0, 80))
+        assertNull(m.behaviorLogHazard(false, false, 9.5, 80))
+        assertEquals(ln(2.20), m.behaviorLogHazard(false, false, 10.0, 80)!!, 1e-9)
     }
 
     @Test fun jointlyEstimatedBehaviorNotProductOfMarginalHazards() {
@@ -47,6 +48,8 @@ class FitnessAgeV2CandidateTest {
         assertEquals(0.0, m.behaviorLogHazard(true, true, 8.0, 80)!!, 1e-9)
         val result = m.calculate(44.5, "male", anchor, points(50.0), daily, true, true)!!
         assertEquals(2, result.contrasts.size)
+        assertEquals(m.calculate(44.5, "male", anchor, points(50.0), daily)!!.estimatedAge,
+            result.estimatedAge, 1e-9)
     }
 
     @Test fun historicalVo2DoesNotLeakOrMultiplyDuplicateWeeks() {
@@ -56,5 +59,14 @@ class FitnessAgeV2CandidateTest {
         assertEquals(5, result.vo2Weeks)
         assertEquals(45.0, result.vo2Median, 1e-9)
         assertNull(m.calculate(44.5, "male", anchor, data.take(2), daily))
+    }
+
+    @Test fun ageSpecificSleepStrataMatchPublishedTable() {
+        assertEquals(ln(1.08), m.behaviorLogHazard(true, true, 6.0, 80, 40.0)!!, 1e-9)
+        assertEquals(ln(1.40), m.behaviorLogHazard(true, true, 9.0, 80, 70.0)!!, 1e-9)
+        assertEquals(0.0, m.behaviorLogHazard(true, true, 9.0, 80, 40.0)!!, 1e-9)
+        assertEquals(ln(2.32), m.behaviorLogHazard(false, true, 10.0, 80, 40.0)!!, 1e-9)
+        assertNull(m.behaviorLogHazard(true, true, 6.5, 80, 40.0))
+        assertNull(m.behaviorLogHazard(true, true, 8.5, 80, 70.0))
     }
 }

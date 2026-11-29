@@ -7,13 +7,13 @@ import kotlin.math.ln
  * Evidence-linked provisional model, not a clinically calibrated joint risk model.
  * FRIEND 2022 Table 3 (treadmill, RER >= 1.0) supplies the reference medians.
  * CRF effect: BJSM 2024 umbrella review, doi:10.1136/bjsports-2023-107849.
- * Physical activity: doi:10.1016/j.jshs.2022.07.003, Table 2, recommended
- * sleep stratum. It jointly evaluates aerobic and muscle-strengthening
+ * Physical activity: doi:10.1016/j.jshs.2022.07.003, Table 2, age-specific
+ * sleep strata. It jointly evaluates aerobic and muscle-strengthening
  * activity rather than multiplying two marginal risk ratios.
  *
  * All individual contrasts are displayed as sensitivity estimates. The
- * midpoint of the range of overlapping contrasts is an explicit research
- * heuristic, NOT a fitted combination or an individual mortality prediction.
+ * primary CRF contrast remains the center; the joint behavior contrast is
+ * a separate sensitivity scenario, NOT a fitted combined model or prediction.
  * No production score is published by this object.
  */
 internal object FitnessAgeV2Candidate {
@@ -70,18 +70,27 @@ internal object FitnessAgeV2Candidate {
         strengthGuidelineMet: Boolean?,
         sleepHours: Double?,
         sleepDays: Int,
+        age: Double = 40.0,
     ): Double? {
         if (aerobicGuidelineMet == null || strengthGuidelineMet == null ||
-            sleepHours == null || !sleepHours.isFinite() ||
-            sleepDays < MIN_SLEEP_DAYS || sleepHours !in 7.0..9.0) return null
-        // Exact adjusted estimates from the recommended-duration reference stratum.
-        // Other sleep strata are NOT interpolated or treated as a causal penalty.
-        val hazard = when {
-            aerobicGuidelineMet && strengthGuidelineMet -> 1.0
-            aerobicGuidelineMet -> 1.21
-            strengthGuidelineMet -> 1.56
-            else -> 1.68
+            sleepHours == null || !sleepHours.isFinite() || sleepHours !in 0.1..24.0 ||
+            sleepDays < MIN_SLEEP_DAYS || !age.isFinite() || age !in 18.0..84.0) return null
+        // Table 2 of the joint cohort. The NHIS categories were reported in
+        // integer hours; leave fractional gaps unclassified instead of inventing
+        // an interpolation. The older group has a different reference duration.
+        val upper = if (age > 64.0) 8.0 else 9.0
+        val stratum = when {
+            sleepHours <= 6.0 -> 1
+            sleepHours in 7.0..upper -> 0
+            sleepHours >= upper + 1.0 -> 2
+            else -> return null
         }
+        val hazard = when {
+            aerobicGuidelineMet && strengthGuidelineMet -> doubleArrayOf(1.00, 1.08, 1.40)
+            aerobicGuidelineMet -> doubleArrayOf(1.21, 1.28, 1.54)
+            strengthGuidelineMet -> doubleArrayOf(1.56, 1.43, 2.32)
+            else -> doubleArrayOf(1.68, 1.59, 2.20)
+        }[stratum]
         return ln(hazard)
     }
 
@@ -111,13 +120,16 @@ internal object FitnessAgeV2Candidate {
         val contrasts = mutableListOf(Contrast("crf", primary))
         val behavior = FitnessAgeV2Research.ageDelta(
             behaviorLogHazard(aerobicGuidelineMet, strengthGuidelineMet,
-                daily.meanSleepHours, daily.sleepDays),
+                daily.meanSleepHours, daily.sleepDays, age),
             FitnessAgeV2Research.EXAMPLE_LOG_HAZARD_PER_YEAR)
         if (behavior != null) contrasts.add(Contrast("joint_activity_sleep", behavior))
         // These studies do not mutually adjust for every variable. Do NOT
         // multiply their risk ratios or count sleep/strength as extra terms.
         val scenarios = contrasts.map { it.years } + alternate
-        val center = if (behavior == null) primary else (primary + behavior) / 2.0
+        // A zero behavior contrast must not move a healthy CRF estimate back
+        // toward chronological age. The studies have different reference groups;
+        // averaging the estimates would imply a joint model we do not have.
+        val center = primary
         return Result((age + center).coerceIn(20.0, 80.0),
             (age + scenarios.minOrNull()!!).coerceIn(20.0, 80.0),
             (age + scenarios.maxOrNull()!!).coerceIn(20.0, 80.0),

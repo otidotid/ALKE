@@ -86,6 +86,27 @@ internal object FitnessAgeV2Evidence {
         "weight lifting", "powerlifting", "resistance training", "bodyweight training",
         "calisthenics")
 
+    /**
+     * Conservative lower bound of recorded strength days, not a count of
+     * workouts. Overlapping sources and sessions on the same day count once.
+     * Fully contained sessions only: never infer timing outside the window.
+     */
+    fun strengthDays(workouts: List<WorkoutRow>, anchor: LocalDate, zone: ZoneId): Int {
+        val bounds = bounds(anchor, zone)
+        val qualifying = workouts.filter {
+            it.sport.trim().lowercase(Locale.ROOT) in strengthNames &&
+                it.startTs >= bounds.start && it.endTs <= bounds.end && it.endTs > it.startTs
+        }
+        return union(qualifying.map { Span(it.startTs, it.endTs) }, bounds)
+            .map { Instant.ofEpochSecond(it.start).atZone(zone).toLocalDate() }
+            .distinct().size
+    }
+
+    /** A positive lower bound may establish sufficient recorded frequency;
+     *  missing or sparse logs never establish non-adherence. */
+    fun strengthGuidelineEvidence(workouts: List<WorkoutRow>, anchor: LocalDate, zone: ZoneId): Boolean? =
+        true.takeIf { strengthDays(workouts, anchor, zone) * 7L >= 2L * FitnessAgeV2Research.WINDOW_DAYS }
+
     /** Only explicit, verified labels; no assumption based on HR or generic HIIT. */
     fun strengthSeconds(workouts: List<WorkoutRow>, bounds: Span): Long? {
         val qualifying = workouts.filter { it.sport.trim().lowercase(Locale.ROOT) in strengthNames }

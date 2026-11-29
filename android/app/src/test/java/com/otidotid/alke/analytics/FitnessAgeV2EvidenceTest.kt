@@ -60,4 +60,21 @@ class FitnessAgeV2EvidenceTest {
         assertEquals(12.0, c.fatKg, 0.001)
         assertNull(m.composition(80.0, 175.0, Double.NaN))
     }
+
+    @Test fun strengthFrequencyIsNotInflatedByDuplicateSessions() {
+        val zone = ZoneId.of("UTC")
+        val first = FitnessAgeV2Research.window(day).from
+        val workouts = (0L..25L).map { i ->
+            val ts = first.plusDays(i * 3).atStartOfDay(zone).toEpochSecond() + 3600
+            WorkoutRow("a", ts, ts + 1800, "Strength", "manual")
+        }
+        val duplicates = workouts.map { it.copy(deviceId = "b") }
+        assertEquals(26, m.strengthDays(workouts + duplicates, day, zone))
+        assertEquals(true, m.strengthGuidelineEvidence(workouts + duplicates, day, zone))
+        assertNull(m.strengthGuidelineEvidence(workouts.take(25), day, zone))
+        assertNull(m.strengthGuidelineEvidence(emptyList(), day, zone))
+        val future = workouts.first().copy(startTs = m.bounds(day, zone).end,
+            endTs = m.bounds(day, zone).end + 1800)
+        assertEquals(26, m.strengthDays(workouts + future, day, zone))
+    }
 }

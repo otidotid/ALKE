@@ -65,6 +65,7 @@ internal object FitnessAgeAi {
         history: List<MetricSeriesRow>, vo2: List<MetricSeriesRow>,
         workouts: List<WorkoutRow>, trace: ScoreInputProvenanceRow?,
         bodyFactors: Map<String, Double> = emptyMap(),
+        labAllowed: Boolean = false,
     ): String? {
         val through = today.minusDays(1)
         val from = through.minusDays(89)
@@ -119,12 +120,12 @@ internal object FitnessAgeAi {
                 val part = matched?.observedInputs?.substringAfter("product adjustments=", "")?.substringBefore(";")
                 val adjustments = Regex("(sleep_policy|hrv_policy|steps_policy|strength_policy|metabolic_policy)=(-?[0-9]+(?:\\.[0-9]+)?)")
                     .findAll(part.orEmpty()).mapNotNull { m ->
-                        m.groupValues[2].toDoubleOrNull()?.takeIf { it in -4.0..4.0 }?.let { m.groupValues[1] + ":" + fmt(it) }
+                        m.groupValues[2].toDoubleOrNull()?.takeIf { it in -4.0..4.0 && (labAllowed || m.groupValues[1] != "metabolic_policy") }?.let { m.groupValues[1] + ":" + fmt(it) }
                     }.toList()
                 appendLine("Published secondary offsets (before total cap): ${adjustments.joinToString().ifBlank { "unavailable" }}")
             }
             for (key in listOf("fitness_factor_bmi","fitness_factor_whtr","fitness_factor_body_fat")) {
-                bodyFactors[key]?.takeIf { it.isFinite() && it > 0 }?.let { appendLine("Consented stored score-date body measurement $key=${fmt(it)}; contextual only, not proof of its separate contribution") }
+                bodyFactors[key]?.takeIf { labAllowed }?.takeIf { it.isFinite() && it > 0 }?.let { appendLine("Consented stored score-date body measurement $key=${fmt(it)}; contextual only, not proof of its separate contribution") }
             }
             appendLine("Scientific guidance (fixed verified references): WHO 2020 physical activity guidelines: adults generally aim for 150–300 minutes moderate or 75–150 vigorous aerobic activity weekly or equivalent, and strength work on at least two days; build gradually. AASM/SRS 2015 adult sleep consensus: adults generally need at least 7 hours regularly. BJSM 2024 CRF umbrella review: higher cardiorespiratory fitness is associated with better health outcomes; association does not predict an individual's age change. These are guidance, not a validation of ALKE's score.")
         }
@@ -147,7 +148,7 @@ internal object FitnessAgeAi {
         val body = if (labAllowed && last != null) listOf("fitness_factor_bmi","fitness_factor_whtr","fitness_factor_body_fat").mapNotNull { key ->
             repo.metricSeries(last.deviceId, key, last.day, last.day).firstOrNull { it.deviceId == last.deviceId && it.day == last.day && it.key == key }?.let { key to it.value }
         }.toMap() else emptyMap()
-        val allowed = evidence(day, zone, age, daily, scores, vo2, workouts, trace, body) ?: return null
+        val allowed = evidence(day, zone, age, daily, scores, vo2, workouts, trace, body, labAllowed) ?: return null
         // Never send exact lab-derived factors without their separate consent.
         if (!permitted(context) || (labAllowed && !LabInterpretationConsent.read(context))) return null
         val prefs = context.applicationContext.getSharedPreferences("alke_fitness_age_ai", Context.MODE_PRIVATE)

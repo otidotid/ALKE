@@ -34,6 +34,8 @@ internal object FitnessAgeV2Evidence {
         val observedSeconds: Long,
         val lowToModerateSeconds: Long,
         val vigorousSeconds: Long,
+        val moderateGuidelineSeconds: Long = 0,
+        val vigorousGuidelineSeconds: Long = 0,
     )
     data class SleepTiming(
         val nights: Int,
@@ -134,6 +136,8 @@ internal object FitnessAgeV2Evidence {
         var observed = 0L
         var low = 0L
         var vigorous = 0L
+        var guidelineModerate = 0L
+        var guidelineVigorous = 0L
         var windowIndex = 0
         for (i in 0 until sorted.lastIndex) {
             val s = sorted[i]
@@ -149,10 +153,33 @@ internal object FitnessAgeV2Evidence {
                 observed += seconds
                 if (fraction >= 0.70) vigorous += seconds
                 else if (fraction >= 0.30) low += seconds
+                // ACSM relative intensity proxy, separate from the legacy research bands.
+                if (fraction >= 0.60) guidelineVigorous += seconds
+                else if (fraction >= 0.40) guidelineModerate += seconds
                 j++
             }
         }
-        return if (observed > 0) ZoneExposure(observed, low, vigorous) else null
+        return if (observed > 0) ZoneExposure(observed, low, vigorous,
+            guidelineModerate, guidelineVigorous) else null
+    }
+
+    /**
+     * Positive-only 90-day average of measured aerobic activity.
+     * Caller MUST restrict the workout windows to independently verified aerobic
+     * exercise, use canonical HR samples and validated HRR inputs. HR alone
+     * cannot classify resistance exercise as aerobic. Missing coverage never
+     * establishes non-adherence. This is a wearable proxy, not equivalence to
+     * the self-reported exposure in the joint cohort.
+     * ACSM/ESSA doi:10.1249/mss.0000000000003795; WHO 150 moderate or 75 vigorous min/week.
+     */
+    fun aerobicGuidelineEvidence(exposure: ZoneExposure?): Boolean? {
+        if (exposure == null || exposure.observedSeconds <= 0 ||
+            exposure.moderateGuidelineSeconds < 0 || exposure.vigorousGuidelineSeconds < 0 ||
+            exposure.moderateGuidelineSeconds > exposure.observedSeconds ||
+            exposure.vigorousGuidelineSeconds > exposure.observedSeconds - exposure.moderateGuidelineSeconds ||
+            exposure.observedSeconds > FitnessAgeV2Research.WINDOW_DAYS * 25L * 3600L) return null
+        val equivalentSeconds = exposure.moderateGuidelineSeconds + 2 * exposure.vigorousGuidelineSeconds
+        return true.takeIf { equivalentSeconds * 7 >= 150L * 60 * FitnessAgeV2Research.WINDOW_DAYS }
     }
 
     /**

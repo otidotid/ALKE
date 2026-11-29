@@ -28,6 +28,9 @@ internal object FitnessAgeV2Evidence {
         val meanSleepHours: Double?,
         val stepDays: Int,
         val meanSteps: Double?,
+        val hrvDays: Int = 0,
+        val medianHrv: Double? = null,
+        val durationConsistency: Double? = null,
     )
     data class Span(val start: Long, val end: Long)
     data class ZoneExposure(
@@ -60,9 +63,11 @@ internal object FitnessAgeV2Evidence {
         val rhr = valid.mapNotNull { it.restingHr?.toDouble()?.takeIf { v -> v in 30.0..120.0 } }
         val sleep = valid.mapNotNull { it.totalSleepMin?.takeIf { v -> v.isFinite() && v > 0 && v <= 1440 } }
         val steps = valid.mapNotNull { it.steps?.takeIf { v -> v >= 0 } }
+        val hrv = valid.mapNotNull { it.avgHrv?.takeIf { v -> v.isFinite() && v in 1.0..300.0 } }
         return Daily(valid.size, rhr.size, median(rhr),
             sleep.size, sleep.takeIf { it.isNotEmpty() }?.average()?.div(60.0),
-            steps.size, steps.takeIf { it.isNotEmpty() }?.average())
+            steps.size, steps.takeIf { it.isNotEmpty() }?.average(),
+            hrv.size, median(hrv), VitalityEngine.sleepConsistency(sleep.map { it / 60.0 }))
     }
 
     fun bounds(anchor: LocalDate, zone: ZoneId): Span {

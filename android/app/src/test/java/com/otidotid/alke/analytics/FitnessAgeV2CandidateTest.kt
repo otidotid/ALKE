@@ -8,7 +8,7 @@ import kotlin.math.ln
 class FitnessAgeV2CandidateTest {
     private val m = FitnessAgeV2Candidate
     private val anchor = LocalDate.parse("2026-11-28")
-    private val daily = FitnessAgeV2Evidence.Daily(80, 70, 48.0, 70, 8.0, 75, 9000.0)
+    private val daily = FitnessAgeV2Evidence.Daily(80, 70, 48.0, 70, 8.0, 75, 7000.0)
     private fun points(v: Double) = (0L..4L).map { FitnessAgeV2Candidate.Vo2(anchor.minusWeeks(it), v) }
 
     @Test fun friendMediansAndSexAreExplicit() {
@@ -48,7 +48,7 @@ class FitnessAgeV2CandidateTest {
         assertEquals(0.0, m.behaviorLogHazard(true, true, 8.0, 80)!!, 1e-9)
         val result = m.calculate(44.5, "male", anchor, points(50.0), daily, true, true)!!
         assertEquals(2, result.contrasts.size)
-        assertEquals(m.calculate(44.5, "male", anchor, points(50.0), daily)!!.estimatedAge,
+        assertEquals(m.calculate(44.5, "male", anchor, points(50.0), daily)!!.estimatedAge - 0.5,
             result.estimatedAge, 1e-9)
     }
 
@@ -68,5 +68,23 @@ class FitnessAgeV2CandidateTest {
         assertEquals(ln(2.32), m.behaviorLogHazard(false, true, 10.0, 80, 40.0)!!, 1e-9)
         assertNull(m.behaviorLogHazard(true, true, 6.5, 80, 40.0))
         assertNull(m.behaviorLogHazard(true, true, 8.5, 80, 70.0))
+    }
+    @Test fun secondaryFactorsAreBoundedAndNeverPullNeutralAgeTowardChronologicalAge() {
+        val missing = daily.copy(sleepDays = 0, stepDays = 0)
+        val core = m.calculate(44.5, "male", anchor, points(50.0), missing)!!
+        val neutral = m.calculate(44.5, "male", anchor, points(50.0), daily,
+            metabolic = FitnessAgeV2Candidate.MetabolicEvidence(20.0, 0.0))!!
+        assertEquals(core.estimatedAge, neutral.estimatedAge, 1e-9)
+        val good = m.calculate(44.5, "male", anchor, points(50.0),
+            daily.copy(meanSteps = 11000.0, hrvDays = 80, medianHrv = 70.0,
+                durationConsistency = 1.0), strengthGuidelineMet = true)!!
+        assertTrue(good.estimatedAge < core.estimatedAge)
+        val poor = m.calculate(44.5, "male", anchor, points(50.0),
+            daily.copy(meanSteps = 1000.0, meanSleepHours = 3.0, hrvDays = 80, medianHrv = 5.0,
+                durationConsistency = 0.1), strengthGuidelineMet = false,
+            metabolic = FitnessAgeV2Candidate.MetabolicEvidence(50.0, 4.0))!!
+        assertTrue(poor.estimatedAge > core.estimatedAge)
+        assertEquals(4.0, poor.adjustmentTotal, 1e-9)
+        assertTrue(good.adjustmentTotal >= -4.0)
     }
 }

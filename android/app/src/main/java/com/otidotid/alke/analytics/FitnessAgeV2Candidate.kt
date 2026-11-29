@@ -12,12 +12,12 @@ import kotlin.math.ln
  * activity rather than multiplying two marginal risk ratios.
  *
  * All individual contrasts are displayed as sensitivity estimates. The
- * primary CRF contrast remains the center; the joint behavior contrast is
+ * primary CRF contrast anchors a bounded product wellness policy; the joint behavior contrast is
  * a separate sensitivity scenario, NOT a fitted combined model or prediction.
  * No production score is published by this object.
  */
 internal object FitnessAgeV2Candidate {
-    const val VERSION = "fitness-age-v2-90d-provisional-1"
+    const val VERSION = "fitness-age-v2-90d-product-policy-1"
     private val maleMedians = doubleArrayOf(46.5, 39.7, 35.3, 29.2, 24.6, 20.6, 17.6)
     private val femaleMedians = doubleArrayOf(36.6, 28.3, 25.7, 22.9, 19.6, 17.2, 15.4)
     private const val MIN_VO2_POINTS = 3
@@ -34,6 +34,8 @@ internal object FitnessAgeV2Candidate {
         val referenceVo2: Double,
         val vo2Weeks: Int,
         val observedDays: Int,
+        val adjustments: List<Contrast> = emptyList(),
+        val adjustmentTotal: Double = 0.0,
     )
 
     /** Linear interpolation across decade midpoints is an ALKE policy, not a FRIEND formula. */
@@ -94,10 +96,45 @@ internal object FitnessAgeV2Candidate {
         return ln(hazard)
     }
 
+    data class MetabolicEvidence(val bodyFatPct: Double? = null, val glucoseDelta: Double? = null)
+
+    /** Owner-authorized wellness policy. Existing Vitality factor shapes,
+     * excluding RHR and VO2, are shrunk by 50%; group and total caps limit
+     * overlap. Neutral or missing factors do not average toward chrono age.
+     * These are product adjustments, not fitted clinical coefficients.
+     */
+    internal fun policyAdjustments(age: Double, sex: String, daily: FitnessAgeV2Evidence.Daily,
+                                   strength: Boolean?, metabolic: MetabolicEvidence): List<Contrast> {
+        val sleep = daily.meanSleepHours?.takeIf { daily.sleepDays >= 28 && it in 1.0..16.0 }
+        val consistency = daily.durationConsistency?.takeIf { sleep != null && it in 0.0..1.0 }
+        val hrv = daily.medianHrv?.takeIf { daily.hrvDays >= 28 && it in 1.0..300.0 }
+        val steps = daily.meanSteps?.takeIf { daily.stepDays >= 28 && it in 0.0..100000.0 }
+        val parts = VitalityEngine.contributions(VitalityEngine.Inputs(
+            chronoAge = age, sleepHours = sleep, sleepConsistency = consistency,
+            rmssd = hrv, rmssdNorm = VitalityEngine.rmssdNorm(age), steps = steps,
+        )).associateBy { it.key }
+        fun group(vararg keys: String): Double? {
+            val measured = keys.mapNotNull { parts[it]?.lnHazard }
+            return measured.takeIf { it.isNotEmpty() }?.sum()
+                ?.let { (0.5 * it / FitnessAgeV2Research.EXAMPLE_LOG_HAZARD_PER_YEAR).coerceIn(-1.5, 1.5) }
+        }
+        return buildList {
+            group("sleep", "consistency")?.let { add(Contrast("sleep_policy", it)) }
+            group("hrv")?.let { add(Contrast("hrv_policy", it)) }
+            group("steps")?.let { add(Contrast("steps_policy", it)) }
+            strength?.let { add(Contrast("strength_policy", if (it) -0.5 else 0.5)) }
+            val fat = metabolic.bodyFatPct?.takeIf { it in 3.0..65.0 }
+            val glucose = metabolic.glucoseDelta?.takeIf { it.isFinite() && it >= 0.0 }
+            val upper = if (sex.equals("male", ignoreCase = true)) 25.0 else 32.0
+            val fatDelta = fat?.let { ((it - upper).coerceAtLeast(0.0) * 0.15).coerceAtMost(4.0) }
+            if (fatDelta != null || glucose != null)
+                add(Contrast("metabolic_policy", (0.5 * ((fatDelta ?: 0.0) + (glucose ?: 0.0))).coerceIn(0.0, 2.0)))
+        }
+    }
+
     /**
      * Existing estimated VO2 only: RHR and strain are upstream of Nes/Uth
-     * and must NOT be added again. Steps, sleep regularity, composition and
-     * labs remain evidence until their incremental effects are established.
+     * and must NOT be added again. Secondary factors use explicitly bounded product-policy adjustments.
      * Unknown activity classification never becomes sedentary.
      */
     fun calculate(
@@ -105,6 +142,7 @@ internal object FitnessAgeV2Candidate {
         daily: FitnessAgeV2Evidence.Daily,
         aerobicGuidelineMet: Boolean? = null,
         strengthGuidelineMet: Boolean? = null,
+        metabolic: MetabolicEvidence = MetabolicEvidence(),
     ): Result? {
         val reference = referenceVo2(age, sex) ?: return null
         val points = validVo2(vo2, anchor)
@@ -125,14 +163,15 @@ internal object FitnessAgeV2Candidate {
         if (behavior != null) contrasts.add(Contrast("joint_activity_sleep", behavior))
         // These studies do not mutually adjust for every variable. Do NOT
         // multiply their risk ratios or count sleep/strength as extra terms.
-        val scenarios = contrasts.map { it.years } + alternate
         // A zero behavior contrast must not move a healthy CRF estimate back
         // toward chronological age. The studies have different reference groups;
         // averaging the estimates would imply a joint model we do not have.
-        val center = primary
+        val adjustments = policyAdjustments(age, sex, daily, strengthGuidelineMet, metabolic)
+        val adjustment = adjustments.sumOf { it.years }.coerceIn(-4.0, 4.0)
+        val center = primary + adjustment
         return Result((age + center).coerceIn(20.0, 80.0),
-            (age + scenarios.minOrNull()!!).coerceIn(20.0, 80.0),
-            (age + scenarios.maxOrNull()!!).coerceIn(20.0, 80.0),
-            contrasts, observed, reference, points.size, daily.observedDays)
+            (age + minOf(primary, alternate) + adjustment).coerceIn(20.0, 80.0),
+            (age + maxOf(primary, alternate) + adjustment).coerceIn(20.0, 80.0),
+            contrasts, observed, reference, points.size, daily.observedDays, adjustments, adjustment)
     }
 }

@@ -2924,6 +2924,18 @@ object IntelligenceEngine {
      * V2 uses only existing output rows; historical backfill remains V1.
      * This branch is experimental until the scientific and regression gates pass.
      */
+    private fun fitnessAgeV2MetabolicEvidence(labs: WeeklyLabInputs, saturday: String): FitnessAgeV2Candidate.MetabolicEvidence {
+        val anchor = runCatching { java.time.LocalDate.parse(saturday) }.getOrNull()
+            ?: return FitnessAgeV2Candidate.MetabolicEvidence()
+        val window = FitnessAgeV2Research.window(anchor)
+        fun within(day: String): Boolean =
+            runCatching { window.contains(java.time.LocalDate.parse(day)) }.getOrDefault(false)
+        val bodyFat = labs.body["body_fat"]?.takeIf { within(it.sourceDay) }?.normalizedValue
+        val glucose = labs.customGlycemic?.takeIf { labs.primaryGlycemicPresence.isEmpty() && within(it.row.day) }
+            ?.result?.ageDeltaYears
+        return FitnessAgeV2Candidate.MetabolicEvidence(bodyFat, glucose)
+    }
+
     private suspend fun publishCurrentFitnessAge(
         repo: WhoopRepository,
         labs: WeeklyLabInputs,
@@ -2940,6 +2952,7 @@ object IntelligenceEngine {
         val currentVo2 = rows.singleOrNull { it.key == "vo2max_est" && it.day == saturday }
         val candidate = if (currentVo2 != null) FitnessAgeV2WeeklyCandidate.read(
             repo, importedDeviceId, saturday, profile.age, profile.sex, currentVo2, gateDays,
+            metabolic = fitnessAgeV2MetabolicEvidence(labs, saturday),
         ) else null
         val provenance = weeklyScoreProvenance(
             labs, rows, computedId, gateDays, profile, paceApplied = paceApplied,

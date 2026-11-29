@@ -29,6 +29,7 @@ internal object FitnessAgeV2WeeklyCandidate {
         freshDaily: List<DailyMetric> = emptyList(),
         aerobicGuidelineMet: Boolean? = null,
         strengthGuidelineMet: Boolean? = null,
+        metabolic: FitnessAgeV2Candidate.MetabolicEvidence = FitnessAgeV2Candidate.MetabolicEvidence(),
     ): FitnessAgeV2Candidate.Result? {
         val anchor = runCatching { LocalDate.parse(saturday) }.getOrNull() ?: return null
         if (anchor.dayOfWeek != java.time.DayOfWeek.SATURDAY) return null
@@ -55,7 +56,7 @@ internal object FitnessAgeV2WeeklyCandidate {
         val strength = strengthGuidelineMet ?:
             FitnessAgeV2Evidence.strengthGuidelineEvidence(workouts, anchor, zone)
         return compare(saturday, age, sex, daily, vo2, currentVo2,
-            aerobicGuidelineMet, strength)
+            aerobicGuidelineMet, strength, metabolic)
     }
 
     internal fun hasKnownEstimator(row: MetricSeriesRow, trace: ScoreInputProvenanceRow?): Boolean {
@@ -78,6 +79,7 @@ internal object FitnessAgeV2WeeklyCandidate {
         currentVo2: MetricSeriesRow?,
         aerobicGuidelineMet: Boolean? = null,
         strengthGuidelineMet: Boolean? = null,
+        metabolic: FitnessAgeV2Candidate.MetabolicEvidence = FitnessAgeV2Candidate.MetabolicEvidence(),
     ): FitnessAgeV2Candidate.Result? {
         val anchor = runCatching { LocalDate.parse(saturday) }.getOrNull() ?: return null
         if (anchor.dayOfWeek != java.time.DayOfWeek.SATURDAY) return null
@@ -90,7 +92,7 @@ internal object FitnessAgeV2WeeklyCandidate {
             }
         return FitnessAgeV2Candidate.calculate(age, sex, anchor, history,
             FitnessAgeV2Evidence.daily(daily, anchor),
-            aerobicGuidelineMet, strengthGuidelineMet)
+            aerobicGuidelineMet, strengthGuidelineMet, metabolic)
     }
     /**
      * Experimental V2 publication on the development branch only. Never apply
@@ -112,7 +114,7 @@ internal object FitnessAgeV2WeeklyCandidate {
             it.key == headline.key && it.day == headline.day && it.deviceId == headline.deviceId
         } ?: return rows to provenance
         val window = FitnessAgeV2Research.window(anchor)
-        val summary = "Provisional CRF-derived Fitness Age estimate, not a clinically validated combined age; " +
+        val summary = "ALKE multifactor wellness estimate; product heuristic, not a clinically validated combined age; " +
             "90-day window=${window.from} through ${window.through}; " +
             "estimated VO2 median=${result.vo2Median}; FRIEND reference=${result.referenceVo2}; " +
             "VO2 weeks=${result.vo2Weeks}; observed daily rows=${result.observedDays}; " +
@@ -120,7 +122,8 @@ internal object FitnessAgeV2WeeklyCandidate {
             "illustrative age slope=${FitnessAgeV2Research.EXAMPLE_LOG_HAZARD_PER_YEAR}; " +
             "sensitivity scenarios=${result.sensitivityLow} to ${result.sensitivityHigh}; " +
             "contrasts (not additive)=" + result.contrasts.joinToString { "${it.key}=${it.years}" } +
-            "; sleep, activity, steps, body composition and labs are not independently calibrated headline contributions"
+            "; product adjustments=" + result.adjustments.joinToString { "${it.key}=${it.years}" } +
+            "; bounded adjustment=${result.adjustmentTotal}; secondary coefficients are ALKE policy, not clinical calibration"
         return rows.map { if (it == headline) it.copy(value = result.estimatedAge) else it } to
             provenance.map { if (it == trace) it.copy(
                 algorithmVersion = FitnessAgeV2Candidate.VERSION, observedInputs = summary,

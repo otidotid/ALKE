@@ -4,6 +4,14 @@ import com.otidotid.alke.R
 import androidx.compose.ui.res.stringResource
 import android.content.Context
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -732,42 +740,125 @@ private fun ConsolidatedInsightSignals(day: DailyMetric?) {
         }
     }
 }
+/** Presentation only. Preserve every existing section and body; unstructured text remains visible. */
+internal fun insightSummaryDisplaySections(text: String): List<Pair<String?, String>> {
+    val headings = Regex("(?im)^[ \\t]*(WHAT CHANGED|LIKELY CONTRIBUTOR|WHAT TO DO TODAY|CONFIDENCE)[ \\t]*(?::[ \\t]*|(?=\\r?$))")
+        .findAll(text).toList()
+    if (headings.isEmpty()) return listOf(null to text)
+    return buildList {
+        val prefix = text.substring(0, headings.first().range.first).trim()
+        if (prefix.isNotEmpty()) add(null to prefix)
+        headings.forEachIndexed { index, match ->
+            val end = headings.getOrNull(index + 1)?.range?.first ?: text.length
+            add(match.groupValues[1].uppercase(Locale.ROOT) to text.substring(match.range.last + 1, end).trim())
+        }
+    }
+}
+
 @Composable
 private fun ConsolidatedInsightAiSummary(
     summary: InsightAiResult,
     onRetry: () -> Unit,
     onCoach: () -> Unit = {},
 ) {
-    AlkeCard(tint = Color(0xFFEAC17A)) {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically,
+    var showDetails by rememberSaveable { mutableStateOf(false) }
+    val sections = remember(summary.text) { insightSummaryDisplaySections(summary.text) }
+    val preview = sections.firstOrNull { it.second.isNotBlank() }?.second ?: summary.text
+    val sourceLabel = if (summary.isCloudAi) "AI interpretation · based on Insight data only"
+        else "Local evidence summary · AI interpretation adds detail when available"
+    val gold = Color(0xFFF0BF60)
+    val cyan = Color(0xFF26DEEB)
+    val white = Color(0xFFF5FCFF)
+    AlkePanel(Modifier.fillMaxWidth(), onClick = { showDetails = true }) {
+        Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(44.dp).clip(CircleShape).background(gold.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = gold)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("YOUR INSIGHT SUMMARY", color = gold, fontSize = 10.sp, letterSpacing = 1.4.sp,
+                    fontWeight = FontWeight.SemiBold)
+                Text(preview, color = white, fontSize = 13.sp, lineHeight = 19.sp,
+                    maxLines = 4, overflow = TextOverflow.Ellipsis)
+                Text(sourceLabel, color = cyan, fontSize = 11.sp)
+            }
+            Icon(Icons.Filled.ChevronRight, contentDescription = "Open Your Insight Summary", tint = cyan)
+        }
+    }
+    if (showDetails) {
+        InsightSummarySheet(summary, sections, sourceLabel, onRetry,
+            onCoach = { showDetails = false; onCoach() }, onDismiss = { showDetails = false })
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun InsightSummarySheet(
+    summary: InsightAiResult,
+    sections: List<Pair<String?, String>>,
+    sourceLabel: String,
+    onRetry: () -> Unit,
+    onCoach: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val gold = Color(0xFFF0BF60)
+    val cyan = Color(0xFF26DEEB)
+    val green = Color(0xFF38DE9C)
+    val white = Color(0xFFF5FCFF)
+    val muted = Color(0xFF9BB9C5)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = state,
+        containerColor = Color(0xFF0B2433),
+        contentColor = white,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.78f).dp)
+                .verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Filled.AutoAwesome, contentDescription = "ALKE AI",
-                    tint = Color(0xFFEAC17A), modifier = Modifier.size(28.dp))
-                Column {
-                    Overline("AI · INSIGHTS-ONLY EVIDENCE")
-                    Text("Your Insight Summary", style = AlkeType.title2,
-                        color = Color(0xFFEAC17A))
+                Box(Modifier.size(44.dp).clip(CircleShape).background(gold.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = gold)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Your Insight Summary", color = white, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Text("AI · INSIGHTS-ONLY EVIDENCE", color = muted, fontSize = 10.sp, letterSpacing = 1.4.sp)
                 }
             }
-            Text(summary.text, style = AlkeType.subhead, color = Palette.textPrimary)
-            Text(
-                if (summary.isCloudAi) "AI interpretation · based on Insight data only"
-                else "Local evidence summary · AI interpretation adds detail when available",
-                style = AlkeType.footnote, color = Palette.textSecondary,
-            )
+            sections.forEach { (heading, body) ->
+                val (label, tint) = when (heading) {
+                    "WHAT CHANGED" -> "What changed" to green
+                    "LIKELY CONTRIBUTOR" -> "Likely contributor" to gold
+                    "WHAT TO DO TODAY" -> "What to do today" to cyan
+                    "CONFIDENCE" -> "Confidence" to muted
+                    else -> heading to white
+                }
+                AlkePanel(Modifier.fillMaxWidth()) {
+                    if (label != null) Text(label, color = tint, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(body, color = white, fontSize = 14.sp, lineHeight = 21.sp)
+                }
+            }
+            Text(sourceLabel, color = muted, fontSize = 11.sp, lineHeight = 16.sp)
             if (!summary.isCloudAi && !summary.canRetryCloud) {
                 Text("AI interpretation needs AI enabled and health-data consent in Me settings.",
-                    style = AlkeType.footnote, color = Palette.textTertiary)
+                    color = muted, fontSize = 11.sp, lineHeight = 16.sp)
             }
             if (!summary.isCloudAi && summary.canRetryCloud) {
                 OutlinedButton(onClick = onRetry) {
-                    Text("Refresh with AI")
+                    Text("Refresh with AI", color = cyan)
                 }
             }
-            PremiumLink("Explore with ALKE AI", "Open AI Coach", onCoach)
+            AlkePanel(Modifier.fillMaxWidth()) {
+                PremiumLink("Explore with ALKE AI", "Open AI Coach", onCoach)
+            }
             Text("Based exclusively on evidence in this Insight module · association is not causation",
-                style = AlkeType.footnote, color = Palette.textTertiary)
+                color = muted, fontSize = 11.sp, lineHeight = 16.sp)
         }
     }
 }

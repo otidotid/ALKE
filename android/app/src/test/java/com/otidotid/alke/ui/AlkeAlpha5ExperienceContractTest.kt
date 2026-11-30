@@ -312,4 +312,19 @@ class AlkeAlpha5ExperienceContractTest {
         val health = source("src/main/java/com/otidotid/alke/ui/HealthScreen.kt")
         assertFalse("No duplicate on secondary Health route", health.contains("FitnessAgeAiCard("))
     }
+    @Test fun insightSummaryPremiumSheetRetainsExistingContentAndCallbacks() {
+        val ui = source("src/main/java/com/otidotid/alke/ui/InsightsScreen.kt")
+        val card = ui.substringAfter("private fun ConsolidatedInsightAiSummary(")
+            .substringBefore("// MARK: - \"What moves you\" deep-link")
+        assertTrue(card.contains("ModalBottomSheet("))
+        assertTrue(card.contains("insightSummaryDisplaySections(summary.text)"))
+        assertTrue(card.contains("Text(body, color = white"))
+        assertTrue(card.contains("OutlinedButton(onClick = onRetry)"))
+        assertTrue(card.contains("PremiumLink(\"Explore with ALKE AI\", \"Open AI Coach\", onCoach)"))
+        val text = "WHAT CHANGED\nOriginal observation.\n\nLIKELY CONTRIBUTOR\nOriginal association.\n\nWHAT TO DO TODAY\nOriginal advice.\n\nCONFIDENCE\nModerate"
+        val parts = insightSummaryDisplaySections(text)
+        assertTrue(parts.map { it.first } == listOf("WHAT CHANGED", "LIKELY CONTRIBUTOR", "WHAT TO DO TODAY", "CONFIDENCE"))
+        assertTrue(parts.map { it.second } == listOf("Original observation.", "Original association.", "Original advice.", "Moderate"))
+        assertTrue(insightSummaryDisplaySections("Unstructured original text.") == listOf(null to "Unstructured original text."))
+    }
 }

@@ -21,6 +21,14 @@ import java.io.IOException
 import kotlin.coroutines.resume
 
 /** Single transport for ALKE Cloud Coach. Memory and conversation summaries stay server-side. */
+/** Structured transport error; existing callers still receive the same human-readable message. */
+internal class CloudCoachHttpException(
+    val status: Int,
+    val retryAfterSeconds: Long?,
+    val retryable: Boolean,
+    message: String,
+) : Exception(message)
+
 class CloudCoachClient(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -198,10 +206,18 @@ class CloudCoachClient(
         client.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                val message = runCatching { JSONObject(text).optString("error") }.getOrNull()
-                    ?.takeIf { it.isNotBlank() }
+                val details = runCatching { JSONObject(text) }.getOrNull()
+                val message = details?.optString("error")?.takeIf { it.isNotBlank() }
                     ?: "Cloud Coach gagal (${response.code})."
-                error(message)
+                val retryAfter = response.header("Retry-After")?.trim()?.toLongOrNull()
+                    ?: Regex("(?i)retry after\\s+(\\d+)s").find(message)?.groupValues?.get(1)?.toLongOrNull()
+                throw CloudCoachHttpException(
+                    response.code,
+                    retryAfter?.takeIf { it >= 0 },
+                    response.code == 429 || (details?.optBoolean("retryable", response.code in 500..599)
+                        ?: (response.code in 500..599)),
+                    message,
+                )
             }
             val json = JSONObject(text)
             val answer = json.optString("answer").trim()

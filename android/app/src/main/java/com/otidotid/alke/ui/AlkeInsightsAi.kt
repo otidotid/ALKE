@@ -84,8 +84,10 @@ internal object AlkeInsightsAi {
             !AlkePrefs.coachSignals(context)) return null
 
         val allowed = evidence.context()
+        // Prompt revision invalidates summaries cached before nutrition recommendations were consolidated.
+        val cacheKey = "insight-nutrition-v674\n$allowed"
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (prefs.getString(KEY_EVIDENCE, null) == allowed) {
+        if (prefs.getString(KEY_EVIDENCE, null) == cacheKey) {
             return prefs.getString(KEY_SUMMARY, null)?.takeIf { it.isNotBlank() }
         }
         val cloud = CloudCoachClient()
@@ -123,7 +125,7 @@ internal object AlkeInsightsAi {
         }
         val cleaned = AlkeSynthesisAi.clean(answer).take(1000).takeIf { it.isNotBlank() }
             ?: return null
-        prefs.edit().putString(KEY_EVIDENCE, allowed).putString(KEY_SUMMARY, cleaned).apply()
+        prefs.edit().putString(KEY_EVIDENCE, cacheKey).putString(KEY_SUMMARY, cleaned).apply()
         return cleaned
     }
 

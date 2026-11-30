@@ -619,15 +619,14 @@ val expCandidates = experimentCandidates(
 
         if (caloriesExpanded) {
             item {
-                CaloriesBreakdownCard(activeToday, profile, true, nutrition.caloriesKcal, todayFood.isNotEmpty())
-            }
-            item { TotalCaloriesTargetCard(activeToday, profile, true, onTargetChanged = { insightEvidenceRevision++ }) }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
-                    CaloriesIntakeSection(todayFood, allFood.orEmpty(), energy.totalKcal,
-                        onSave = { entry -> scope.launch { foodRepo.save(entry); insightEvidenceRevision++ } },
-                        onDelete = { entry -> scope.launch { foodRepo.delete(entry.id, entry.localDay); insightEvidenceRevision++ } })
-                }
+                PremiumDailyJournalCalories(
+                    today = currentDayKey, energy = energy, activeToday = activeToday,
+                    profile = profile, target = calorieTarget, todayEntries = todayFood,
+                    allEntries = allFood.orEmpty(), foodLoaded = allFood != null, activeHistory = activeHistory,
+                    onTargetChanged = { insightEvidenceRevision++ },
+                    onSave = { entry -> scope.launch { foodRepo.save(entry); insightEvidenceRevision++ } },
+                    onDelete = { entry -> scope.launch { foodRepo.delete(entry.id, entry.localDay); insightEvidenceRevision++ } },
+                )
             }
         }
 

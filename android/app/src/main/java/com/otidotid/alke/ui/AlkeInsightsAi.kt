@@ -98,7 +98,7 @@ internal object AlkeInsightsAi {
             "Discuss the recorded effects/associations of mood and caffeine when evidence supports " +
             "them; interpret logged calorie intake and estimated expenditure cautiously, without assuming unlogged food is zero or the day is complete. Explicitly state when paired history is insufficient. Distinguish observed " +
             "association from causation; NEVER fabricate an impact. " +
-            "Provide 3-6 concise plain-language sentences, no diagnosis or invented metrics."
+            "Provide 3-6 concise, natural plain-language sentences with practical recommendations. When confirmed nutrition is available, integrate a useful nutrition observation or suggestion into this same summary rather than listing numbers. No diagnosis or invented metrics."
         val rules = "You are the isolated ALKE Insights evidence summarizer. " +
             "The supplied healthContext is your entire allowed factual universe. " +
             "Never retrieve, infer or use other app modules, history, prior conversations, " +

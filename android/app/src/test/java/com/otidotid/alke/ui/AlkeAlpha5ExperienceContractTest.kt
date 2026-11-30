@@ -327,4 +327,17 @@ class AlkeAlpha5ExperienceContractTest {
         assertTrue(parts.map { it.second } == listOf("Original observation.", "Original association.", "Original advice.", "Moderate"))
         assertTrue(insightSummaryDisplaySections("Unstructured original text.") == listOf(null to "Unstructured original text."))
     }
+    @Test fun insightDisclosureCardsUseOnlyScaffoldSpacing() {
+        val ui = source("src/main/java/com/otidotid/alke/ui/InsightsScreen.kt")
+        val disclosures = ui.substringAfter("} // Journal disclosure")
+            .substringBefore("Text(\"Personal Analytics\"")
+        assertTrue(disclosures.contains("if (moodExpanded)"))
+        assertTrue(disclosures.contains("if (caffeineExpanded)"))
+        assertFalse("Collapsed disclosures must not leave spacer items",
+            disclosures.contains("Spacer("))
+        val between = ui.substringAfter("LazyScreenScaffold(")
+            .substringBefore("item { ConsolidatedInsightAiSummary(")
+        assertFalse("All visible Insight cards use the scaffold arrangement",
+            between.contains("item { Spacer("))
+    }
 }

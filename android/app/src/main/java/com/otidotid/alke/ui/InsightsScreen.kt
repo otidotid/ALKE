@@ -424,15 +424,10 @@ val expCandidates = experimentCandidates(
         value = AlkeInsightsAi.generateDetailed(ctx, evidence)
     }
 
-    // PERF (#707): migrate to the lazy scaffold so only on-screen sections compose + get
-    // accessibility-walked. Each eager child becomes its own `item { }`, INCLUDING the standalone
-    // `Spacer(sectionGap - 20)` separators, which are real Column children that already sat inside the
-    // eager `spacedBy(20.dp)`; a LazyColumn with the same `spacedBy(20.dp)` flanks each item identically,
-    // so the rendered spacing is byte-for-byte unchanged. Conditional sections use `if (cond) { item {} }`
-    // (never `item { if (cond) }`) so a hidden section emits NO item, an unconditional empty item would
-    // otherwise insert a 0-height row that the 20dp arrangement flanks, shifting layout. The one
-    // composable-only block (`run { … remember(snapshot) … }`) moves inside its `item { }` (which is
-    // @Composable). Order is preserved exactly.
+    // The lazy scaffold supplies the same 20.dp spacing between visible cards.
+    // Conditional disclosures emit no item when collapsed; never insert standalone
+    // spacers between these cards, since each spacer adds two arrangement gaps.
+    // Keep only the existing trailing screen spacer below the final summary.
     // LIQUID SKY BACKDROP (the pilot pattern — LiquidScreenSky.kt): the static time-of-day liquid sky
     // settles into the theme canvas behind the header + the first cards (and bleeds full-width up behind the
     // status bar via the scaffold's topBackground plumbing), top-aligned, so the analysis cards float OVER
@@ -570,14 +565,12 @@ val expCandidates = experimentCandidates(
         //     mirror; storage contract + footnote shared verbatim across platforms) ---
         if (moodExpanded) { item { MindSection(vm, onChanged = { insightEvidenceRevision++ }) } }
 
-        item { Spacer(Modifier.height(Metrics.sectionGap - 20.dp)) }
 
         // 5. Log Caffeine — the same existing on-device log and decay model.
         if (caffeineExpanded) {
             item { CaffeineLogCard(onChanged = { insightEvidenceRevision++ }) }
         }
 
-        item { Spacer(Modifier.height(Metrics.sectionGap - 20.dp)) }
 
         // 6. Personal Experiment — the same local n-of-1 engine and history.
         item {

@@ -6,6 +6,12 @@ import android.content.Context
 import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import com.otidotid.alke.analytics.TotalCaloriesEngine
+import com.otidotid.alke.data.FoodIntakeRepository
+import com.otidotid.alke.data.FoodIntakeEntry
+import com.otidotid.alke.data.NutritionTotals
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -69,6 +75,9 @@ import com.otidotid.alke.data.DailyMetric
 import com.otidotid.alke.data.JournalEntry
 import com.otidotid.alke.data.WorkoutRow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -191,6 +200,7 @@ fun InsightsScreen(vm: AppViewModel, onHydration: () -> Unit = {}, onCoach: () -
     var relationshipsExpanded by rememberSaveable { mutableStateOf(false) }
     var skinExpanded by rememberSaveable { mutableStateOf(false) }
     var caffeineExpanded by rememberSaveable { mutableStateOf(false) }
+    var caloriesExpanded by rememberSaveable { mutableStateOf(false) }
     var experimentExpanded by rememberSaveable { mutableStateOf(false) }
     var insightEvidenceRevision by remember { mutableStateOf(0) }
 
@@ -216,6 +226,7 @@ fun InsightsScreen(vm: AppViewModel, onHydration: () -> Unit = {}, onCoach: () -
             journalExpanded = true // Today journal shortcut must reveal the logger
             moodExpanded = false
             caffeineExpanded = false
+            caloriesExpanded = false
             vm.requestJournalDay(null)
         }
     }
@@ -398,6 +409,28 @@ val expCandidates = experimentCandidates(
             relation.title, relation.r, relation.n,
             if (relation.significant) "passes internal threshold" else "not statistically significant")
     }
+    // Load independently of disclosure so closed tiles still contribute to Insight Summary.
+    val foodRepo = remember(ctx) { FoodIntakeRepository.get(ctx) }
+    // Room emits after confirmed saves/deletes from any entry point, including Coach.
+    // Lifecycle collection re-queries when returning from the Coach screen.
+    val foodEntriesFlow: Flow<List<FoodIntakeEntry>?> = remember(foodRepo) {
+        foodRepo.observeAllEntries()
+            .map<List<FoodIntakeEntry>, List<FoodIntakeEntry>?> { it }
+            .catch { emit(null) }
+    }
+    val allFood by foodEntriesFlow.collectAsStateWithLifecycle(initialValue = null)
+    val todayFood = remember(allFood, currentDayKey) { allFood.orEmpty().filter { it.localDay == currentDayKey } }
+    val nutrition = remember(todayFood) { NutritionTotals.from(todayFood) }
+    val activeHistory by produceState<List<Pair<String, Double>>>(emptyList(), days, currentDayKey, day) {
+        value = runCatching { buildSeriesVitalDetail(vm, "active_kcal")?.points.orEmpty() }.getOrDefault(emptyList())
+    }
+    val activeToday = activeHistory.lastOrNull { it.first == currentDayKey }?.second?.takeIf { it.isFinite() && it >= 0 }
+    val profile = remember(ctx) { ProfileStore.from(ctx.applicationContext) }
+    val calorieNow = remember(activeToday, currentDayKey, insightEvidenceRevision) { java.time.LocalTime.now() }
+    val energy = TotalCaloriesEngine.breakdown(activeToday, profile.weightKg, profile.heightCm, profile.age, profile.sex,
+        calorieNow.hour * 60 + calorieNow.minute, true)
+    val calorieTarget = remember(insightEvidenceRevision) { CaloriesTargetPrefs.get(ctx) }
+    val calorieEvidence = dailyJournalCaloriesEvidence(currentDayKey, allFood, activeToday, energy, calorieTarget)
     val evidence = AlkeInsightsEvidence(
         dayKey = insightDay?.day, recovery = insightDay?.recovery,
         hrvMs = insightDay?.avgHrv, restingHrBpm = insightDay?.restingHr,
@@ -406,6 +439,7 @@ val expCandidates = experimentCandidates(
         journalEntries = journalEvidence.take(32),
         moodEvidence = moodInsightsEvidence(days, moodSeries),
         caffeineEvidence = caffeineEvidence,
+        calorieEvidence = calorieEvidence,
         experimentEvidence = experimentEvidence,
         relationships = relationshipsEvidence,
         patternEvidence = ranked.take(7).map {
@@ -483,17 +517,28 @@ val expCandidates = experimentCandidates(
                     mg.size != caffeineToday.size -> "${caffeineToday.size} logged"
                     else -> String.format(Locale.US, "%.0f mg",mg.sum())
                 }
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    PremiumJournalTile("Journal",if(journalReady) "${(selectedAnswers.keys+selectedNumeric.keys).size} logged" else "—",
-                        Icons.Filled.Edit,journalExpanded,Modifier.weight(1f)) { journalExpanded = !journalExpanded; moodExpanded=false; caffeineExpanded=false }
-                    PremiumJournalTile("Mood",moodText,Icons.Filled.FavoriteBorder,moodExpanded,Modifier.weight(1f)) {
-                        moodExpanded = !moodExpanded; journalExpanded=false; caffeineExpanded=false
-                    }
-                    PremiumJournalTile("Caffeine",caffeineText,Icons.Filled.LocalCafe,caffeineExpanded,Modifier.weight(1f)) {
-                        caffeineExpanded = !caffeineExpanded; journalExpanded=false; moodExpanded=false
+                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    // Preserve the existing three-across tile width; the fourth tile is reached by gesture.
+                    val tileWidth = ((maxWidth - 16.dp) / 3).coerceAtLeast(88.dp)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PremiumJournalTile("Journal",if(journalReady) "${(selectedAnswers.keys+selectedNumeric.keys).size} logged" else "—",
+                            Icons.Filled.Edit,journalExpanded,Modifier.width(tileWidth)) {
+                            journalExpanded = !journalExpanded; moodExpanded=false; caffeineExpanded=false; caloriesExpanded=false
+                        }
+                        PremiumJournalTile("Mood",moodText,Icons.Filled.FavoriteBorder,moodExpanded,Modifier.width(tileWidth)) {
+                            moodExpanded = !moodExpanded; journalExpanded=false; caffeineExpanded=false; caloriesExpanded=false
+                        }
+                        PremiumJournalTile("Caffeine",caffeineText,Icons.Filled.LocalCafe,caffeineExpanded,Modifier.width(tileWidth)) {
+                            caffeineExpanded = !caffeineExpanded; journalExpanded=false; moodExpanded=false; caloriesExpanded=false
+                        }
+                        PremiumJournalTile("Calories",if (allFood == null) "—" else if (todayFood.isEmpty()) "Not logged" else "${nutrition.caloriesKcal.roundToInt()} kcal",
+                            Icons.Filled.LocalFireDepartment,caloriesExpanded,Modifier.width(tileWidth)) {
+                            caloriesExpanded = !caloriesExpanded; journalExpanded=false; moodExpanded=false; caffeineExpanded=false
+                        }
                     }
                 }
-                if(dayOffset!=0L) Text("Journal: selected date · Mood and caffeine: today",
+                if(dayOffset!=0L) Text("Journal: selected date · Mood, caffeine and calories: today",
                     style=AlkeType.caption,color=Palette.textSecondary)
                 if (AlkePrefs.hydrationTracking(ctx)) PremiumLink("Hydration", "Fluid intake", onHydration)
             }
@@ -571,6 +616,19 @@ val expCandidates = experimentCandidates(
             item { CaffeineLogCard(onChanged = { insightEvidenceRevision++ }) }
         }
 
+
+        if (caloriesExpanded) {
+            item {
+                PremiumDailyJournalCalories(
+                    today = currentDayKey, energy = energy, activeToday = activeToday,
+                    profile = profile, target = calorieTarget, todayEntries = todayFood,
+                    allEntries = allFood.orEmpty(), foodLoaded = allFood != null, activeHistory = activeHistory,
+                    onTargetChanged = { insightEvidenceRevision++ },
+                    onSave = { entry -> scope.launch { foodRepo.save(entry); insightEvidenceRevision++ } },
+                    onDelete = { entry -> scope.launch { foodRepo.delete(entry.id, entry.localDay); insightEvidenceRevision++ } },
+                )
+            }
+        }
 
         // 6. Personal Experiment — the same local n-of-1 engine and history.
         item {

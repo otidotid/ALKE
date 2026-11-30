@@ -3260,7 +3260,7 @@ internal suspend fun buildSeriesVitalDetail(vm: AppViewModel, key: String): Vita
 }
 
 @Composable
-private fun CaloriesBreakdownCard(activeKcal: Double?, profile: ProfileStore, estimated: Boolean, consumedKcal: Double = 0.0, hasConsumedData: Boolean = false) {
+internal fun CaloriesBreakdownCard(activeKcal: Double?, profile: ProfileStore, estimated: Boolean, consumedKcal: Double = 0.0, hasConsumedData: Boolean = false) {
     val now = java.time.LocalTime.now()
     val energy = TotalCaloriesEngine.breakdown(
         activeKcal = activeKcal,
@@ -3310,7 +3310,7 @@ private fun CaloriesBreakdownCard(activeKcal: Double?, profile: ProfileStore, es
 
 
 @Composable
-private fun TotalCaloriesTargetCard(activeKcal: Double?, profile: ProfileStore, estimated: Boolean) {
+internal fun TotalCaloriesTargetCard(activeKcal: Double?, profile: ProfileStore, estimated: Boolean, onTargetChanged: () -> Unit = {}) {
     val context = LocalContext.current
     var target by remember { mutableStateOf(CaloriesTargetPrefs.get(context)) }
     var editing by remember { mutableStateOf(false) }
@@ -3336,8 +3336,8 @@ private fun TotalCaloriesTargetCard(activeKcal: Double?, profile: ProfileStore, 
         onDismissRequest = { editing = false },
         title = { Text("Total Calories Target") },
         text = { OutlinedTextField(value = draft, onValueChange = { draft = it.filter(Char::isDigit).take(5) }, label = { Text("kcal per day") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true) },
-        confirmButton = { TextButton(onClick = { draft.toIntOrNull()?.takeIf { it in CaloriesTargetPrefs.MIN..CaloriesTargetPrefs.MAX }?.let { CaloriesTargetPrefs.set(context, it); target = it; editing = false } }) { Text("SAVE") } },
-        dismissButton = { Row { if (target != null) TextButton(onClick = { CaloriesTargetPrefs.set(context, null); target = null; draft = ""; editing = false }) { Text("REMOVE") }; TextButton(onClick = { editing = false }) { Text("CANCEL") } } },
+        confirmButton = { TextButton(onClick = { draft.toIntOrNull()?.takeIf { it in CaloriesTargetPrefs.MIN..CaloriesTargetPrefs.MAX }?.let { CaloriesTargetPrefs.set(context, it); target = it; editing = false; onTargetChanged() } }) { Text("SAVE") } },
+        dismissButton = { Row { if (target != null) TextButton(onClick = { CaloriesTargetPrefs.set(context, null); target = null; draft = ""; editing = false; onTargetChanged() }) { Text("REMOVE") }; TextButton(onClick = { editing = false }) { Text("CANCEL") } } },
     )
 }
 

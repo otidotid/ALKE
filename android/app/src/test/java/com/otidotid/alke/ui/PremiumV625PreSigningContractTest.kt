@@ -34,7 +34,8 @@ class PremiumV625PreSigningContractTest {
         assertTrue(insight.contains("journalLoaded && loadedJournalDay == selectedJournalDay"))
         assertTrue(insight.contains("(selectedAnswers.keys+selectedNumeric.keys).size"))
         assertTrue(insight.contains("filterNot { it.key in selectedNumeric }"))
-        assertTrue(insight.contains("Mood and caffeine: today"))
+        assertTrue(insight.contains("Journal: selected date · Mood, caffeine and calories: today"))
+        assertTrue(insight.contains("it.localDay == currentDayKey"))
         assertTrue(insight.contains("val targetDay = selectedJournalDay"))
     }
 }

@@ -1,6 +1,20 @@
 ﻿package com.otidotid.alke.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.otidotid.alke.analytics.TotalCaloriesEngine
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -58,55 +72,71 @@ internal fun CaloriesIntakeSection(
     var editing by remember { mutableStateOf<FoodIntakeEntry?>(null) }
     var deleting by remember { mutableStateOf<FoodIntakeEntry?>(null) }
 
-    SectionHeader("Calories Intake", overline = "TODAY")
-    AlkeCard {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                if (todayEntries.isEmpty()) "No food logged today" else "${totals.caloriesKcal.roundToInt()} kcal consumed",
-                style = AlkeType.title2,
-                color = Palette.textPrimary,
-                modifier = Modifier.clickable(enabled = todayEntries.isNotEmpty()) {
-                    selectedMetric = NutritionMetric.CALORIES
-                },
-            )
-            if (todayEntries.isNotEmpty()) Text(
-                "Total burned ${totalBurnedKcal.roundToInt()} kcal | Difference ${(totals.caloriesKcal - totalBurnedKcal).roundToInt()} kcal",
-                style = AlkeType.footnote,
-                color = Palette.textSecondary,
-            )
+    var selectedDay by remember { mutableStateOf<String?>(null) }
+    var trendExpanded by rememberSaveable { mutableStateOf(false) }
+    var foodHistoryExpanded by rememberSaveable { mutableStateOf(false) }
+    AlkePanel(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().clickable { selectedMetric = NutritionMetric.CALORIES },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Filled.Restaurant, null, tint = Palette.accent, modifier = Modifier.size(20.dp))
+            Text("Calories Intake", color = Palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f))
+            Icon(Icons.Filled.ChevronRight, "Intake history", tint = Palette.accent, modifier = Modifier.size(18.dp))
         }
+        Text(if (todayEntries.isEmpty()) "— kcal" else "${totals.caloriesKcal.roundToInt()} kcal",
+            color = Palette.textPrimary, fontSize = 25.sp, fontWeight = FontWeight.SemiBold)
+        if (todayEntries.isEmpty()) Text("No food logged today", color = Palette.textSecondary, fontSize = 12.sp)
+        HorizontalDivider(color = Palette.hairline)
+        Text("Nutrition Breakdown", color = Palette.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NutritionGridTile(NutritionMetric.PROTEIN, "Protein", Icons.Filled.FitnessCenter, Palette.metricRose,
+                todayEntries, totals, Modifier.weight(1f)) { selectedMetric = NutritionMetric.PROTEIN }
+            NutritionGridTile(NutritionMetric.CARBOHYDRATES, "Carbs", Icons.Filled.Grain, Palette.metricAmber,
+                todayEntries, totals, Modifier.weight(1f)) { selectedMetric = NutritionMetric.CARBOHYDRATES }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NutritionGridTile(NutritionMetric.FAT, "Fat", Icons.Filled.WaterDrop, Color(0xFFB69CFF),
+                todayEntries, totals, Modifier.weight(1f)) { selectedMetric = NutritionMetric.FAT }
+            NutritionGridTile(NutritionMetric.FIBER, "Fiber", Icons.Filled.Eco, Color(0xFF58D6A3),
+                todayEntries, totals, Modifier.weight(1f)) { selectedMetric = NutritionMetric.FIBER }
+        }
+        HorizontalDivider(color = Palette.hairline)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Filled.Balance, null, tint = Palette.accent, modifier = Modifier.size(18.dp))
+            Text("Calories Balance", color = Palette.textPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Text(if (todayEntries.isEmpty() || !totalBurnedKcal.isFinite() || totalBurnedKcal <= 0) "No data"
+                else String.format(Locale.US, "%+d kcal", (totals.caloriesKcal - totalBurnedKcal).roundToInt()),
+                color = Palette.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        }
+        if (todayEntries.isNotEmpty() && totalBurnedKcal.isFinite() && totalBurnedKcal > 0)
+            Text("Logged intake − estimated burn so far", color = Palette.textTertiary, fontSize = 11.sp)
     }
-
-    SectionHeader("Today's Nutrition Breakdown")
-    AlkeCard {
-        Column {
-            NutritionMetric.entries.drop(1).forEachIndexed { index, metric ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable(enabled = todayEntries.isNotEmpty()) {
-                        selectedMetric = metric
-                    }.padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(metric.label, style = AlkeType.body, modifier = Modifier.weight(1f))
-                    Text(
-                        if (todayEntries.isEmpty()) "No data" else "${metric.value(totals).roundToInt()} ${metric.unit}  >",
-                        style = AlkeType.bodyNumber,
-                        color = Palette.textSecondary,
-                    )
+    AlkePanel(Modifier.fillMaxWidth()) {
+        CaloriesDisclosure("Nutrition Trend", Icons.Filled.ShowChart, trendExpanded) { trendExpanded = !trendExpanded }
+        if (trendExpanded) NutritionTrendCard(allEntries, embedded = true) { selectedDay = it }
+        HorizontalDivider(color = Palette.hairline)
+        CaloriesDisclosure("Food Log & History", Icons.Filled.MenuBook, foodHistoryExpanded) { foodHistoryExpanded = !foodHistoryExpanded }
+        if (foodHistoryExpanded) {
+            val today = LocalDate.now().toString()
+            val dates = remember(allEntries, today) { (listOf(today) + allEntries.map { it.localDay }).distinct().sortedDescending() }
+            var showAll by rememberSaveable { mutableStateOf(false) }
+            dates.take(if (showAll) dates.size else 7).forEach { date ->
+                val entries = allEntries.filter { it.localDay == date }
+                Row(Modifier.fillMaxWidth().clickable { selectedDay = date }.padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (date == today) "Today" else date, color = Palette.textPrimary,
+                        fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Text(if (entries.isEmpty()) "Not logged" else "${NutritionTotals.from(entries).caloriesKcal.roundToInt()} kcal",
+                        color = Palette.textSecondary, fontSize = 12.sp)
+                    Icon(Icons.Filled.ChevronRight, "Open Food Log", tint = Palette.accent, modifier = Modifier.size(16.dp))
                 }
-                if (index < 3) HorizontalDivider(color = Palette.hairline)
+            }
+            if (dates.size > 7) TextButton(onClick = { showAll = !showAll }) {
+                Text(if (showAll) "Show fewer" else "Show all dates", fontSize = 12.sp)
             }
         }
     }
-
-    SectionHeader("AI Suggestion")
-    AlkeCard {
-        Text(nutritionSuggestion(todayEntries, totals, totalBurnedKcal), style = AlkeType.body, color = Palette.textSecondary)
-    }
-
-    SectionHeader("Nutrition Trend", overline = "7D")
-    var selectedDay by remember { mutableStateOf<String?>(null) }
-    NutritionTrendCard(allEntries) { selectedDay = it }
     selectedDay?.let { day ->
         NutritionDayDialog(
             day = day, entries = allEntries.filter { it.localDay == day },
@@ -127,8 +157,134 @@ internal fun CaloriesIntakeSection(
     }
 }
 
+
 @Composable
-private fun NutritionTrendCard(entries: List<FoodIntakeEntry>, onSelectDay: (String) -> Unit) {
+private fun NutritionGridTile(metric: NutritionMetric, label: String, icon: ImageVector, tint: Color,
+    entries: List<FoodIntakeEntry>, totals: NutritionTotals, modifier: Modifier, onOpen: () -> Unit) {
+    val hasValue = entries.any { entry -> when (metric) {
+        NutritionMetric.PROTEIN -> entry.proteinGrams != null
+        NutritionMetric.CARBOHYDRATES -> entry.carbohydrateGrams != null
+        NutritionMetric.FAT -> entry.fatGrams != null
+        NutritionMetric.FIBER -> entry.fiberGrams != null
+        NutritionMetric.CALORIES -> true
+    } }
+    Column(modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFF0A202D))
+        .clickable(onClick = onOpen).padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp))
+            Text(label, color = Palette.textSecondary, fontSize = 12.sp, maxLines = 1)
+        }
+        Text(if (hasValue) "${metric.value(totals).roundToInt()} g" else "— g",
+            color = Palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun CaloriesDisclosure(label: String, icon: ImageVector, expanded: Boolean, onToggle: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(icon, null, tint = Palette.accent, modifier = Modifier.size(20.dp))
+        Text(label, color = Palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        Icon(Icons.Filled.ChevronRight, if (expanded) "Collapse $label" else "Expand $label",
+            tint = Palette.textSecondary, modifier = Modifier.size(18.dp).rotate(if (expanded) 90f else 0f))
+    }
+}
+
+@Composable
+internal fun PremiumCaloriesBurnedCard(energy: TotalCaloriesEngine.Breakdown, activeAvailable: Boolean,
+    target: Int?, onTargetChanged: () -> Unit) {
+    val context = LocalContext.current
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var draft by remember(target) { mutableStateOf(target?.toString().orEmpty()) }
+    val total = energy.totalKcal
+    val valid = total.isFinite() && total >= 0.0 && energy.restingKcal > 0
+    val progress by animateFloatAsState(
+        targetValue = (DashboardRingProgress.totalCalories(total.takeIf { valid }, target) ?: 0.0).toFloat(),
+        animationSpec = tween(durationMillis = 550), label = "calorie target progress")
+    AlkePanel(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Filled.LocalFireDepartment, null, tint = Palette.metricAmber, modifier = Modifier.size(23.dp))
+            Text("Calories Burned", color = Palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f))
+            Text("Today", color = Palette.textSecondary, fontSize = 12.sp)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(if (valid) "${if (energy.estimated) "≈" else ""}${TotalCaloriesEngine.rounded(total)}" else "—",
+                color = Palette.metricAmber, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            Text(if (target == null) "kcal" else "/ $target kcal", color = Palette.textSecondary, fontSize = 12.sp)
+        }
+        if (target != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(6.dp)
+            .clip(RoundedCornerShape(10.dp)), color = Palette.metricAmber, trackColor = Palette.hairline)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val remaining = target?.let { (it - total).roundToInt() }
+            Text(when { target == null -> "No daily target"; !valid -> "Awaiting data"; remaining != null && remaining <= 0 -> "Target reached"
+                else -> "$remaining kcal remaining" }, color = Palette.textSecondary, fontSize = 11.sp, modifier = Modifier.weight(1f))
+            Row(Modifier.clickable { draft = target?.toString().orEmpty(); editing = true }.padding(vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(Icons.Filled.Edit, null, tint = Palette.accent, modifier = Modifier.size(14.dp))
+                Text(if (target == null) "Set target" else "Edit target", color = Palette.accent, fontSize = 12.sp)
+            }
+        }
+        HorizontalDivider(color = Palette.hairline)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            CaloriesBurnMetric("Resting", Icons.Filled.Bedtime, Color(0xFF93B5DE),
+                energy.restingKcal.takeIf { valid }, Modifier.weight(1f))
+            CaloriesBurnMetric("Active", Icons.Filled.DirectionsRun, Palette.metricAmber,
+                energy.activeKcal.takeIf { activeAvailable }, Modifier.weight(1f))
+        }
+        if (!activeAvailable) Text("Active calories pending", color = Palette.textTertiary, fontSize = 11.sp)
+    }
+    if (editing) AlertDialog(onDismissRequest = { editing = false }, title = { Text("Total Calories Target") },
+        text = { OutlinedTextField(value = draft, onValueChange = { draft = it.filter(Char::isDigit).take(5) },
+            label = { Text("kcal per day") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true) },
+        confirmButton = { TextButton(onClick = {
+            draft.toIntOrNull()?.takeIf { it in CaloriesTargetPrefs.MIN..CaloriesTargetPrefs.MAX }?.let {
+                CaloriesTargetPrefs.set(context, it); editing = false; onTargetChanged()
+            }
+        }, enabled = draft.toIntOrNull()?.let { it in CaloriesTargetPrefs.MIN..CaloriesTargetPrefs.MAX } == true) { Text("SAVE") } },
+        dismissButton = { Row {
+            if (target != null) TextButton(onClick = { CaloriesTargetPrefs.set(context, null); editing = false; onTargetChanged() }) { Text("REMOVE") }
+            TextButton(onClick = { editing = false }) { Text("CANCEL") }
+        } })
+}
+
+@Composable
+private fun CaloriesBurnMetric(label: String, icon: ImageVector, tint: Color, value: Double?, modifier: Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp))
+            Text(label, color = Palette.textSecondary, fontSize = 12.sp)
+        }
+        Text(value?.takeIf { it.isFinite() }?.let { "${it.roundToInt()} kcal" } ?: "— kcal",
+            color = Palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+internal fun PremiumCaloriesBurnedHistory(activeHistory: List<Pair<String, Double>>) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    AlkePanel(Modifier.fillMaxWidth()) {
+        CaloriesDisclosure("Calories Burned History", Icons.Filled.History, expanded) { expanded = !expanded }
+        if (expanded) {
+            val rows = remember(activeHistory) { activeHistory.filter { it.second.isFinite() && it.second >= 0 }.sortedByDescending { it.first } }
+            Text("Recorded active calories", color = Palette.textSecondary, fontSize = 11.sp)
+            if (rows.isEmpty()) Text("No recorded history", color = Palette.textTertiary, fontSize = 12.sp)
+            rows.take(if (showAll) rows.size else 7).forEach { (date, value) ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(date, color = Palette.textSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Text("${value.roundToInt()} kcal", color = Palette.textPrimary, fontSize = 13.sp)
+                }
+            }
+            if (rows.size > 7) TextButton(onClick = { showAll = !showAll }) {
+                Text(if (showAll) "Show fewer" else "Show all dates", fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NutritionTrendCard(entries: List<FoodIntakeEntry>, embedded: Boolean = false, onSelectDay: (String) -> Unit) {
     val days = remember(entries) {
         val today = LocalDate.now()
         (6 downTo 0).map { today.minusDays(it.toLong()) }.map { day ->
@@ -136,13 +292,8 @@ private fun NutritionTrendCard(entries: List<FoodIntakeEntry>, onSelectDay: (Str
         }
     }
     val max = days.maxOfOrNull { it.second }?.coerceAtLeast(1.0) ?: 1.0
-    AlkeCard {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(
-                "Tap a date to view its Food Log. Editing is available for today and the previous 6 days.",
-                style = AlkeType.footnote,
-                color = Palette.textSecondary,
-            )
+    val content: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -157,7 +308,7 @@ private fun NutritionTrendCard(entries: List<FoodIntakeEntry>, onSelectDay: (Str
                             .clickable { onSelectDay(day.toString()) }
                             .padding(top = 4.dp, bottom = 2.dp),
                     ) {
-                        Canvas(Modifier.width(22.dp).height(104.dp)) {
+                        Canvas(Modifier.width(18.dp).height(76.dp)) {
                             val h = ((kcal / max) * size.height).toFloat()
                             drawRect(
                                 Color(0xFFFFB547),
@@ -166,14 +317,14 @@ private fun NutritionTrendCard(entries: List<FoodIntakeEntry>, onSelectDay: (Str
                             )
                         }
                         Text(
-                            day.format(DateTimeFormatter.ofPattern("d MMM")),
+                            day.dayOfMonth.toString(),
                             style = AlkeType.footnote,
                             color = Palette.textSecondary,
                             maxLines = 1,
                         )
                         Text(
-                            kcal.roundToInt().toString(),
-                            style = AlkeType.footnote,
+                            if (entries.any { it.localDay == day.toString() }) kcal.roundToInt().toString() else "—",
+                            fontSize = 10.sp,
                             color = Palette.textTertiary,
                             maxLines = 1,
                         )
@@ -182,6 +333,7 @@ private fun NutritionTrendCard(entries: List<FoodIntakeEntry>, onSelectDay: (Str
             }
         }
     }
+    if (embedded) content() else AlkeCard { content() }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

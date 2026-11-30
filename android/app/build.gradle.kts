@@ -163,6 +163,12 @@ android {
         buildConfig = true
     }
 
+    // Native visual tests need merged Android resources (fonts and vector drawables).
+    // This affects JVM test packaging only, not the runtime APK or calculation engines.
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     composeOptions {
         // Compose Compiler extension matched to Kotlin 1.9.24 (see the official
         // Compose-to-Kotlin compatibility map). Bumping Kotlin requires bumping this.

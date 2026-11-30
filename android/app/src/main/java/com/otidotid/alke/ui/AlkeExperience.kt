@@ -844,21 +844,28 @@ fun AlkeTodayExperience(
     val workoutMinutes = todayWorkouts.takeIf { it.isNotEmpty() }
         ?.sumOf { ((it.durationS ?: (it.endTs - it.startTs).toDouble()).coerceAtLeast(0.0)) / 60.0 }
     val context = androidx.compose.ui.platform.LocalContext.current
-    val brief = CoachBriefSettings.from(context).let { settings ->
-        settings.storedBrief?.takeIf { settings.lastRunDayKey == LocalDate.now().toString() && it.isNotBlank() }
-    }
-    // Reuse the original Synthesis interpretation, not a second recovery-threshold algorithm.
-    val offlineSynthesis = synthesisDetail(day)
+    // Do not substitute a morning Coach brief (which may contain old metrics or Markdown).
+    // Reuse the existing Synthesis interpretation for the current day only.
+    val focusDay = day?.takeIf { it.day == LocalDate.now().toString() }
+    val offlineSynthesis = synthesisDetail(focusDay)
     val rest = day?.let { RestScorer.restFromDaily(it) }
-    val aiSynthesis by produceState<String?>(initialValue = null,
-        key1 = listOf(day?.day, recovery, day?.strain, rest)) {
-        value = null
-        val metric = day
-        if (metric != null) {
-            delay(1_500)
-            value = runCatching {
-                AlkeSynthesisAi.generate(context, vm, metric.day, recovery, metric.strain, rest)
-            }.getOrNull()
+    val focusCharge = recovery.takeIf { focusDay != null }
+    val focusRest = rest.takeIf { focusDay != null }
+    val focusSignature = AlkeSynthesisAi.signature(vm.activeStrapId, focusDay?.day, focusCharge, focusDay?.strain, focusRest)
+    // Recreate the state immediately on a changed snapshot, not after an asynchronous effect.
+    val aiSynthesis by androidx.compose.runtime.key(focusSignature) {
+        produceState<String?>(initialValue = null, key1 = focusSignature) {
+            val metric = focusDay
+            if (metric != null) {
+                delay(2_500)
+                value = try {
+                    AlkeSynthesisAi.generate(context, vm, metric.day, focusCharge, metric.strain, focusRest)
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    null
+                }
+            }
         }
     }
     AlkePage {
@@ -930,12 +937,11 @@ fun AlkeTodayExperience(
                         fontWeight = FontWeight.SemiBold)
                     Text(
                         aiSynthesis?.take(280)
-                            ?: brief?.lineSequence()?.firstOrNull { it.isNotBlank() }?.take(260)
                             ?: offlineSynthesis,
                         color = A.white, fontSize = 13.sp, lineHeight = 19.sp,
                     )
                     Text(
-                        if (aiSynthesis != null || brief != null) "ALKE AI Coach · Open conversation"
+                        if (aiSynthesis != null) "ALKE AI Coach · Open conversation"
                         else "ALKE Synthesis · Explore with AI Coach",
                         color = A.cyan, fontSize = 11.sp,
                     )

@@ -166,7 +166,7 @@ android {
     // Native visual tests need merged Android resources (fonts and vector drawables).
     // This affects JVM test packaging only, not the runtime APK or calculation engines.
     testOptions {
-        unitTests.isIncludeAndroidResources = true
+        unitTests.isIncludeAndroidResources = project.hasProperty("visualUpscaleRender")
     }
 
     composeOptions {
@@ -269,6 +269,11 @@ val syncRoomSchemaSnapshot = tasks.register<Sync>("syncRoomSchemaSnapshot") {
 }
 
 tasks.withType<Test>().configureEach {
+    // Resource-backed rendering is executed explicitly by the separate visual CI gate.
+    // Preserve the original resource-free environment for existing regression tests.
+    if (!project.hasProperty("visualUpscaleRender")) {
+        filter.excludeTestsMatching("com.otidotid.alke.ui.VisualUpscaleRenderTest")
+    }
     // How SchemaOracleTest finds the schema. Depending on the Sync task gives both ORDERING (the compile
     // chain alone only guarantees the app CLASSES exist, which a cache hit can satisfy without the
     // schema being materialised) and a stable, singly-owned directory to read.

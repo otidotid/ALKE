@@ -16,7 +16,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Render real Android resources, not a marketing mock. This is not a full-screen Compose test. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
+@Config(sdk = [33], application = android.app.Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class VisualUpscaleRenderTest {
     @Test fun tenScenesRenderAtQhdWithoutBlankFrames() {

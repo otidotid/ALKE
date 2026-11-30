@@ -152,7 +152,7 @@ jobs:
         run: |
           python3 android/tools/verify_v675_visual_scope.py
           cd android
-          ./gradlew -PstagingRelease --no-daemon :app:testPersonalDebugUnitTest --tests 'com.otidotid.alke.ui.VisualUpscaleRenderTest'
+          ./gradlew -PstagingRelease -PvisualUpscaleRender --no-daemon :app:testPersonalDebugUnitTest --tests 'com.otidotid.alke.ui.VisualUpscaleRenderTest'
       - name: Save V675 high-density rendering previews
         if: github.ref_name == 'alke/v675-visual-upscale'
         uses: actions/upload-artifact@v4

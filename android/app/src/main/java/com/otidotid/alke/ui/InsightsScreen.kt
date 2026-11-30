@@ -75,6 +75,9 @@ import com.otidotid.alke.data.DailyMetric
 import com.otidotid.alke.data.JournalEntry
 import com.otidotid.alke.data.WorkoutRow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -408,9 +411,14 @@ val expCandidates = experimentCandidates(
     }
     // Load independently of disclosure so closed tiles still contribute to Insight Summary.
     val foodRepo = remember(ctx) { FoodIntakeRepository.get(ctx) }
-    val allFood by produceState<List<FoodIntakeEntry>?>(null, currentDayKey, insightEvidenceRevision) {
-        value = runCatching { foodRepo.allEntries() }.getOrNull()
+    // Room emits after confirmed saves/deletes from any entry point, including Coach.
+    // Lifecycle collection re-queries when returning from the Coach screen.
+    val foodEntriesFlow: Flow<List<FoodIntakeEntry>?> = remember(foodRepo) {
+        foodRepo.observeAllEntries()
+            .map<List<FoodIntakeEntry>, List<FoodIntakeEntry>?> { it }
+            .catch { emit(null) }
     }
+    val allFood by foodEntriesFlow.collectAsStateWithLifecycle(initialValue = null)
     val todayFood = remember(allFood, currentDayKey) { allFood.orEmpty().filter { it.localDay == currentDayKey } }
     val nutrition = remember(todayFood) { NutritionTotals.from(todayFood) }
     val activeHistory by produceState<List<Pair<String, Double>>>(emptyList(), days, currentDayKey, day) {

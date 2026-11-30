@@ -15,6 +15,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import java.time.LocalDate
 import java.util.UUID
+import kotlinx.coroutines.flow.Flow
 
 /** Confirmed nutrition only. Coach drafts remain outside this store until the user saves them. */
 @Entity(
@@ -51,6 +52,9 @@ internal interface FoodIntakeDao {
 
     @Query("SELECT * FROM foodIntake ORDER BY localDay DESC, consumedAt DESC")
     suspend fun allEntries(): List<FoodIntakeEntry>
+
+    @Query("SELECT * FROM foodIntake ORDER BY localDay DESC, consumedAt DESC")
+    fun observeAllEntries(): Flow<List<FoodIntakeEntry>>
 
     @Query("DELETE FROM foodIntake WHERE id = :id")
     suspend fun delete(id: String)
@@ -91,6 +95,8 @@ class FoodIntakeRepository private constructor(private val dao: FoodIntakeDao) {
     }
     suspend fun entriesForDay(day: String) = dao.entriesForDay(day)
     suspend fun allEntries() = dao.allEntries()
+    // Same confirmed-food table; Room invalidates this stream on Coach and Journal writes.
+    fun observeAllEntries(): Flow<List<FoodIntakeEntry>> = dao.observeAllEntries()
     suspend fun delete(id: String, localDay: String? = null) {
         if (localDay != null) require(FoodLogEditWindow.isEditable(localDay)) { FoodLogEditWindow.LOCKED_MESSAGE }
         dao.delete(id)

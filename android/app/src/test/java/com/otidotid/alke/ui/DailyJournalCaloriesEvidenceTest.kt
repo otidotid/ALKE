@@ -19,6 +19,18 @@ class DailyJournalCaloriesEvidenceTest {
         assertTrue(evidence.context().contains("Confirmed intake on 2026-11-30: 600 kcal"))
         assertTrue(evidence.context().contains("not a final daily balance"))
     }
+    @Test fun confirmedCoachFoodUpdatesInsightEvidenceWithoutOpeningCalories() {
+        val meal = FoodIntakeEntry(localDay = "2026-11-30", consumedAt = 1L, foodName = "Coach meal",
+            servingDescription = null, servingGrams = null, caloriesKcal = 500.0,
+            proteinGrams = null, carbohydrateGrams = null, fatGrams = null, fiberGrams = null,
+            confidence = null, assumptions = null, referenceSummary = null)
+        val before = dailyJournalCaloriesEvidence("2026-11-30", emptyList(), 500.0, energy, null)
+        val after = dailyJournalCaloriesEvidence("2026-11-30", listOf(meal), 500.0, energy, null)
+        assertNotEquals(before, after)
+        assertTrue(after.any { it.contains("Confirmed intake on 2026-11-30: 500 kcal") })
+        assertEquals(before, dailyJournalCaloriesEvidence("2026-11-30", emptyList(), 500.0, energy, null))
+    }
+
     @Test fun absentFoodAndActivityAreNotAFalseDeficit() {
         val evidence = dailyJournalCaloriesEvidence("2026-11-30", emptyList(), null, energy, null).joinToString()
         assertTrue(evidence.contains("intake unknown, not zero"))

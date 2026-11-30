@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.res.ResourcesCompat
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -501,19 +503,22 @@ fun LineChart(
         // The pre-laid Paint for the value label is remembered, not allocated per draw. Pixel-identical:
         // same pointsFor geometry, same strokePx/pads, same gradient stops, same marker + label drawing.
         val density = LocalDensity.current
-        val selectionTextPx = selectionLabelTextSize?.let { with(density) { it.toPx() } } ?: 30f
+        val chartContext = LocalContext.current
+        val chartTypeface = remember(chartContext) { ResourcesCompat.getFont(chartContext, com.otidotid.alke.R.font.alke_inter_variable) ?: android.graphics.Typeface.DEFAULT }
+        val selectionTextPx = selectionLabelTextSize?.let { with(density) { it.toPx() } } ?: with(density) { 14.sp.toPx() }
         // Workout zone fills keep their color near the baseline. Light cards need a little more
         // opacity than dark cards for the blue and gray zones to remain distinct on white.
         val zoneFillTopAlpha = if (Palette.isLight) 0.62f else 0.52f
         val zoneFillMiddleAlpha = if (Palette.isLight) 0.40f else 0.32f
         val zoneFillBottomAlpha = if (Palette.isLight) 0.20f else 0.15f
-        val markerPaint = remember(color, selectionTextPx) {
+        val markerPaint = remember(color, selectionTextPx, chartTypeface) {
             android.graphics.Paint().apply {
                 isAntiAlias = true
+                isSubpixelText = true
                 textSize = selectionTextPx
                 this.color = color.copy(alpha = StrandAlpha.chartLabel).toArgb()
                 typeface = android.graphics.Typeface.create(
-                    android.graphics.Typeface.DEFAULT,
+                    chartTypeface,
                     android.graphics.Typeface.BOLD,
                 )
             }
@@ -864,24 +869,29 @@ fun BarChart(
     var selectedIndex by remember(values, cleanSelectionLabels) { mutableIntStateOf(-1) }
     var holding by remember(values, cleanSelectionLabels) { mutableStateOf(false) }
     val density = LocalDensity.current
+    val chartContext = LocalContext.current
+    val chartTypeface = remember(chartContext) { ResourcesCompat.getFont(chartContext, com.otidotid.alke.R.font.alke_inter_variable) ?: android.graphics.Typeface.DEFAULT }
     val axisWidth = if (axisStep != null && axisStep > 0) with(density) { 54.dp.toPx() } else 0f
     // Pre-laid value-label Paint, remembered rather than allocated inside the draw block (the old code
     // built a fresh android.graphics.Paint every draw). Keyed on color so it tracks a tint change.
-    val barLabelPaint = remember(color, density, largeSelectionReadout) {
+    val barLabelPaint = remember(color, density, largeSelectionReadout, chartTypeface) {
         android.graphics.Paint().apply {
             isAntiAlias = true
-            textSize = if (largeSelectionReadout) with(density) { 22.sp.toPx() } else 30f
+            isSubpixelText = true
+            textSize = if (largeSelectionReadout) with(density) { 22.sp.toPx() } else with(density) { 14.sp.toPx() }
             this.color = color.copy(alpha = StrandAlpha.chartLabel).toArgb()
             typeface = android.graphics.Typeface.create(
-                android.graphics.Typeface.DEFAULT,
+                chartTypeface,
                 android.graphics.Typeface.BOLD,
             )
         }
     }
     val unselectedColor = remember(color) { color.copy(alpha = StrandAlpha.unselectedBar) }
-    val axisPaint = remember(density) { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+    val axisPaint = remember(density, chartTypeface, Palette.textSecondary) { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = chartTypeface
+        isSubpixelText = true
         this.color = Palette.textSecondary.toArgb()
-        textSize = with(density) { 10.sp.toPx() }
+        textSize = with(density) { 12.sp.toPx() }
     } }
     val numberFormat = remember { java.text.NumberFormat.getIntegerInstance() }
 

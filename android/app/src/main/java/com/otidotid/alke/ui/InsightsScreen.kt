@@ -817,9 +817,9 @@ private fun ConsolidatedInsightAiSummary(
     val preview = sections.firstOrNull { it.second.isNotBlank() }?.second ?: summary.text
     val sourceLabel = if (summary.isCloudAi) "AI interpretation · based on Insight data only"
         else "Local evidence summary · AI interpretation adds detail when available"
-    val gold = Color(0xFFF0BF60)
-    val cyan = Color(0xFF26DEEB)
-    val white = Color(0xFFF5FCFF)
+    val gold = Palette.metricAmber
+    val cyan = Palette.accent
+    val white = Palette.textPrimary
     AlkePanel(Modifier.fillMaxWidth(), onClick = { showDetails = true }) {
         Row(verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -828,7 +828,7 @@ private fun ConsolidatedInsightAiSummary(
                 Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = gold)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("YOUR INSIGHT SUMMARY", color = gold, fontSize = 10.sp, letterSpacing = 1.4.sp,
+                Text("YOUR INSIGHT SUMMARY", color = gold, fontSize = 12.sp, letterSpacing = 0.8.sp,
                     fontWeight = FontWeight.SemiBold)
                 Text(preview, color = white, fontSize = 13.sp, lineHeight = 19.sp,
                     maxLines = 4, overflow = TextOverflow.Ellipsis)
@@ -854,11 +854,11 @@ private fun InsightSummarySheet(
     onDismiss: () -> Unit,
 ) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val gold = Color(0xFFF0BF60)
-    val cyan = Color(0xFF26DEEB)
+    val gold = Palette.metricAmber
+    val cyan = Palette.accent
     val green = Color(0xFF38DE9C)
-    val white = Color(0xFFF5FCFF)
-    val muted = Color(0xFF9BB9C5)
+    val white = Palette.textPrimary
+    val muted = Palette.textSecondary
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = state,
@@ -879,7 +879,7 @@ private fun InsightSummarySheet(
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Your Insight Summary", color = white, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Text("AI · INSIGHTS-ONLY EVIDENCE", color = muted, fontSize = 10.sp, letterSpacing = 1.4.sp)
+                    Text("AI · INSIGHTS-ONLY EVIDENCE", color = muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
                 }
             }
             sections.forEach { (heading, body) ->

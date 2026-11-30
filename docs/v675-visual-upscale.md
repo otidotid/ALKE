@@ -29,3 +29,6 @@ large font settings, interaction/scrolling, sheets, dialogs, chart selection, an
 battery/GPU behavior remain distinct from the resource-render test.
 Do not claim every submodule visually validated or release until these checks pass.
 V676 is the final regression/signing/release stage, not an intermediate APK release.
+
+## V676 release candidate
+V675 automated Quality Gate passed at commit `2213b6d645c9ec9c31c73030c678978a05e15fed` (run 46367560403). Owner explicitly waived emulator testing; real-device visual inspection remains a post-install smoke test, not a completed validation. V676 changes only version metadata, CI branch/signing-verifier configuration and this release record. No new runtime UI or computation code.

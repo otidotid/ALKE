@@ -142,8 +142,8 @@ private fun AlkePage(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+                .padding(start = Metrics.screenPadding, end = Metrics.screenPadding, top = Metrics.space12, bottom = Metrics.sectionGap),
+            verticalArrangement = Arrangement.spacedBy(Metrics.screenRowSpacing),
             content = content,
         )
     }
@@ -155,15 +155,14 @@ internal fun AlkePanel(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = RoundedCornerShape(23.dp)
+    val shape = RoundedCornerShape(Metrics.cardRadius)
     Column(
         modifier = modifier
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(A.card, A.cardDark)))
-            .border(1.dp, A.stroke.copy(alpha = 0.62f), shape)
+            .frostedCardSurface(cornerRadius = Metrics.cardRadius)
             .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick))
-            .padding(17.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(Metrics.cardPadding),
+        verticalArrangement = Arrangement.spacedBy(Metrics.space10),
         content = content,
     )
 }
@@ -574,9 +573,9 @@ private fun AlkeOutlookScoreTile(
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Text(title.uppercase(Locale.ROOT), color = tint,
-                fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                 letterSpacing = 1.sp, maxLines = 1)
-            Text(context, color = A.muted, fontSize = 10.sp, maxLines = 1)
+            Text(context, color = A.muted, fontSize = 12.sp, maxLines = 1)
         }
         Text(value, color = A.white, fontSize = 27.sp,
             fontWeight = FontWeight.Bold, textAlign = TextAlign.End,
@@ -873,7 +872,7 @@ fun AlkeTodayExperience(
         AlkePanel(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("YOUR DAILY OUTLOOK", color = A.cyan, fontWeight = FontWeight.SemiBold,
-                    fontSize = 10.sp, letterSpacing = 1.5.sp)
+                    fontSize = 12.sp, letterSpacing = 1.5.sp)
                 Spacer(Modifier.weight(1f))
                 AlkePill(readinessLabel, A.gold)
             }
@@ -927,7 +926,7 @@ fun AlkeTodayExperience(
                     Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = A.gold)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("TODAY'S FOCUS", color = A.gold, fontSize = 10.sp, letterSpacing = 1.4.sp,
+                    Text("TODAY'S FOCUS", color = A.gold, fontSize = 12.sp, letterSpacing = 1.4.sp,
                         fontWeight = FontWeight.SemiBold)
                     Text(
                         aiSynthesis?.take(280)
@@ -954,7 +953,7 @@ fun AlkeTodayExperience(
                 Icons.Filled.MonitorHeart, Modifier.weight(1f), A.blue, onTrain)
         }
         Text("Active Time reflects recorded workouts; unavailable activity is never estimated.",
-            color = A.muted, fontSize = 10.sp)
+            color = A.muted, fontSize = 12.sp)
         // Tapping this compact real/latest BPM card retains the existing detailed
         // Heart Rate Timeline route, chart, workout icons, sleep bands and gestures.
         AlkeHeartRatePreview(vm, onHeartRateTimeline)
@@ -1028,24 +1027,24 @@ fun AlkeTrainingExperience(
             AlkeExpandableSection("Lifetime totals", "Recorded workout calories and most active sport") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     AlkePanel(Modifier.weight(1f)) {
-                        Text("CALORIES", color = A.gold, fontSize = 10.sp,
+                        Text("CALORIES", color = A.gold, fontSize = 12.sp,
                             fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
                         Text(if (validCalories.isEmpty()) "—"
                             else String.format(Locale.US, "%,.0f", validCalories.sum()),
                             color = A.white, fontSize = 27.sp, fontWeight = FontWeight.Bold,
                             maxLines = 1)
-                        Text("Workout kcal · all sessions", color = A.muted, fontSize = 10.sp,
+                        Text("Workout kcal · all sessions", color = A.muted, fontSize = 12.sp,
                             maxLines = 1)
                     }
                     AlkePanel(Modifier.weight(1f)) {
-                        Text("MOST ACTIVE SPORTS", color = A.gold, fontSize = 10.sp,
+                        Text("MOST ACTIVE SPORTS", color = A.gold, fontSize = 12.sp,
                             fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp, maxLines = 1)
                         Text(rankedSports.firstOrNull()?.first ?: "—",
                             color = A.white, fontSize = 19.sp, fontWeight = FontWeight.Bold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(rankedSports.firstOrNull()?.let {
                             "${it.second} recorded sessions"
-                        } ?: "No sessions yet", color = A.muted, fontSize = 10.sp, maxLines = 1)
+                        } ?: "No sessions yet", color = A.muted, fontSize = 12.sp, maxLines = 1)
                     }
                 }
             }
@@ -1082,14 +1081,14 @@ private fun AlkeTrainWorkoutActions(vm: AppViewModel, onAdd: () -> Unit, onInter
                 Text("Start Workout", color = if (live.bonded) A.white else A.muted,
                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 Text(if (live.bonded) "Record a live session" else "Connect a wearable",
-                    color = A.muted, fontSize = 10.sp, maxLines = 1)
+                    color = A.muted, fontSize = 12.sp, maxLines = 1)
             }
             AlkePanel(Modifier.weight(1f), onClick = onAdd) {
                 Icon(Icons.Filled.AutoAwesome, contentDescription = null,
                     tint = A.cyan, modifier = Modifier.size(24.dp))
                 Text("Add Workout", color = A.white, fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Text("Log a past session", color = A.muted, fontSize = 10.sp, maxLines = 1)
+                Text("Log a past session", color = A.muted, fontSize = 12.sp, maxLines = 1)
             }
         }
     }
@@ -1149,7 +1148,7 @@ private fun AlkeActiveCaloriesCalendar(vm: AppViewModel, days: List<DailyMetric>
         AlkeSectionTitle("Activity Overview")
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("ACTIVE CALORIES", color = A.gold, fontSize = 10.sp,
+                Text("ACTIVE CALORIES", color = A.gold, fontSize = 12.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
                 Text("Last 13 weeks", color = A.muted, fontSize = 12.sp)
             }
@@ -1157,7 +1156,7 @@ private fun AlkeActiveCaloriesCalendar(vm: AppViewModel, days: List<DailyMetric>
                 Column(horizontalAlignment = Alignment.End) {
                     Text(String.format(Locale.US, "%,.0f", grid.total), color = A.white,
                         fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Text("kcal · recorded days", color = A.muted, fontSize = 10.sp)
+                    Text("kcal · recorded days", color = A.muted, fontSize = 12.sp)
                 }
             }
         }
@@ -1190,11 +1189,11 @@ private fun AlkeActiveCaloriesCalendar(vm: AppViewModel, days: List<DailyMetric>
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
-                Text("Less", color = A.muted, fontSize = 10.sp)
+                Text("Less", color = A.muted, fontSize = 12.sp)
                 shades.forEach { shade ->
                     Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(shade))
                 }
-                Text("More", color = A.muted, fontSize = 10.sp)
+                Text("More", color = A.muted, fontSize = 12.sp)
             }
         }
         extraContent()
@@ -1221,7 +1220,7 @@ private fun AlkeMiniBars(points: List<Pair<String, Double?>>, accent: Color) {
                                 .background(if (number == null) A.stroke else accent),
                         )
                         Spacer(Modifier.height(7.dp))
-                        Text(label, color = A.muted, fontSize = 9.sp, maxLines = 1)
+                        Text(label, color = A.muted, fontSize = 12.sp, maxLines = 1)
                     }
                 }
             }
@@ -1252,7 +1251,7 @@ fun AlkeRecoveryExperience(
         // another scoring dial. The Rest score itself is centralized on Today.
         AlkePanel(Modifier.fillMaxWidth()) {
             Text("LAST RECORDED NIGHT", color = A.cyan, letterSpacing = 2.sp,
-                fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Text(niceMinutes(total), color = A.white, fontSize = 42.sp, fontWeight = FontWeight.Bold)
             Text(
                 if (total == null) "Awaiting a recorded night" else "Recorded sleep duration · Open Sleep analysis for full details",
@@ -1494,10 +1493,10 @@ private fun AlkeFitnessAgeHero(
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
-            Text("AGE SCALE 20–80", color = A.muted, fontSize = 10.sp,
+            Text("AGE SCALE 20–80", color = A.muted, fontSize = 12.sp,
                 letterSpacing = 1.sp)
             Text(readingDay?.let { "Recorded $it" } ?: "Awaiting weekly result",
-                color = A.muted, fontSize = 10.sp)
+                color = A.muted, fontSize = 12.sp)
         }
         if (history.size >= 2) {
             Text("Fitness Age history", color = A.muted, fontSize = 11.sp)
@@ -1561,7 +1560,7 @@ private fun AlkeFitnessFactorCard(
         ).value
     }
     AlkePanel(modifier.staggeredAppear(index), onClick = onClick) {
-        Text(label, color = tint.copy(alpha = 0.75f + shimmer * 0.25f), fontWeight = FontWeight.Bold, fontSize = 10.sp,
+        Text(label, color = tint.copy(alpha = 0.75f + shimmer * 0.25f), fontWeight = FontWeight.Bold, fontSize = 12.sp,
             letterSpacing = 0.8.sp, maxLines = 1)
         Text(value, color = A.white, fontWeight = FontWeight.Bold,
             fontSize = if (value.length > 10) 16.sp else 24.sp, maxLines = 1,
@@ -1594,7 +1593,7 @@ private fun AlkeFitnessFactorCard(
                 }
             }
         }
-        Text(caption, color = A.muted, fontSize = 10.sp, lineHeight = 14.sp,
+        Text(caption, color = A.muted, fontSize = 12.sp, lineHeight = 14.sp,
             minLines = 2)
     }
 }
@@ -1908,7 +1907,7 @@ fun AlkeInsightExperience(
                 }
                 Column {
                     Text("YOUR INSIGHT SUMMARY", color = A.gold,
-                        fontWeight = FontWeight.Bold, fontSize = 10.sp, letterSpacing = 1.4.sp)
+                        fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 1.4.sp)
                     Text("Your Insight Summary", color = A.white,
                         fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
                 }
@@ -2004,7 +2003,7 @@ fun AlkeHeartRateTimelineExperience(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         if (daysBack == 0) "TODAY" else if (daysBack == 1) "YESTERDAY" else "HISTORY",
-                        color = A.gold, fontSize = 10.sp, letterSpacing = 1.3.sp,
+                        color = A.gold, fontSize = 12.sp, letterSpacing = 1.3.sp,
                     )
                     Text(selectedDay.format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.getDefault())),
                         color = A.white, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -2283,7 +2282,7 @@ private fun AlkeDockEditorDialog(onDismiss: () -> Unit) {
                         }
                     }
                 }
-                Text("AVAILABLE MODULES", color = A.gold, fontSize = 10.sp,
+                Text("AVAILABLE MODULES", color = A.gold, fontSize = 12.sp,
                     letterSpacing = 1.2.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
                 configurableBottomBarDestinations.filterNot { it in selected }.forEach { destination ->
                     val canAdd = selected.size < BottomBarModuleStore.MAX_PINNED

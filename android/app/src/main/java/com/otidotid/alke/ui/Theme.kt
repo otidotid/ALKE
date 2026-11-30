@@ -404,6 +404,8 @@ object Metrics {
     val cornerBadge = 6.dp
     val cornerPill = 50.dp
     val cardPadding = 16.dp
+    val sheetRadius = 28.dp
+    val dialogRadius = 24.dp
     val gap = 12.dp           // gap between cards
     val sectionGap = 28.dp    // gap between sections
     // #765: the ONE inter-card vertical spacing for a screen's top-level scroll rows. Both ScreenScaffold
@@ -570,8 +572,8 @@ private val AlkeShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(Metrics.cardRadius),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    large = RoundedCornerShape(Metrics.dialogRadius),
+    extraLarge = RoundedCornerShape(Metrics.sheetRadius),
 )
 
 /**

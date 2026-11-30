@@ -504,7 +504,7 @@ fun LineChart(
         // same pointsFor geometry, same strokePx/pads, same gradient stops, same marker + label drawing.
         val density = LocalDensity.current
         val chartContext = LocalContext.current
-        val chartTypeface = remember(chartContext) { ResourcesCompat.getFont(chartContext, com.otidotid.alke.R.font.alke_inter_variable) ?: android.graphics.Typeface.DEFAULT }
+        val chartTypeface = remember(chartContext) { runCatching { ResourcesCompat.getFont(chartContext, com.otidotid.alke.R.font.alke_inter_variable) }.getOrNull() ?: android.graphics.Typeface.DEFAULT }
         val selectionTextPx = selectionLabelTextSize?.let { with(density) { it.toPx() } } ?: with(density) { 14.sp.toPx() }
         // Workout zone fills keep their color near the baseline. Light cards need a little more
         // opacity than dark cards for the blue and gray zones to remain distinct on white.
@@ -870,7 +870,7 @@ fun BarChart(
     var holding by remember(values, cleanSelectionLabels) { mutableStateOf(false) }
     val density = LocalDensity.current
     val chartContext = LocalContext.current
-    val chartTypeface = remember(chartContext) { ResourcesCompat.getFont(chartContext, com.otidotid.alke.R.font.alke_inter_variable) ?: android.graphics.Typeface.DEFAULT }
+    val chartTypeface = remember(chartContext) { runCatching { ResourcesCompat.getFont(chartContext, com.otidotid.alke.R.font.alke_inter_variable) }.getOrNull() ?: android.graphics.Typeface.DEFAULT }
     val axisWidth = if (axisStep != null && axisStep > 0) with(density) { 54.dp.toPx() } else 0f
     // Pre-laid value-label Paint, remembered rather than allocated inside the draw block (the old code
     // built a fresh android.graphics.Paint every draw). Keyed on color so it tracks a tint change.

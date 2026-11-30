@@ -1518,10 +1518,15 @@ private fun GlassBottomBar(
     // ALKE: keep proposal's Today · Train · Progress · Insight · Me as the default,
     // but honour the three user-pinned slots. More always preserves access to every module.
     // Reading the Compose snapshot here makes a saved edit update the real dock immediately.
-    val tabs = listOf(Triple(Destination.Today, Icons.Filled.Home, alkeModuleLabel(Destination.Today))) +
+    val tabs = listOf(Triple(Destination.Today, AlkeIcons.Home, alkeModuleLabel(Destination.Today))) +
         BottomBarModuleStore.selected.map { destination ->
-            Triple(destination, destination.icon, alkeModuleLabel(destination))
-        } + listOf(Triple(Destination.More, Icons.Filled.AccountCircle, alkeModuleLabel(Destination.More)))
+            Triple(destination, when (destination) {
+                Destination.Workouts -> AlkeIcons.Train
+                Destination.Trends, Destination.Health, Destination.AlkeTrendHistory -> AlkeIcons.Progress
+                Destination.Insights, Destination.InsightsHub, Destination.Intelligence -> AlkeIcons.Insight
+                else -> destination.icon
+            }, alkeModuleLabel(destination))
+        } + listOf(Triple(Destination.More, AlkeIcons.Profile, alkeModuleLabel(Destination.More)))
     Surface(
         color = Color(0xFF061523),
         tonalElevation = 0.dp,

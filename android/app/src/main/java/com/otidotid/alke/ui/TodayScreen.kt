@@ -6425,7 +6425,7 @@ private fun LiquidKeyTile(
             )
             Text(
                 data.label.uppercase(),
-                style = AlkeType.overline.copy(fontSize = 11.sp, letterSpacing = 0.8.sp),
+                style = AlkeType.overline.copy(fontSize = 9.sp, letterSpacing = 1.2.sp),
                 color = Palette.textTertiary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -7524,7 +7524,7 @@ private fun HrTimelineEventMarker(
                     .background(Color(0xFF26DEEB)),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("AI", color = Color(0xFF061523), fontSize = 9.sp,
+                Text("AI", color = Color(0xFF061523), fontSize = 7.sp,
                     lineHeight = 8.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
         }

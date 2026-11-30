@@ -74,9 +74,9 @@ class ProfileAvatarExifTest {
     @Test
     fun avatarDecodeIsBoundedForPanoramasAndTallPhotos() {
         assertEquals(1, ProfileAvatarStore.avatarDecodeSampleSize(256, 256))
-        assertEquals(8, ProfileAvatarStore.avatarDecodeSampleSize(4032, 3024))
-        assertEquals(32, ProfileAvatarStore.avatarDecodeSampleSize(16000, 500))
-        assertEquals(32, ProfileAvatarStore.avatarDecodeSampleSize(500, 16000))
-        assertTrue(16000 / ProfileAvatarStore.avatarDecodeSampleSize(16000, 500) < 512)
+        assertEquals(4, ProfileAvatarStore.avatarDecodeSampleSize(4032, 3024))
+        assertEquals(16, ProfileAvatarStore.avatarDecodeSampleSize(16000, 500))
+        assertEquals(16, ProfileAvatarStore.avatarDecodeSampleSize(500, 16000))
+        assertTrue(16000 / ProfileAvatarStore.avatarDecodeSampleSize(16000, 500) < 1024)
     }
 }

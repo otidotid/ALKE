@@ -817,7 +817,7 @@ private fun ConsolidatedInsightAiSummary(
     val preview = sections.firstOrNull { it.second.isNotBlank() }?.second ?: summary.text
     val sourceLabel = if (summary.isCloudAi) "AI interpretation · based on Insight data only"
         else "Local evidence summary · AI interpretation adds detail when available"
-    val gold = Palette.metricAmber
+    val gold = Palette.gold
     val cyan = Palette.accent
     val white = Palette.textPrimary
     AlkePanel(Modifier.fillMaxWidth(), onClick = { showDetails = true }) {
@@ -825,7 +825,7 @@ private fun ConsolidatedInsightAiSummary(
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(44.dp).clip(CircleShape).background(gold.copy(alpha = 0.15f)),
                 contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = gold)
+                Icon(AlkeIcons.Spark, contentDescription = null, tint = gold)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("YOUR INSIGHT SUMMARY", color = gold, fontSize = 12.sp, letterSpacing = 0.8.sp,
@@ -854,7 +854,7 @@ private fun InsightSummarySheet(
     onDismiss: () -> Unit,
 ) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val gold = Palette.metricAmber
+    val gold = Palette.gold
     val cyan = Palette.accent
     val green = Color(0xFF38DE9C)
     val white = Palette.textPrimary
@@ -862,9 +862,9 @@ private fun InsightSummarySheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = state,
-        containerColor = Color(0xFF0B2433),
+        containerColor = Palette.surfaceRaised,
         contentColor = white,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = Metrics.sheetRadius, topEnd = Metrics.sheetRadius),
     ) {
         Column(
             Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.78f).dp)
@@ -875,7 +875,7 @@ private fun InsightSummarySheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.size(44.dp).clip(CircleShape).background(gold.copy(alpha = 0.15f)),
                     contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = gold)
+                    Icon(AlkeIcons.Spark, contentDescription = null, tint = gold)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Your Insight Summary", color = white, fontSize = 24.sp, fontWeight = FontWeight.Bold)
@@ -949,7 +949,7 @@ private fun WhatMovesYouLink(onOpen: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    Icons.Filled.AutoAwesome,
+                    AlkeIcons.Spark,
                     contentDescription = null,
                     tint = Palette.accent,
                     modifier = Modifier.size(16.dp),

@@ -917,13 +917,13 @@ fun AlkeTodayExperience(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AlkeMetricTile("HRV", niceOne(day?.avgHrv, " ms"), Icons.Filled.FavoriteBorder, Modifier.weight(1f), A.cyan, { onMetric("hrv") })
             AlkeMetricTile("RHR", day?.restingHr?.let { "$it bpm" } ?: "—", Icons.Filled.Favorite, Modifier.weight(1f), A.gold, { onMetric("rhr") })
-            AlkeMetricTile("Sleep time", niceMinutes(day?.totalSleepMin), Icons.Filled.Bedtime, Modifier.weight(1f), A.blue, onSleep)
+            AlkeMetricTile("Sleep time", niceMinutes(day?.totalSleepMin), AlkeIcons.Rest, Modifier.weight(1f), A.blue, onSleep)
         }
         AlkePanel(Modifier.fillMaxWidth(), onClick = onCoach) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.size(44.dp).clip(CircleShape).background(A.gold.copy(alpha = 0.15f)),
                     contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = A.gold)
+                    Icon(AlkeIcons.Spark, contentDescription = null, tint = A.gold)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("TODAY'S FOCUS", color = A.gold, fontSize = 12.sp, letterSpacing = 1.4.sp,
@@ -950,7 +950,7 @@ fun AlkeTodayExperience(
                 todaysSteps?.let { java.text.NumberFormat.getIntegerInstance().format(it.roundToInt()) } ?: "—",
                 Icons.Filled.DirectionsWalk, Modifier.weight(1f), A.cyan, onSteps)
             AlkeMetricTile("Active Time", workoutMinutes?.let { niceMinutes(it) } ?: "—",
-                Icons.Filled.MonitorHeart, Modifier.weight(1f), A.blue, onTrain)
+                AlkeIcons.Pulse, Modifier.weight(1f), A.blue, onTrain)
         }
         Text("Active Time reflects recorded workouts; unavailable activity is never estimated.",
             color = A.muted, fontSize = 12.sp)
@@ -971,7 +971,7 @@ fun AlkeTodayExperience(
             AlkeLinkRow(
                 title = "Hypopnea Risk ${risk.name}",
                 subtitle = "Last completed sleep · Open Sleep details",
-                icon = Icons.Filled.Bedtime,
+                icon = AlkeIcons.Rest,
                 onClick = onHypopneaDetail,
                 accent = riskTone,
             )
@@ -982,7 +982,7 @@ fun AlkeTodayExperience(
         AlkeLinkRow(
             "Explore your trends",
             "Fitness Age, weekly recovery and recorded history",
-            Icons.Filled.ShowChart,
+            AlkeIcons.Trend,
             onProgress,
         )
     }
@@ -1076,7 +1076,7 @@ private fun AlkeTrainWorkoutActions(vm: AppViewModel, onAdd: () -> Unit, onInter
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             AlkePanel(Modifier.weight(1f),
                 onClick = if (live.bonded) ({ showStartWorkout = true }) else null) {
-                Icon(Icons.Filled.DirectionsRun, contentDescription = null,
+                Icon(AlkeIcons.Run, contentDescription = null,
                     tint = if (live.bonded) A.gold else A.muted, modifier = Modifier.size(24.dp))
                 Text("Start Workout", color = if (live.bonded) A.white else A.muted,
                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -1084,7 +1084,7 @@ private fun AlkeTrainWorkoutActions(vm: AppViewModel, onAdd: () -> Unit, onInter
                     color = A.muted, fontSize = 12.sp, maxLines = 1)
             }
             AlkePanel(Modifier.weight(1f), onClick = onAdd) {
-                Icon(Icons.Filled.AutoAwesome, contentDescription = null,
+                Icon(AlkeIcons.Spark, contentDescription = null,
                     tint = A.cyan, modifier = Modifier.size(24.dp))
                 Text("Add Workout", color = A.white, fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -1281,8 +1281,8 @@ fun AlkeRecoveryExperience(
                 }
             }
         }
-        AlkeLinkRow("Sleep analysis", "Sleep detection, stages, journal and smart alarm", Icons.Filled.Bedtime, onFullSleep, A.blue)
-        AlkeLinkRow("Recovery drivers", "HRV, resting heart rate and vital signs", Icons.Filled.MonitorHeart, onHealth, A.cyan)
+        AlkeLinkRow("Sleep analysis", "Sleep detection, stages, journal and smart alarm", AlkeIcons.Rest, onFullSleep, A.blue)
+        AlkeLinkRow("Recovery drivers", "HRV, resting heart rate and vital signs", AlkeIcons.Pulse, onHealth, A.cyan)
     }
 }
 
@@ -1896,13 +1896,13 @@ fun AlkeInsightExperience(
             }
         }
         AlkeLinkRow("Intelligence details", "How Charge, Effort and Rest are calculated", Icons.Filled.Insights, onIntelligence)
-        AlkeLinkRow("Explore Evidence", "Read the underlying health metrics", Icons.Filled.MonitorHeart, onHealth)
+        AlkeLinkRow("Explore Evidence", "Read the underlying health metrics", AlkeIcons.Pulse, onHealth)
         AlkePanel(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.size(42.dp).clip(CircleShape)
                     .background(A.gold.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.AutoAwesome, contentDescription = "AI",
+                    Icon(AlkeIcons.Spark, contentDescription = "AI",
                         tint = A.gold, modifier = Modifier.size(22.dp))
                 }
                 Column {
@@ -1975,7 +1975,7 @@ fun AlkeHeartRateTimelineExperience(
         if (daysBack == 0) AlkeHeartRatePreview(vm, onLive)
         AlkePanel(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Filled.MonitorHeart, contentDescription = null, tint = A.cyan)
+                Icon(AlkeIcons.Pulse, contentDescription = null, tint = A.cyan)
                 Text("HEART RATE & ACTIVITY", color = A.cyan, fontSize = 11.sp,
                     letterSpacing = 1.3.sp, fontWeight = FontWeight.Bold)
             }
@@ -2040,7 +2040,7 @@ fun AlkeHeartRateTimelineExperience(
         AlkeLinkRow(
             "Workout History",
             "Review recorded sessions and activity contributions",
-            Icons.Filled.DirectionsRun, onWorkouts, A.gold,
+            AlkeIcons.Run, onWorkouts, A.gold,
         )
     }
 }
@@ -2143,8 +2143,8 @@ internal fun AlkeMeExperience(
             MeNavigationRow("Data Management", "Sources, imports & backup", Icons.Filled.Storage) { onGroup(MeGroup.DATA) }
         }
         MeNavigationCard("PERSONALIZATION") {
-            MeNavigationRow("Health & Fitness", "Heart rate, wellness & training", Icons.Filled.MonitorHeart) { onGroup(MeGroup.HEALTH) }
-            MeNavigationRow("Intelligence", "AI activity, sleep & coach", Icons.Filled.AutoAwesome) { onGroup(MeGroup.INTELLIGENCE) }
+            MeNavigationRow("Health & Fitness", "Heart rate, wellness & training", AlkeIcons.Pulse) { onGroup(MeGroup.HEALTH) }
+            MeNavigationRow("Intelligence", "AI activity, sleep & coach", AlkeIcons.Spark) { onGroup(MeGroup.INTELLIGENCE) }
             MeNavigationRow("Notifications & Haptics", "Alerts, reminders & wrist feedback", Icons.Filled.NotificationsNone) { onGroup(MeGroup.NOTIFICATIONS) }
             MeNavigationRow("Appearance", "Measurement display & dock", Icons.Filled.Tune) { onGroup(MeGroup.APPEARANCE) }
         }
@@ -2180,37 +2180,37 @@ internal fun AlkeMeGroupExperience(
                     MeNavigationRow("Devices", "Pair and manage your wearable", Icons.Filled.Sensors) { onNavigate(Destination.Devices) }
                     MeNavigationRow("Connection & Sync", "Background sync and HRV capture", Icons.Filled.CloudSync) { onDetail(MeSettingsPage.STRAP) }
                     MeNavigationRow("Power Saving", "Battery and sync policy", Icons.Filled.BatterySaver) { onNavigate(Destination.PowerSaving) }
-                    MeNavigationRow("Device Capabilities", "Supported readings and limits", Icons.Filled.MonitorHeart) { onNavigate(Destination.AlkeLimitations) }
+                    MeNavigationRow("Device Capabilities", "Supported readings and limits", AlkeIcons.Pulse) { onNavigate(Destination.AlkeLimitations) }
                 }
                 MeGroup.DATA -> {
                     MeNavigationRow("Data Sources", "Health Connect and file imports", Icons.Filled.Storage) { onNavigate(Destination.DataSources) }
                     MeNavigationRow("Backup & Restore", "Google Drive or local folder", Icons.Filled.CloudSync) { onNavigate(Destination.BackupSync) }
                     MeNavigationRow("Fused Record", "Review merged records", Icons.Filled.Insights) { onNavigate(Destination.FusedRecord) }
-                    MeNavigationRow("Data Provenance", "How readings are sourced", Icons.Filled.MonitorHeart) { onDetail(MeSettingsPage.PROVENANCE) }
+                    MeNavigationRow("Data Provenance", "How readings are sourced", AlkeIcons.Pulse) { onDetail(MeSettingsPage.PROVENANCE) }
                     MeNavigationRow("Self-hosted Sync", "Optional server export", Icons.Filled.Storage) { onNavigate(Destination.SelfHostedPush) }
                 }
                 MeGroup.HEALTH -> {
-                    MeNavigationRow("Heart Rate & Effort", "Max HR, zones and effort calculation", Icons.Filled.MonitorHeart) { onDetail(MeSettingsPage.HEART) }
+                    MeNavigationRow("Heart Rate & Effort", "Max HR, zones and effort calculation", AlkeIcons.Pulse) { onDetail(MeSettingsPage.HEART) }
                     MeNavigationRow("Wellness & Training", "Health tracking and workout preferences", Icons.Filled.Favorite) { onDetail(MeSettingsPage.WELLNESS) }
                     MeNavigationRow("Steps & Daily Cycle", "Daily boundary and step calibration", Icons.Filled.DirectionsWalk) { onDetail(MeSettingsPage.CALIBRATION) }
                     MeNavigationRow("Charge Baseline", "Readiness score calibration", Icons.Filled.BatterySaver) { onDetail(MeSettingsPage.CHARGE) }
                 }
                 MeGroup.INTELLIGENCE -> {
-                    MeNavigationRow("Activity Detection", "Automatic cloud activity analysis", Icons.Filled.DirectionsRun) { onDetail(MeSettingsPage.ACTIVITY) }
-                    MeNavigationRow("Sleep Intelligence", "Automatic sleep and nap analysis", Icons.Filled.Bedtime) { onDetail(MeSettingsPage.SLEEP) }
-                    MeNavigationRow("AI Coach", "Intelligence and data preferences", Icons.Filled.AutoAwesome) { onDetail(MeSettingsPage.COACH) }
+                    MeNavigationRow("Activity Detection", "Automatic cloud activity analysis", AlkeIcons.Run) { onDetail(MeSettingsPage.ACTIVITY) }
+                    MeNavigationRow("Sleep Intelligence", "Automatic sleep and nap analysis", AlkeIcons.Rest) { onDetail(MeSettingsPage.SLEEP) }
+                    MeNavigationRow("AI Coach", "Intelligence and data preferences", AlkeIcons.Spark) { onDetail(MeSettingsPage.COACH) }
                 }
                 MeGroup.NOTIFICATIONS -> {
                     MeNavigationRow("Notification Settings", "Phone and wearable alerts", Icons.Filled.NotificationsNone) { onNavigate(Destination.Notifications) }
                     MeNavigationRow("Wrist Feedback", "Haptics, gestures and inactivity", Icons.Filled.Sensors) { onDetail(MeSettingsPage.HAPTICS) }
                     MeNavigationRow("Health & Battery Alerts", "Illness signals and charging alerts", Icons.Filled.BatterySaver) { onDetail(MeSettingsPage.ALERTS) }
                     MeNavigationRow("Personal Reminders", "Journal and stress check-ins", Icons.Filled.Favorite) { onDetail(MeSettingsPage.REMINDERS) }
-                    MeNavigationRow("Alarms", "Wake and wind-down reminders", Icons.Filled.Bedtime) { onDetail(MeSettingsPage.ALARMS) }
+                    MeNavigationRow("Alarms", "Wake and wind-down reminders", AlkeIcons.Rest) { onDetail(MeSettingsPage.ALARMS) }
                     MeNavigationRow("Updates Inbox", if (unreadCount > 0) "$unreadCount unread updates" else "Release and app updates",
                         Icons.Filled.NotificationsNone, onUpdatesInbox)
                 }
                 MeGroup.APPEARANCE -> {
-                    MeNavigationRow("Measurement Display", "Units and effort scale", Icons.Filled.ShowChart) { onDetail(MeSettingsPage.DISPLAY) }
+                    MeNavigationRow("Measurement Display", "Units and effort scale", AlkeIcons.Trend) { onDetail(MeSettingsPage.DISPLAY) }
                     MeNavigationRow("Customize Dock", "Choose and reorder tabs", Icons.Filled.Apps) { onDetail(MeSettingsPage.DOCK) }
                 }
                 MeGroup.GENERAL -> {

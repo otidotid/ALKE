@@ -4,6 +4,7 @@ import android.widget.Toast
 
 import com.otidotid.alke.R
 import com.otidotid.alke.data.HrBucket
+import com.otidotid.alke.data.HybridHistoryPolicy
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.SportsMotorsports
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.automirrored.filled.DirectionsBike
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
@@ -427,7 +429,8 @@ internal fun AlkeTrainHistorySections(vm: AppViewModel) {
             .sortedByDescending { it.display.startTs }
     }
     var advanced by rememberSaveable { mutableStateOf(false) }
-    // Train displays the complete session history; no redundant 7D/30D/90D selector.
+    // Only All Sessions presentation follows the shared hybrid-history window.
+    // Keep the complete source rows for summaries, analytics, corrections and backup.
     var sportFilter by remember { mutableStateOf<String?>(null) }
     var sourceFilter by remember { mutableStateOf<WorkoutSource?>(null) }
     var searchText by remember { mutableStateOf("") }
@@ -439,9 +442,23 @@ internal fun AlkeTrainHistorySections(vm: AppViewModel) {
     var postLogNote by remember { mutableStateOf<String?>(null) }
 
     val filter = WorkoutFilter(sportFilter, sourceFilter, searchText)
-    val windowRows=displayRows.filter { filter.matches(it.display) }
-    val availableSports = remember(displayRows) {
-        displayRows.groupingBy { WorkoutEditing.displaySport(it.display.sport) }.eachCount()
+    var historyDay by remember { mutableStateOf(java.time.LocalDate.now(ZoneId.systemDefault())) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            historyDay = java.time.LocalDate.now(ZoneId.systemDefault())
+            kotlinx.coroutines.delay(30_000)
+        }
+    }
+    val recentSessionRows = remember(displayRows, historyDay) {
+        val zone = ZoneId.systemDefault()
+        displayRows.filter { entry ->
+            val recordDay = Instant.ofEpochSecond(entry.display.startTs).atZone(zone).toLocalDate()
+            HybridHistoryPolicy.tier(recordDay, historyDay) == HybridHistoryPolicy.Tier.FULL_LOCAL
+        }
+    }
+    val windowRows=recentSessionRows.filter { filter.matches(it.display) }
+    val availableSports = remember(recentSessionRows) {
+        recentSessionRows.groupingBy { WorkoutEditing.displaySport(it.display.sport) }.eachCount()
             .entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }
                 .thenBy { it.key })
             .map { it.key }
@@ -497,8 +514,10 @@ internal fun AlkeTrainHistorySections(vm: AppViewModel) {
             },
             onDismiss = { vm.dismissDetected(it) },
             onDelete = { vm.deleteWorkout(it) },
+            historyDay = historyDay,
+            advancedExpanded = advanced,
+            onToggleAdvanced = { advanced = !advanced },
             advancedFilters = {
-                TextButton(onClick={advanced=!advanced}) { Text(if(advanced) "Hide filters" else "Advanced filters") }
                 if(advanced) FilterBar(
                     filter=filter,availableSports=availableSports,
                     onSport={sportFilter=it},onSource={sourceFilter=it},onSearch={searchText=it},
@@ -565,6 +584,9 @@ private fun UnifiedAllSessions(
     onBulkDelete:(List<WorkoutRow>)->Unit, onCancelSelect:()->Unit,
     onEdit:(WorkoutRow,Boolean)->Unit,onRelabel:(WorkoutRow,String)->Unit,
     onDismiss:(WorkoutRow)->Unit,onDelete:(WorkoutRow)->Unit,
+    historyDay: java.time.LocalDate,
+    advancedExpanded: Boolean,
+    onToggleAdvanced: () -> Unit,
     advancedFilters:@Composable ()->Unit,
 ) {
     val context=LocalContext.current
@@ -576,7 +598,7 @@ private fun UnifiedAllSessions(
     var detail by remember {mutableStateOf<WorkoutRow?>(null)}
     var expanded by rememberSaveable {mutableStateOf(true)}
     val zone=ZoneId.systemDefault()
-    val day=java.time.LocalDate.now(zone)
+    val day=historyDay
     val from=day.atStartOfDay(zone).toEpochSecond()
     val to=day.plusDays(1).atStartOfDay(zone).toEpochSecond()
     val todays=summaryRows.filter { it.startTs<to && it.endTs>from }
@@ -590,9 +612,8 @@ private fun UnifiedAllSessions(
             else -> true
         }
     } }
-    var shown by remember(filtered) {mutableStateOf(SESSIONS_PAGE_SIZE)}
-    val grouped=remember(filtered,shown) { filtered.take(shown).groupBy { Instant.ofEpochSecond(it.display.startTs).atZone(zone).toLocalDate() }.toSortedMap(compareByDescending { it }) }
-    var expandedDays by remember(filtered) {mutableStateOf(setOfNotNull(grouped.keys.firstOrNull()))}
+    val grouped=remember(filtered,zone) { filtered.groupBy { Instant.ofEpochSecond(it.display.startTs).atZone(zone).toLocalDate() }.toSortedMap(compareByDescending { it }) }
+    var expandedDays by remember(day) {mutableStateOf(setOf(day))}
     val scope=rememberCoroutineScope()
     val shape=RoundedCornerShape(23.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(Color(0xFF0B2433)).border(1.dp,Color(0xFF234655),shape).padding(16.dp),
@@ -600,9 +621,14 @@ private fun UnifiedAllSessions(
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text("All Sessions",color=sessionWhite,fontSize=20.sp,fontWeight=FontWeight.Bold,
                 modifier=Modifier.weight(1f).clickable { expanded=!expanded })
+            IconButton(onClick=onToggleAdvanced) {
+                Icon(Icons.Filled.Tune, if (advancedExpanded) "Hide filters" else "Advanced filters", tint=sessionCyan)
+            }
             TextButton(onClick={manage=true}) {Text(if(enabled) "Manage" else "Connect",color=sessionCyan)}
         }
         if(expanded) {
+            Text("Today + previous ${HybridHistoryPolicy.LAST_FULL_LOCAL_DAY} days", color=sessionMuted, fontSize=11.sp)
+            advancedFilters()
             Row(verticalAlignment=Alignment.CenterVertically) {
                 CloudActivityStatus(enabled,CloudActivitySettings.status(context))
                 Spacer(Modifier.weight(1f))
@@ -650,11 +676,8 @@ private fun UnifiedAllSessions(
                     }
                 }
             }
-            if(filtered.size>shown) TextButton(onClick={shown+=SESSIONS_PAGE_SIZE},modifier=Modifier.fillMaxWidth()) {
-                Text("Show "+minOf(SESSIONS_PAGE_SIZE,filtered.size-shown)+" more ("+(filtered.size-shown)+" remaining)",color=sessionCyan)
-            }
             Row(verticalAlignment=Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { advancedFilters() }
+                Text("Earlier days: Backup & History", color=sessionMuted, fontSize=11.sp, modifier=Modifier.weight(1f))
                 if(rows.any { WorkoutMerge.isMergeable(it.original) }) SelectPill(selectionMode,onToggleSelectMode)
             }
             val status=CloudActivitySettings.status(context)

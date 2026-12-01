@@ -51,9 +51,11 @@ class PremiumV625DesignLockTest {
         val experience=ui("AlkeExperience.kt")
         assertTrue(experience.contains("history = ageHistory.takeLast(12).map { it.fitnessAge }"))
         val insight=ui("InsightsScreen.kt")
-        val keys=listOf("ConsolidatedInsightSignals(insightDay)","Text(\"Daily Journal\"","Text(\"Personal Analytics\"","ConsolidatedInsightAiSummary(aiSummary")
+        val keys=listOf("ConsolidatedInsightSignals(insightDay)","Text(\"Daily Journal\"","PremiumJournalTile(\"Journal\"","PremiumJournalTile(\"Mood\"","PremiumJournalTile(\"Caffeine\"","PremiumJournalTile(\"Calories\"","ConsolidatedInsightAiSummary(aiSummary")
         val indexes=keys.map { insight.indexOf(it) }
         assertTrue(indexes.all { it>=0 } && indexes.zipWithNext().all { it.first<it.second })
+        assertFalse(insight.contains("Text(\"Personal Analytics\""))
+        assertTrue(insight.contains("relationships = relationshipsEvidence"))
         val sleep=ui("SleepScreen.kt")
         assertTrue(sleep.contains("Sleep Details"))
         assertTrue(sleep.contains("TOTAL DAILY SLEEP"))

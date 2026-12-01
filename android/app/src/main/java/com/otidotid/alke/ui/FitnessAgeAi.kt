@@ -290,7 +290,7 @@ internal object FitnessAgeAi {
         // Never send exact lab-derived factors without their separate consent.
         if (!permitted(context) || (labAllowed && !LabInterpretationConsent.read(context))) return null
         val prefs = context.applicationContext.getSharedPreferences("alke_fitness_age_ai", Context.MODE_PRIVATE)
-        val signature = java.security.MessageDigest.getInstance("SHA-256").digest(("$POLICY|v679-hr-integrity|$strap|$allowed|${ProfileStore.from(context).physiologicalHrModel}").toByteArray())
+        val signature = java.security.MessageDigest.getInstance("SHA-256").digest(("$POLICY|v679-hr-integrity|$strap|$allowed|${ProfileStore.from(context).physiologicalHrModel}|${repo.analysisFingerprint()}").toByteArray())
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
         if (!force && prefs.getString("signature", null) == signature) {
             val saved = prefs.getString("answer", null)

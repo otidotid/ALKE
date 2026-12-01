@@ -300,6 +300,8 @@ class ProfileStore(private val prefs: SharedPreferences) {
         sex = sex,
         stepTicksPerStep = stepTicksPerStep,
         waistCm = waistCm,
+        effectiveMaxHr = hrMax.toDouble(),
+        effectiveMaxHrSource = physiologicalHrModel.maxSource.lowercase(),
     )
 
     // ΓöÇΓöÇ Steps ESTIMATE calibration (WHOOP 4.0; StepsEstimateEngine) ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ

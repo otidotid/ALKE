@@ -1583,7 +1583,7 @@ class AiCoach(
                 "Charge is the daily recovery/readiness score; effort is the day's cardiovascular " +
                 "load. Coach using autoregulation: charge 67-100 = green light to build/push, " +
                 "higher effort is fine; 34-66 = maintain, quality over volume, keep it controlled; " +
-                "0-33 = active recovery only (Zone 2, mobility, extra sleep) and protect against " +
+                "0-33 = active recovery only (easy conversational effort, mobility, extra sleep) and protect against " +
                 "accumulating effort debt. Optimise workouts with progressive overload, polarised ~80/20 " +
                 "intensity, spacing hard sessions, deloads/periodisation, and treat sleep as the " +
                 "biggest recovery lever. Always cite the user's ACTUAL numbers, give a concrete plan " +

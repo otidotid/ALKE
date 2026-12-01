@@ -2471,7 +2471,7 @@ object IntelligenceEngine {
     ) {
         val since = nowSeconds - 14L * 86_400L
         val rows = runCatching { repo.workouts(deviceId, since, nowSeconds) }.getOrNull() ?: return
-        val hrMax = maxHROverride ?: (208.0 - 0.7 * profile.age)   // Tanaka, matching endWorkout
+        val hrMax = maxHROverride ?: profile.effectiveMaxHr ?: (208.0 - 0.7 * profile.age)   // Tanaka, matching endWorkout
         val updated = ArrayList<WorkoutRow>()
         for (row in rows) {
             if (row.source != "manual") continue
@@ -2879,7 +2879,7 @@ object IntelligenceEngine {
         // age-predicted); RHR = the same median the Nes value used. Both persist under "vo2max_est"; the card
         // labels it "Estimated". Mirrors the Swift twin.
         val vo2: Double? = res.vo2max ?: run {
-            val hrmax: Double = StrainScorer.estimateHRmax(emptyList<Double>(), profile.age).first
+            val hrmax: Double = profile.effectiveMaxHr ?: StrainScorer.estimateHRmax(emptyList<Double>(), profile.age).first
             Calories.vo2maxFor(hrmax, medianOfDoubles(rhrs))
         }
         if (vo2 != null) rows.add(MetricSeriesRow(deviceId = computedId, day = satKey, key = "vo2max_est", value = vo2))
@@ -2991,7 +2991,7 @@ object IntelligenceEngine {
             workouts = sessions,
             baseline = original.value,
             restingHr = medianOfDoubles(rhrs),
-            hrMax = StrainScorer.tanakaHRmax(profile.age),
+            hrMax = profile.effectiveMaxHr ?: StrainScorer.tanakaHRmax(profile.age),
             asOfEpochSeconds = dayEnd,
         ) ?: return rows to false
         return rows.map { if (it.key == "vo2max_est") it.copy(value = estimate.value) else it } to true
@@ -3056,7 +3056,7 @@ object IntelligenceEngine {
         // age-predicted); RHR = the same median the Nes value used. Both persist under "vo2max_est"; the card
         // labels it "Estimated". Mirrors the Swift twin.
         val vo2: Double? = res.vo2max ?: run {
-            val hrmax: Double = StrainScorer.estimateHRmax(emptyList<Double>(), profile.age).first
+            val hrmax: Double = profile.effectiveMaxHr ?: StrainScorer.estimateHRmax(emptyList<Double>(), profile.age).first
             Calories.vo2maxFor(hrmax, medianOfDoubles(rhrs))
         }
         if (vo2 != null) rows.add(MetricSeriesRow(deviceId = computedId, day = satKey, key = "vo2max_est", value = vo2))
@@ -3257,7 +3257,7 @@ object IntelligenceEngine {
                     if (paceApplied) "pace" else if (hasNes) "nes" else "uth",
                     if (paceApplied) weeklyInputs + "; Estimator: GPS running HRR correction, bounded to +/-0.5 ml/kg/min over original baseline"
                     else weeklyInputs + if (hasNes) "; Estimator: Nes waist variant" else
-                        "; Estimator: Uth HRmax/RHR, HRmax age-predicted"
+                        "; Estimator: Uth HRmax/RHR, HRmax ${profile.effectiveMaxHrSource ?: "tanaka"}"
                 )
                 "fitness_age" -> Triple(
                     if (labs.metabolicEstimate != null)

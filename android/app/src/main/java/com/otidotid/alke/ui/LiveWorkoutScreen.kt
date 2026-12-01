@@ -97,7 +97,7 @@ fun LiveWorkoutScreen(vm: AppViewModel, onClose: () -> Unit) {
     LaunchedEffect(w == null) { if (w == null) onClose() }
     if (w == null) return
 
-    val zoneSet = remember(profile.hrMax, profile.hrZoneThresholds) { profile.hrZoneSet }
+    val zoneSet = rememberPhysiologicalHrModel().zones
     val zone = bpm?.let { zoneSet.zoneNumber(it.toDouble()) } ?: 0
 
     // Guards the destructive End action behind a confirm (#517) — a stray tap on the full-width
@@ -419,7 +419,7 @@ private fun ZoneRail(zone: Int, zoneSet: com.otidotid.alke.analytics.HrZoneSet) 
         val band = zoneSet.zones.firstOrNull { it.number == zone }
         Text(
             if (band != null)
-                "Zone $zone: ${band.lower.toInt()} - ${band.upper.toInt()} bpm (${(band.lowerPct * 100).toInt()} - ${(band.upperPct * 100).toInt()}% max HR)"
+                "Zone $zone: ${band.lower.toInt()}${if (zone == 5) "+" else "–${band.upper.toInt()-1}"} bpm"
             else "Warming up - keep moving to climb into Zone 1.",
             style = AlkeType.footnote,
             color = Palette.textTertiary,

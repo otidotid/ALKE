@@ -147,7 +147,7 @@ fun HealthScreen(
     val today by vm.today.collectAsStateWithLifecycle()
     // Full merged daily history — feeds the personal-baseline banding of the vitals grid.
     val days by vm.recentDays.collectAsStateWithLifecycle()
-    val hrMax = profile.hrMax
+    val hrMax = rememberPhysiologicalHrModel().maxHr
 
     // Health Monitor shows live HR too, so it must keep the realtime stream on while it's visible —
     // otherwise leaving the Live page stopped the stream and this page froze (issue #18). Ref-counted
@@ -1590,8 +1590,9 @@ private fun HeartRateSection(vm: AppViewModel, hrMax: Int) {
     val displayHr = displayHr(bpm, live)
     val hasLiveHr = displayHr != null
     val derived = hrIsDerived(live)
-    val fraction = hrFraction(displayHr, hrMax)
-    val zone = hrZone(fraction)
+    val model = rememberPhysiologicalHrModel()
+    val fraction = hrFraction(displayHr, model.maxHr)
+    val zone = displayHr?.let { model.zones.zoneNumber(it.toDouble()) } ?: 0
     // Accumulate the streamed HR over time so the hero chart actually moves (issue #18 — it used to
     // derive from sparse R-R and flat-line). Each sample now carries its arrival time so the hero can
     // render a real time x-axis (#198). Lives in UI state; resets when you leave the screen.
@@ -1622,7 +1623,7 @@ private fun HeartRateSection(vm: AppViewModel, hrMax: Int) {
         }
     }
     val series = hrSeries(hrHistory, live, displayHr)
-    val zoneColor = Palette.hrZoneColor(zone)
+    val zoneColor = if (zone > 0) Palette.hrZoneColor(zone) else Palette.textTertiary
 
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
         SectionHeader(
@@ -1725,7 +1726,7 @@ private fun HeartRateSection(vm: AppViewModel, hrMax: Int) {
                 HeartRateFooter(
                     zone = if (hasLiveHr) "Z$zone" else "—",
                     percentMax = if (hasLiveHr) "${(fraction * 100).roundToInt()}%" else "—",
-                    maxHr = "$hrMax",
+                    maxHr = "${model.maxHr}",
                     state = if (hasLiveHr) "STREAMING" else "IDLE",
                 )
             }

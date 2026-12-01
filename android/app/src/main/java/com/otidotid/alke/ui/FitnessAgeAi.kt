@@ -344,9 +344,9 @@ internal fun FitnessAgeAiCard(vm: AppViewModel, profile: ProfileStore, days: Lis
     }
     // Same visual tokens and panel as Today's Focus; tap opens only scoped
     // Aging Coach details, never the unrestricted general Coach conversation.
-    val gold = Color(0xFFF0BF60)
-    val cyan = Color(0xFF26DEEB)
-    val white = Color(0xFFF5FCFF)
+    val gold = Palette.gold
+    val cyan = Palette.accent
+    val white = Palette.textPrimary
     val message = answer?.summary ?: when {
         !consent -> "Enable ALKE Coach and health-signal consent for your weekly insight."
         loading -> "Reading your recent fitness trends…"
@@ -357,10 +357,10 @@ internal fun FitnessAgeAiCard(vm: AppViewModel, profile: ProfileStore, days: Lis
             Box(Modifier.size(44.dp).clip(CircleShape).background(gold.copy(alpha = 0.15f)),
                 contentAlignment = Alignment.Center) {
                 if (loading) CircularProgressIndicator(modifier = Modifier.size(20.dp), color = gold)
-                else Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = gold)
+                else Icon(AlkeIcons.Spark, contentDescription = null, tint = gold)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("AGING COACH", color = gold, fontSize = 10.sp, letterSpacing = 1.4.sp,
+                Text("AGING COACH", color = gold, fontSize = 12.sp, letterSpacing = 0.8.sp,
                     fontWeight = FontWeight.SemiBold)
                 Text(message, color = white, fontSize = 13.sp, lineHeight = 19.sp,
                     )
@@ -382,18 +382,18 @@ private fun AgingCoachSheet(
 ) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val uri = LocalUriHandler.current
-    val gold = Color(0xFFF0BF60)
-    val cyan = Color(0xFF26DEEB)
+    val gold = Palette.gold
+    val cyan = Palette.accent
     val green = Color(0xFF38DE9C)
-    val white = Color(0xFFF5FCFF)
-    val muted = Color(0xFF9BB9C5)
+    val white = Palette.textPrimary
+    val muted = Palette.textSecondary
     var showReferences by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = state,
-        containerColor = Color(0xFF0B2433),
+        containerColor = Palette.surfaceRaised,
         contentColor = white,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = Metrics.sheetRadius, topEnd = Metrics.sheetRadius),
     ) {
         Column(
             Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.78f).dp)
@@ -404,11 +404,11 @@ private fun AgingCoachSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.size(44.dp).clip(CircleShape).background(gold.copy(alpha = 0.15f)),
                     contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = gold)
+                    Icon(AlkeIcons.Spark, contentDescription = null, tint = gold)
                 }
                 Column(Modifier.weight(1f)) {
                     Text("Aging Coach", color = white, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Text("YOUR WEEKLY REVIEW", color = muted, fontSize = 10.sp, letterSpacing = 1.4.sp)
+                    Text("YOUR WEEKLY REVIEW", color = muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
                 }
                 IconButton(onClick = onRefresh, enabled = consent && !loading) {
                     if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = cyan)

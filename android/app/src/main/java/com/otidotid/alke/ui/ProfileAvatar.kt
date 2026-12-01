@@ -38,7 +38,7 @@ import android.util.Base64
 // MARK: - Profile picture (optional, on-device avatar)
 //
 // An OPTIONAL profile photo, kept entirely on this phone — never uploaded (ALKE is offline). The
-// picked image's bytes are downscaled to ~256px, re-encoded as a small JPEG, and written to a single
+// picked image's bytes are downscaled to ~512px, re-encoded as a small JPEG, and written to a single
 // file in the app-private filesDir; only the file path + an "is set" flag live in SharedPreferences.
 //
 // macOS/iOS parity note: the iOS side keeps the avatar in its ProfileStore as Data on disk. Compose
@@ -59,10 +59,10 @@ object ProfileAvatarStore {
 
     /** Longest edge (px) the stored avatar is downscaled to — small enough to stay tiny on disk while
      *  still crisp at the largest on-screen size (the Settings avatar). */
-    private const val MAX_DIMEN = 256
+    private const val MAX_DIMEN = 512
 
     /** JPEG quality for the re-encoded avatar — high enough to look clean at avatar sizes, small on disk. */
-    private const val JPEG_QUALITY = 85
+    private const val JPEG_QUALITY = 90
 
     private fun prefs(ctx: Context): SharedPreferences =
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

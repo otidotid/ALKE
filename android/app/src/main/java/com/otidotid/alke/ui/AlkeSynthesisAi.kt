@@ -1,9 +1,17 @@
 package com.otidotid.alke.ui
 
 import android.content.Context
-import com.otidotid.alke.ai.AiCoach
 import com.otidotid.alke.ai.AiKeyStore
-import com.otidotid.alke.ai.ChatMsg
+import com.otidotid.alke.ai.CloudCoachClient
+import com.otidotid.alke.ai.CloudCoachHttpException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.IOException
+import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -26,6 +34,23 @@ internal object AlkeSynthesisAi {
             .replace(Regex("""\s+"""), " ")
             .trim()
 
+    private const val KEY_NEXT_REQUEST_AT = "next_request_at_v677"
+    private const val MIN_REQUEST_INTERVAL_MS = 60_000L
+    private const val MAX_ATTEMPTS = 3
+    private val requestMutex = Mutex()
+
+    private fun integer(value: Double?): String =
+        value?.takeIf(Double::isFinite)?.roundToInt()?.toString() ?: "unavailable"
+
+    private fun decimal(value: Double?): String =
+        value?.takeIf(Double::isFinite)?.let { String.format(Locale.US, "%.1f", it) } ?: "unavailable"
+
+    internal fun signature(strap: String, dayKey: String?, charge: Double?, effort: Double?, rest: Double?): String =
+        listOf("today-focus-v677", strap, dayKey ?: "-", integer(charge), decimal(effort), integer(rest)).joinToString("|")
+
+    private fun allowed(context: Context): Boolean =
+        AiKeyStore.readConsent(context) && AlkePrefs.coachEnabled(context) && AlkePrefs.coachSignals(context)
+
     suspend fun generate(
         context: Context,
         vm: AppViewModel,
@@ -33,43 +58,64 @@ internal object AlkeSynthesisAi {
         charge: Double?,
         effort: Double?,
         rest: Double?,
-    ): String? {
-        if (!AiKeyStore.readConsent(context)) return null
-        if (!AlkePrefs.coachEnabled(context) || !AlkePrefs.coachSignals(context)) return null
-        if (listOf(charge, effort, rest).none { it?.isFinite() == true }) return null
+    ): String? = requestMutex.withLock {
+        val strap = vm.activeStrapId
+        fun current() = allowed(context) && vm.activeStrapId == strap && dayKey == LocalDate.now().toString()
+        if (!current() || listOf(charge, effort, rest).none { it?.isFinite() == true }) return@withLock null
 
-        val signature = listOf(
-            dayKey,
-            charge?.takeIf(Double::isFinite)?.roundToInt()?.toString() ?: "-",
-            effort?.takeIf(Double::isFinite)?.roundToInt()?.toString() ?: "-",
-            rest?.takeIf(Double::isFinite)?.roundToInt()?.toString() ?: "-",
-        ).joinToString("|")
+        val signature = signature(strap, dayKey, charge, effort, rest)
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getString(KEY_SIGNATURE, null) == signature) {
-            return prefs.getString(KEY_TEXT, null)?.takeIf { it.isNotBlank() }
+            prefs.getString(KEY_TEXT, null)?.takeIf { it.isNotBlank() }?.let { return@withLock it }
         }
 
-        val prompt = buildString {
-            append("Create a concise ALKE Today's Focus insight from the latest Synthesis health recap. ")
-            append("Charge=")
-            append(charge?.takeIf(Double::isFinite)?.roundToInt() ?: "unavailable")
-            append(", Effort=")
-            append(effort?.takeIf(Double::isFinite)?.let { String.format(Locale.US, "%.1f", it) } ?: "unavailable")
-            append(", Rest=")
-            append(rest?.takeIf(Double::isFinite)?.roundToInt() ?: "unavailable")
-            append(". Use the current health context available with this request. ")
-            append("Give one evidence-grounded focus and one practical action in 2 to 4 sentences. ")
-            append("Do not diagnose, invent readings, add headings, bullets, or Markdown.")
+        val readings = "Charge=${integer(charge)}, Effort=${decimal(effort)}, Rest=${integer(rest)}"
+        // Preserve the exact legacy router prefix, but send only this module's current data.
+        val prompt = "Create a concise ALKE Today's Focus insight from the latest Synthesis health recap. " +
+            readings + ". Use the current health context available with this request. " +
+            "Give one evidence-grounded focus and one practical action in 2 to 4 sentences. " +
+            "Do not diagnose, invent readings, add headings, bullets, or Markdown."
+        val cloud = CloudCoachClient()
+        if (!cloud.configured) return@withLock null
+
+        for (attempt in 0 until MAX_ATTEMPTS) {
+            // Persist cooldown across navigation, changed inputs and process restarts.
+            val waitMs = (prefs.getLong(KEY_NEXT_REQUEST_AT, 0L) - System.currentTimeMillis()).coerceAtLeast(0L)
+            if (waitMs > 0) delay(waitMs)
+            currentCoroutineContext().ensureActive()
+            if (!current()) return@withLock null
+            prefs.edit().putLong(KEY_NEXT_REQUEST_AT, System.currentTimeMillis() + MIN_REQUEST_INTERVAL_MS).apply()
+            try {
+                val answer = cloud.ask(
+                    context = context,
+                    conversationId = null,
+                    question = prompt,
+                    recentMessages = emptyList(),
+                    healthContext = readings,
+                    systemPrompt = "ALKE Today's Focus: use only the explicit current readings; do not repeat displayed metrics or invent values. Give concise plain-text interpretation and one practical action.",
+                    isolatedContext = true,
+                ).answer
+                currentCoroutineContext().ensureActive()
+                if (!current()) return@withLock null
+                val cleaned = clean(answer).takeIf { it.isNotBlank() } ?: return@withLock null
+                // Old/out-of-date results never overwrite a fresh snapshot after cancellation.
+                prefs.edit().putString(KEY_SIGNATURE, signature).putString(KEY_TEXT, cleaned).apply()
+                return@withLock cleaned
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: CloudCoachHttpException) {
+                // Retry only transient errors, honor server cooldown instead of flooding Groq.
+                val backoff = if (attempt == 0) MIN_REQUEST_INTERVAL_MS else 120_000L
+                val retryMs = error.retryAfterSeconds?.coerceIn(1L, 31_536_000L)?.times(1000L) ?: backoff
+                if (error.retryable) {
+                    val until = System.currentTimeMillis() + maxOf(backoff, retryMs)
+                    prefs.edit().putLong(KEY_NEXT_REQUEST_AT, maxOf(until, prefs.getLong(KEY_NEXT_REQUEST_AT, 0L))).apply()
+                } else return@withLock null
+            } catch (_: IOException) {
+                val until = System.currentTimeMillis() + if (attempt == 0) MIN_REQUEST_INTERVAL_MS else 120_000L
+                prefs.edit().putLong(KEY_NEXT_REQUEST_AT, maxOf(until, prefs.getLong(KEY_NEXT_REQUEST_AT, 0L))).apply()
+            }
         }
-        val answer = AiCoach(vm.repo, activeStrapId = { vm.activeStrapId }).chatCloud(
-            ctx = context,
-            history = listOf(ChatMsg(role = "user", text = prompt)),
-            conversationId = null,
-            consent = true,
-            includeSignals = true,
-        ).answer
-        val cleaned = clean(answer).takeIf { it.isNotBlank() } ?: return null
-        prefs.edit().putString(KEY_SIGNATURE, signature).putString(KEY_TEXT, cleaned).apply()
-        return cleaned
+        null
     }
 }

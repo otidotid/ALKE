@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main, alke/v619-quality-main-hypopnea, alke/alpha20-insight-cleanup]
   push:
-    branches: [main, alke/v619-quality-main-hypopnea, alke/alpha20-insight-cleanup, alke/v674-calories-premium]
+    branches: [main, alke/v619-quality-main-hypopnea, alke/alpha20-insight-cleanup, alke/v674-calories-premium, alke/v675-visual-upscale, alke/v676-premium-release]
     tags: ['v1.0.0-alpha.*']
   workflow_dispatch:
     inputs:
@@ -44,7 +44,7 @@ jobs:
           set -euo pipefail
           grep -Eq 'versionCode = [0-9]+' android/app/build.gradle.kts
           grep -Eq 'versionName = "1\.0\.0-alpha\.[^"]+"' android/app/build.gradle.kts
-          test "${{ github.ref_name }}" = "main" || test "${{ github.ref_name }}" = "alke/v619-quality-main-hypopnea" || test "${{ github.ref_name }}" = "alke/alpha20-insight-cleanup" || test "${{ github.ref_name }}" = "alke/v674-calories-premium" || test "${{ github.event_name }}" = "pull_request" || [[ "$GITHUB_REF" == refs/tags/v1.0.0-alpha.* ]]
+          test "${{ github.ref_name }}" = "main" || test "${{ github.ref_name }}" = "alke/v619-quality-main-hypopnea" || test "${{ github.ref_name }}" = "alke/alpha20-insight-cleanup" || test "${{ github.ref_name }}" = "alke/v674-calories-premium" || test "${{ github.ref_name }}" = "alke/v675-visual-upscale" || test "${{ github.ref_name }}" = "alke/v676-premium-release" || test "${{ github.event_name }}" = "pull_request" || [[ "$GITHUB_REF" == refs/tags/v1.0.0-alpha.* ]]
           if [[ "$GITHUB_REF" == refs/tags/v1.0.0-alpha.* ]]; then
             tag_version="${GITHUB_REF##*.}"
             source_version="$(grep -Eo 'versionCode = [0-9]+' android/app/build.gradle.kts | head -1 | grep -Eo '[0-9]+')"
@@ -147,6 +147,19 @@ jobs:
             --tests 'com.otidotid.alke.analytics.StepsCounterTest' \
             --tests 'com.otidotid.alke.ui.HypopneaTodaySelectionTest' \
             --tests 'com.otidotid.alke.analytics.SleepEpisodeReconciliationTest'
+      - name: V675 visual-only scope and asset rendering gate
+        if: github.ref_name == 'alke/v675-visual-upscale' || github.ref_name == 'alke/v676-premium-release'
+        run: |
+          python3 android/tools/verify_v675_visual_scope.py
+          cd android
+          ./gradlew -PstagingRelease -PvisualUpscaleRender --no-daemon :app:testPersonalDebugUnitTest --tests 'com.otidotid.alke.ui.VisualUpscaleRenderTest'
+      - name: Save V675 high-density rendering previews
+        if: github.ref_name == 'alke/v675-visual-upscale' || github.ref_name == 'alke/v676-premium-release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ALKE-v675-Visual-Assets
+          path: android/app/build/v675-visual-previews/*.png
+          if-no-files-found: error
       - name: Save rendered HR widget previews for visual regression review
         if: always()
         uses: actions/upload-artifact@v4
@@ -184,12 +197,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Collect Android SDK signature verifier for offline Personal signing
-        if: github.ref_name == 'alke/v674-calories-premium' || github.head_ref == 'alke/v598-realtime-audit' || github.head_ref == 'alke/v627-sleep-intelligence' || github.head_ref == 'alke/v628-sleep-ui-polish' || github.head_ref == 'alke/v629-post-sync-activity' || github.head_ref == 'alke/v630-me-experience' || github.head_ref == 'alke/v632-sleep-scoring-recovery' || (github.event_name == 'pull_request' && github.event.pull_request.number == 33)
+        if: github.ref_name == 'alke/v676-premium-release' || github.ref_name == 'alke/v674-calories-premium' || github.head_ref == 'alke/v598-realtime-audit' || github.head_ref == 'alke/v627-sleep-intelligence' || github.head_ref == 'alke/v628-sleep-ui-polish' || github.head_ref == 'alke/v629-post-sync-activity' || github.head_ref == 'alke/v630-me-experience' || github.head_ref == 'alke/v632-sleep-scoring-recovery' || (github.event_name == 'pull_request' && github.event.pull_request.number == 33)
         run: |
           signer=$(find "$ANDROID_HOME/build-tools" -path '*/lib/apksigner.jar' | sort -V | tail -1)
           cp "$signer" "$RUNNER_TEMP/apksigner.jar"
       - uses: actions/upload-artifact@v4
-        if: github.ref_name == 'alke/v674-calories-premium' || github.head_ref == 'alke/v598-realtime-audit' || github.head_ref == 'alke/v627-sleep-intelligence' || github.head_ref == 'alke/v628-sleep-ui-polish' || github.head_ref == 'alke/v629-post-sync-activity' || github.head_ref == 'alke/v630-me-experience' || github.head_ref == 'alke/v632-sleep-scoring-recovery' || (github.event_name == 'pull_request' && github.event.pull_request.number == 33)
+        if: github.ref_name == 'alke/v676-premium-release' || github.ref_name == 'alke/v674-calories-premium' || github.head_ref == 'alke/v598-realtime-audit' || github.head_ref == 'alke/v627-sleep-intelligence' || github.head_ref == 'alke/v628-sleep-ui-polish' || github.head_ref == 'alke/v629-post-sync-activity' || github.head_ref == 'alke/v630-me-experience' || github.head_ref == 'alke/v632-sleep-scoring-recovery' || (github.event_name == 'pull_request' && github.event.pull_request.number == 33)
         with:
           name: Android-SDK-apksigner
           path: ${{ runner.temp }}/apksigner.jar

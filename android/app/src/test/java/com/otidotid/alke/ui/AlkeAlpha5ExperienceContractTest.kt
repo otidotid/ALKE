@@ -70,7 +70,12 @@ class AlkeAlpha5ExperienceContractTest {
         assertTrue(nav.contains("composable(Destination.Workouts.route)"))
         val original = source("src/main/java/com/otidotid/alke/ui/WorkoutsScreen.kt")
         assertTrue(original.contains("fun AlkeTrainHistorySections("))
-        assertTrue(original.contains("BreakdownSection(groups = sportGroups(allRows), rows = allRows, collapsible = true)"))
+        assertTrue(original.contains("BreakdownSection(vm, groups = sportGroups(allRows), rows = allRows, collapsible = true)"))
+        // v679: the same inline breakdown now receives the ViewModel to re-bin actual HR.
+        assertTrue(original.contains("SportCard(g, zones = rememberMeasuredZoneSummary(vm, rows.filter { it.sport == g.sport }))"))
+        assertTrue(original.contains("val zoneSet = zoneModel.zones"))
+        assertTrue(original.contains("zoneMinutes = vm.workoutZoneMinutes(row.startTs, row.endTs, row.source, row.deviceId)"))
+        assertTrue(original.contains("Original imported zones; measured HR unavailable."))
         assertTrue(original.contains("SessionsSection("))
         assertTrue(original.contains("WorkoutDetailSheet("))
         for (operation in listOf("vm.mergeWorkouts(", "vm.bulkDeleteWorkouts(", "vm.relabelDetected(",

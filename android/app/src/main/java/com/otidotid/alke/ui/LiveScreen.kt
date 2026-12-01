@@ -147,7 +147,7 @@ fun LiveScreen(viewModel: AppViewModel, onManageDevices: () -> Unit = {}, embedd
     // Live HR zone for the focal readout's colour world (presentation only — same shared HrZones model
     // the live-workout screen uses). 0 = below Zone 1 / no HR yet.
     val profile = remember { ProfileStore.from(context.applicationContext) }
-    val zoneSet = remember(profile.hrMax, profile.hrZoneThresholds) { profile.hrZoneSet }
+    val zoneSet = rememberPhysiologicalHrModel().zones
     val liveZone = bpm?.let { zoneSet.zoneNumber(it.toDouble()) } ?: 0
 
     // HR-zone coaching state, shown read-only here; the toggles live in Automations.
@@ -355,7 +355,7 @@ fun LiveScreen(viewModel: AppViewModel, onManageDevices: () -> Unit = {}, embedd
 
         // Body console — focal live HR VESSEL + live physiology (R-R thread, rolling RMSSD, frame/event).
         item {
-        BodyConsole(live = live, bpm = bpm, activeConnection = activeConnection, zone = liveZone, hrMax = profile.hrMax,
+        BodyConsole(live = live, bpm = bpm, activeConnection = activeConnection, zone = liveZone, hrMax = zoneSet.maxHR.toInt(),
             activeIsOura = activeIsOura, ringPhase = ringPhase)
         }
 
@@ -367,7 +367,7 @@ fun LiveScreen(viewModel: AppViewModel, onManageDevices: () -> Unit = {}, embedd
 
         // Max HR + the top-zone entry threshold (read-only; manage coaching in Automations).
         item {
-        MaxHrZoneCard(hrMax = profile.hrMax, zone5Bpm = zone5Bpm, coachingOn = zoneCoaching)
+        MaxHrZoneCard(hrMax = zoneSet.maxHR.toInt(), zone5Bpm = zone5Bpm, coachingOn = zoneCoaching)
         }
 
         // (The Start-workout sheet + HRV-snapshot Dialog were hoisted to the body above — they're overlays

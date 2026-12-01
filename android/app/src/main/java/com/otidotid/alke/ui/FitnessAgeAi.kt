@@ -218,11 +218,7 @@ internal object FitnessAgeAi {
             val strengthDays = w.filter { it.sport.trim().lowercase(Locale.ROOT) in strength }
                 .map { Instant.ofEpochSecond(it.startTs).atZone(zone).toLocalDate() }.distinct().size
             appendLine("Explicit recorded strength days=$strengthDays (lower bound)")
-            // Do not sum conflicting zone rows across overlapping workouts.
-            val nonoverlap = w.sortedBy { it.startTs }.zipWithNext().none { (a,b) -> a.endTs > b.startTs }
-            val zones = if (nonoverlap) zoneSummary(w) else null
-            appendLine(if (zones == null) "Workout zone exposure: unknown or overlapping records" else
-                "Recorded ALKE zone minutes Z1..Z5=${zones.minutes.joinToString { fmt(it) }}, sessions with stored zones=${zones.sessionsWithZones}/${w.size}; approximate partial coverage, not WHO intensity minutes")
+            appendLine("Workout zone exposure is unknown unless supplied by the current validated HR-zone context. Original imported splits are not ALKE zone evidence.")
         }
         return buildString {
             appendLine("ALKE Fitness Age evidence only. As of $today, complete days only. Chronological age=${age.takeIf { it.isFinite() && it > 0 } ?: "unknown"}")
@@ -294,7 +290,7 @@ internal object FitnessAgeAi {
         // Never send exact lab-derived factors without their separate consent.
         if (!permitted(context) || (labAllowed && !LabInterpretationConsent.read(context))) return null
         val prefs = context.applicationContext.getSharedPreferences("alke_fitness_age_ai", Context.MODE_PRIVATE)
-        val signature = java.security.MessageDigest.getInstance("SHA-256").digest(("$POLICY|$strap|$allowed").toByteArray())
+        val signature = java.security.MessageDigest.getInstance("SHA-256").digest(("$POLICY|v679-hr-integrity|$strap|$allowed|${ProfileStore.from(context).physiologicalHrModel}|${repo.analysisFingerprint()}").toByteArray())
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
         if (!force && prefs.getString("signature", null) == signature) {
             val saved = prefs.getString("answer", null)

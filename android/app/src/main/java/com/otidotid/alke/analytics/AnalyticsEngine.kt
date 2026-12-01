@@ -842,7 +842,7 @@ object AnalyticsEngine {
         // covers the WHOLE day — an afternoon/evening workout lands in today's Effort same-day instead
         // of being cut off at the night window's ≈ noon bound, and the prior evening's HR no longer
         // bleeds in. Falls back to the night hr for pure-function callers/tests.
-        val effMaxHR: Double? = maxHROverride
+        val effMaxHR: Double? = maxHROverride ?: profile.effectiveMaxHr
             ?: if (profile.age > 0) StrainScorer.tanakaHRmax(profile.age) else null
         val restForStrain = restingHRDaily?.toDouble() ?: StrainScorer.defaultRestingHR
         val strain = StrainScorer.strain(
@@ -873,7 +873,7 @@ object AnalyticsEngine {
                     // null there would put this line in direct contradiction with the `effort score`
                     // line above it, which prints that substituted number, about the same day.
                     hrmax = effMaxHR ?: StrainScorer.defaultMaxHR().toDouble(),
-                    hrmaxSource = if (maxHROverride != null) "override"
+                    hrmaxSource = profile.effectiveMaxHrSource ?: if (maxHROverride != null) "override"
                     else if (profile.age > 0) "tanaka" else "default",
                     tanaka = if (profile.age > 0) StrainScorer.tanakaHRmax(profile.age) else null,
                     observedPeak = hrForPeak.maxOfOrNull { it.bpm }?.toDouble(),

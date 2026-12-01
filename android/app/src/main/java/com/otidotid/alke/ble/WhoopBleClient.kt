@@ -3210,6 +3210,7 @@ class WhoopBleClient(
                 // with the Uth fallback while the 15-minute pass used the waist-based Nes estimate — the
                 // card flipped between two estimators depending on which ran last.
                 val profile = profileStore.toUserProfile()
+                val scoringMax = profile.effectiveMaxHr ?: profileStore.hrMax.toDouble()
                 // #836: the post-backfill pass is a real update path, so it ALWAYS re-scores (mirroring the
                 // Swift `analyzeRecent(force: true)` call `refreshAfterCompletedBackfill` makes) — but it must
                 // ADVANCE the shared raw-analysis watermark on success, which it previously did NOT. That
@@ -3237,7 +3238,8 @@ class WhoopBleClient(
                 // recalibrate re-scores force regardless of the raw-input fingerprint and are untouched. Twin of
                 // the Swift `analyzeRecent(skipIfUnchanged:)` gate at the refreshAfterCompletedBackfill site.
                 val forceRescore = forcePostBackfillAnalysis.getAndSet(false)
-                val newData = forceRescore || analyzeFp != AlkePrefs.analyzeWatermark(context)
+                val newData = forceRescore || analyzeFp != AlkePrefs.analyzeWatermark(context) ||
+                    profileStore.physiologicalHrScoredMax != scoringMax.toInt()
                 log("re-score: trigger=" + (if (forceRescore) "auto-nap" else "post-offload") + " newData=" +
                     if (newData) "yes"
                     else "no (empty/duplicate offload — nothing changed since last run) — skipping (#1146)")
@@ -3262,7 +3264,7 @@ class WhoopBleClient(
                         // silently correct it — so the stored value depended on which pass wrote last.
                         ownerSource = (context.applicationContext as? AlkeApplication)
                             ?.deviceRegistry?.let { RegistryDayOwnerSource(it) },
-                        maxHROverride = profileStore.hrMaxOverride.takeIf { it > 0 }?.toDouble(),
+                        maxHROverride = scoringMax,
                         // Steps-estimate calibration: honor the user's manual override and persist the fit
                         // after a backfill too, so the Settings/Steps screen reflects the latest data.
                         manualStepCoefficient = profileStore.stepsManualOverride,
@@ -3346,6 +3348,7 @@ class WhoopBleClient(
                 }.onSuccess {
                     // Advance the shared watermark so the next 15-min tick sees no change and skips (#836).
                     AlkePrefs.setAnalyzeWatermark(context, analyzeFp)
+                    profileStore.markPhysiologicalHrScored(scoringMax.toInt())
                     // #1735: stamp the post-sync pass too, not just the idle one in AppViewModel. This is
                     // the pass that runs right after an offload, so it is the one a "synced but nothing
                     // appeared" report is actually asking about.

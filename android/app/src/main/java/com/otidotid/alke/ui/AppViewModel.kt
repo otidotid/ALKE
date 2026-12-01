@@ -1210,7 +1210,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     repo = repository,
                     profile = currentProfile(),
                     importedDeviceId = deviceId,
-                    maxHROverride = profileStore.hrMaxOverride.takeIf { it > 0 }?.toDouble(),
+                    maxHROverride = profileStore.hrMax.toDouble(),
                     flagGet = {
                         !IntelligencePersistence.historyRepairIsPending(
                             effortDone = AlkePrefs.effortRescoreDone(appContext),
@@ -1254,6 +1254,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     withTimeoutOrNull(30_000L) { analyzeKick.receive() }
                     continue
                 }
+                if (_activeWorkout.value == null) runCatching {
+                    AdaptiveHrEvidence.refresh(repository, profileStore, deviceId)
+                }.onFailure { if (it is kotlin.coroutines.cancellation.CancellationException) throw it }
+                val scoringMax = profileStore.hrMax
                 val analyzeFp = repository.analysisFingerprint()
                 // #1538: attribute the tick that is about to run. An idle-tick pass previously emitted NO
                 // trigger line at all — a "re-score: done" with nothing before it — so a strap log could not
@@ -1267,7 +1271,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // A partial current-day row can have sleep/recovery but no Calories. Raw HR is already
                 // present, so allow one normal pass even when the persisted fingerprint was seen before.
                 val calorieRepairNeeded = todayNeedsCalorieRepair()
-                val analyzeShouldRun = analyzeHasNewData || calorieRepairNeeded
+                val analyzeShouldRun = analyzeHasNewData || calorieRepairNeeded || profileStore.physiologicalHrScoredMax != scoringMax
                 if (analyzeShouldRun) ble.externalLog(
                     "re-score: trigger=idle newData=${if (analyzeHasNewData) "yes" else "no"} " +
                         "calorieRepair=${if (calorieRepairNeeded) "yes" else "no"}",
@@ -1282,8 +1286,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         repo = repository,
                         profile = currentProfile(),
                         importedDeviceId = deviceId,
-                        maxHROverride = profileStore.hrMaxOverride
-                            .takeIf { it > 0 }?.toDouble(),
+                        maxHROverride = scoringMax.toDouble(),
                         // I2 read-through (Phase 1B-4): resolve the single owning device per day from the
                         // registry. A single-WHOOP install resolves to [deviceId] for every day, so the
                         // reads stay byte-identical; multi-source installs score each day from one source.
@@ -1398,6 +1401,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     // own cancellation — rethrow it so onCleared() actually stops the loop. (#125)
                 }.onSuccess {
                     AlkePrefs.setAnalyzeWatermark(appContext, analyzeFp)
+                    profileStore.markPhysiologicalHrScored(scoringMax)
                     // #1735: the watermark says WHAT was scored, never WHEN. "re-score: done" goes only to
                     // the live log, so hours later the rolling buffer has dropped it and an export cannot
                     // tell a pass that ran from one that never did - which is half of "my ride still is not
@@ -2163,8 +2167,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 repo = repository,
                 profile = currentProfile(),
                 importedDeviceId = deviceId,
-                maxHROverride = profileStore.hrMaxOverride
-                    .takeIf { it > 0 }?.toDouble(),
+                maxHROverride = profileStore.hrMax.toDouble(),
                 ownerSource = RegistryDayOwnerSource(alkeApp.deviceRegistry),
                 manualStepCoefficient = profileStore.stepsManualOverride,
                         persistedStepCoefficient = profileStore.stepsCalibrationCoefficient,
@@ -2367,8 +2370,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // has no strap of its own and the worn strap may bank under either after a re-add. Previously
         // this read the single active id, so both cases could chart the wrong data — and disagree with
         // the Avg HR on the same card. Defaults keep any caller without a row on today's behaviour.
-        val ids = WhoopRepository.workoutHrDeviceIds(source, rowDeviceId, deviceId)
-        return runCatching { repository.hrBucketsFor(ids, from, to, bucket) }.getOrDefault(emptyList())
+        return runCatching { repository.hrBucketsUnion(deviceId, from, to, bucket) }.getOrDefault(emptyList())
     }
 
     /** Per-zone MINUTES for a workout window, binning the strap's raw HR samples into the age-derived
@@ -2385,13 +2387,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (to <= from) return null
         // #856: the same resolved ids the chart and Avg HR use. Binning a different strap's samples
         // than the curve plots would put three different answers on one card.
-        val ids = WhoopRepository.workoutHrDeviceIds(source, rowDeviceId, deviceId)
-        val samples = runCatching { repository.hrSamplesFor(ids, from, to) }.getOrDefault(emptyList())
-        if (samples.isEmpty()) return null
-        val zoneSet = profileStore.hrZoneSet
-        val tiz = com.otidotid.alke.analytics.HrZones.timeInZone(samples, zoneSet)
-        val minutes = tiz.seconds.map { it / 60.0 }
-        return if (minutes.any { it > 0.0 }) minutes else null
+        val model = profileStore.physiologicalHrModel
+        val samples = repository.hrSamplesUnion(deviceId, from, to)
+        val counted = com.otidotid.alke.analytics.AdaptivePhysiologicalHr.measuredSeconds(
+            samples, com.otidotid.alke.analytics.AdaptivePhysiologicalHr.Span(from,to),model)
+        return if (counted.sum() > 0L) counted.drop(1).map { it/60.0 } else null
     }
 
     /** HRR for one workout (#516), derived from a narrow workout-end + post-workout HR read. The pure
@@ -3433,7 +3433,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // Memoized on maxHR + personalized bounds: this runs every ~1 Hz live-HR sample while zone
         // coaching is active, but the zone set only changes when the user edits their max HR or custom
         // zones — so don't rebuild it per tick.
-        val zone = zoneSetCache.zones(maxHR, profileStore.hrZoneThresholds?.map(Int::toDouble))
+        val zone = profileStore.hrZoneSet
             .zoneNumber(hr.toDouble())
         val previous = lastZone
         lastZone = zone
@@ -3484,7 +3484,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val kcal = Calories.estimateDayCalories(
             hrSamples = samples,
             profile = currentProfile(),
-            hrmax = profileStore.hrMaxOverride.takeIf { it > 0 }?.toDouble(),
+            hrmax = profileStore.hrMax.toDouble(),
             restingHR = row.restingHr?.toDouble(),
         )
         if (kcal.isFinite() && kcal > 0.0) repository.updateActiveKcalEst(row.deviceId, day, kcal)

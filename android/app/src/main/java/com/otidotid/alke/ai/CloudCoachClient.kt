@@ -198,6 +198,23 @@ class CloudCoachClient(
         if (labRequest != null) {
             LabInterpretation.attachIfFits(payload, labRequest)
         }
+        // Keep Today and Insights isolated. Legacy clients remain compatible.
+        val isTodayFocus = question.startsWith("Create a concise ALKE Today's Focus insight", ignoreCase = true) ||
+            question.startsWith("Create a concise ALKE Today’s Focus insight", ignoreCase = true)
+        val isAgingCoach = isolatedContext && question.startsWith("Help me lower my Fitness Age through sustainable changes.", ignoreCase = true)
+        if ((!isolatedContext && !isTodayFocus) || isAgingCoach) {
+            val zoneContext = try {
+                com.otidotid.alke.ui.AdaptiveHrEvidence.context(context)
+            } catch (cancel: kotlin.coroutines.cancellation.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
+            if (zoneContext != null) {
+                payload.put("hrZoneContext", zoneContext)
+                if (payload.toString().toByteArray(Charsets.UTF_8).size > 128 * 1024) payload.remove("hrZoneContext")
+            }
+        }
         val request = Request.Builder()
             .url("$baseUrl/v1/coach/chat")
             .header("Accept", "application/json")

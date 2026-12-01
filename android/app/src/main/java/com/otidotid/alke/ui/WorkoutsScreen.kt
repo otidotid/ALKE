@@ -332,8 +332,8 @@ fun WorkoutsScreen(vm: AppViewModel) {
             item { EffortHero(rows = windowRows, effectiveRange = resolved, groups = groups) }
             item { SummarySection(rows = windowRows, effectiveRange = resolved, groups = groups) }
             item { CalorieHeatmapSection(recentDays) }
-            item { BreakdownSection(groups = groups, rows = windowRows) }
-            item { ZonesSection(windowRows) }
+            item { BreakdownSection(vm, groups = groups, rows = windowRows) }
+            item { ZonesSection(vm, windowRows) }
             if (recoveryTrend.isNotEmpty()) {
                 item { RecoveryTrendSection(recoveryTrend, recoveryRange.localizedCaption()) }
             }
@@ -477,7 +477,7 @@ internal fun AlkeTrainHistorySections(vm: AppViewModel) {
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         // Activity Breakdown follows Train's existing Active Calories calendar.
-        BreakdownSection(groups = sportGroups(allRows), rows = allRows, collapsible = true)
+        BreakdownSection(vm, groups = sportGroups(allRows), rows = allRows, collapsible = true)
         postLogNote?.let { PostLogNoteBanner(it) }
         UnifiedAllSessions(
             vm = vm,
@@ -1427,6 +1427,7 @@ private fun SummarySection(
 
 @Composable
 private fun BreakdownSection(
+    vm: AppViewModel,
     groups: List<SportGroup>,
     rows: List<WorkoutRow>,
     collapsible: Boolean = false,
@@ -1445,7 +1446,7 @@ private fun BreakdownSection(
         }
         if (!collapsible || expanded) {
             groups.forEach { g ->
-                SportCard(g, zones = zoneSummary(rows.filter { it.sport == g.sport }))
+                SportCard(g, zones = rememberMeasuredZoneSummary(vm, rows.filter { it.sport == g.sport }))
             }
         }
     }
@@ -1477,6 +1478,7 @@ private fun SportCard(g: SportGroup, zones: ZoneSummary?) {
                 Text(uiString(R.string.l10n_workouts_screen_g_count_247d8c10, g.count), style = AlkeType.number(15f), color = Palette.effortBright)
             }
             if (zones != null) {
+                Text("Measured HR zones · last 90 days", style = AlkeType.footnote, color = Palette.textTertiary)
                 SegmentBar(
                     segments = zones.minutes.mapIndexed { i, m ->
                         Palette.hrZoneColor(i + 1) to (m / zones.totalMinutes).toFloat()
@@ -1511,16 +1513,43 @@ private fun MiniStat(label: String, value: String, modifier: Modifier = Modifier
     }
 }
 
-// MARK: - HR zones (imported per-workout zone split, one card)
+/** All-time activity totals stay unchanged. Zone summary is bounded to the last 90 days,
+ * with original imported percentages excluded. Merge overlaps before counting measured seconds. */
+@Composable
+private fun rememberMeasuredZoneSummary(vm: AppViewModel, rows: List<WorkoutRow>): ZoneSummary? {
+    val model = rememberPhysiologicalHrModel()
+    val sync by vm.lastHistorySyncAt.collectAsStateWithLifecycle()
+    var summary by remember(rows, model, sync) { mutableStateOf<ZoneSummary?>(null) }
+    LaunchedEffect(rows, model, sync) {
+        val now = System.currentTimeMillis()/1000L
+        val from = now - com.otidotid.alke.analytics.AdaptivePhysiologicalHr.LOOKBACK
+        val eligible = rows.filter { it.endTs > from && it.startTs < now }
+            .sortedByDescending { it.startTs }.take(com.otidotid.alke.analytics.AdaptivePhysiologicalHr.MAX_SESSIONS)
+        val spans = com.otidotid.alke.analytics.AdaptivePhysiologicalHr.union(eligible.map {
+            com.otidotid.alke.analytics.AdaptivePhysiologicalHr.Span(maxOf(from,it.startTs),minOf(now,it.endTs))
+        })
+        val minutes = MutableList(5) { 0.0 }
+        var intervals = 0
+        for (span in spans) {
+            val split = vm.workoutZoneMinutes(span.start,span.end) ?: continue
+            for (i in 0 until 5) minutes[i] += split[i]
+            intervals++
+        }
+        summary = if (intervals > 0 && minutes.sum() > 0.0) ZoneSummary(minutes, intervals) else null
+    }
+    return summary
+}
+
+// MARK: - HR zones (measured local HR)
 
 @Composable
-private fun ZonesSection(rows: List<WorkoutRow>) {
-    val z = remember(rows) { zoneSummary(rows) } ?: return
+private fun ZonesSection(vm: AppViewModel, rows: List<WorkoutRow>) {
+    val z = rememberMeasuredZoneSummary(vm, rows) ?: return
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
         SectionHeader(
             title = uiString(R.string.l10n_workouts_screen_hr_zones_293d7175),
-            overline = "Whoop import",
-            trailing = "${z.sessionsWithZones} of ${rows.size} session${if (rows.size == 1) "" else "s"}",
+            overline = "ALKE measured HR · 90 days",
+            trailing = "${z.sessionsWithZones} measured intervals",
         )
         AlkeCard(tint = Palette.effortColor) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1967,20 +1996,21 @@ internal fun WorkoutDetailSheet(vm: AppViewModel, row: WorkoutRow, onDismiss: ()
     // Steps for an on-foot sport (#398): the strap's own counter over the window, computed at display time
     // so it "fills in after sync". null for non-foot sports or when no strap counter covers the window.
     var steps by remember(row.startTs) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(row.startTs, row.endTs) {
+    val zoneModel = rememberPhysiologicalHrModel()
+    val zoneSync by vm.lastHistorySyncAt.collectAsStateWithLifecycle()
+    LaunchedEffect(row.startTs, row.endTs, row.deviceId, row.source, row.zonesJSON, zoneModel, zoneSync) {
+        zoneMinutes = null
+        zonesFromImport = false
         hrCurve = vm.workoutHrBuckets(row.startTs, row.endTs, row.source, row.deviceId)
         steps = if (WorkoutSport.isOnFoot(row.sport)) vm.workoutSteps(row.startTs, row.endTs) else null
-        val imported = parseZonePercents(row.zonesJSON)
+        zoneMinutes = vm.workoutZoneMinutes(row.startTs, row.endTs, row.source, row.deviceId)
+        val imported = if (zoneMinutes == null) parseZonePercents(row.zonesJSON) else null
         if (imported != null) {
             val durMin = (row.durationS ?: (row.endTs - row.startTs).toDouble()) / 60.0
             if (durMin > 0.0) {
                 zoneMinutes = imported.map { durMin * it / 100.0 }
                 zonesFromImport = true
             }
-        }
-        if (zoneMinutes == null) {
-            zoneMinutes = vm.workoutZoneMinutes(row.startTs, row.endTs, row.source, row.deviceId)
-            zonesFromImport = false
         }
         heartRateRecovery = vm.workoutHeartRateRecovery(row.startTs, row.endTs, row.source, row.deviceId)
     }
@@ -2079,7 +2109,7 @@ internal fun WorkoutDetailSheet(vm: AppViewModel, row: WorkoutRow, onDismiss: ()
                 val hrTimes = remember(hrCurve) { hrCurve.map { it.bucket } }
                 val context = LocalContext.current
                 val profile = remember { ProfileStore.from(context.applicationContext) }
-                val zoneSet = remember(profile.hrMax, profile.hrZoneThresholds) { profile.hrZoneSet }
+                val zoneSet = zoneModel.zones
                 val zoneColors = remember(hrCurve, zoneSet) {
                     hrCurve.map { bucket ->
                         val zone = zoneSet.zoneNumber(bucket.avgBpm)
@@ -2161,7 +2191,7 @@ internal fun WorkoutDetailSheet(vm: AppViewModel, row: WorkoutRow, onDismiss: ()
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Overline("HR zones", modifier = Modifier.weight(1f))
                         Text(
-                            if (zonesFromImport) "Whoop import" else "From strap HR",
+                            if (zonesFromImport) "Original import" else "ALKE zones",
                             style = AlkeType.footnote,
                             color = Palette.textTertiary,
                         )
@@ -2175,8 +2205,8 @@ internal fun WorkoutDetailSheet(vm: AppViewModel, row: WorkoutRow, onDismiss: ()
                         z.forEachIndexed { i, m -> ZoneStat(i + 1, m, total, Modifier.weight(1f)) }
                     }
                     Text(
-                        if (zonesFromImport) "WHOOP's imported per-zone split for this session."
-                        else "Time in each %HRmax zone, derived from the strap's heart rate over this window (approximate).",
+                        if (zonesFromImport) "Original imported zones; measured HR unavailable. Not comparable with current ALKE zones."
+                        else "Measured time in current ALKE zones; unobserved time and time below Zone 1 are excluded from the bar.",
                         style = AlkeType.footnote,
                         color = Palette.textTertiary,
                     )

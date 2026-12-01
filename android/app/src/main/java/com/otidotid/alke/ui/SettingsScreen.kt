@@ -354,7 +354,32 @@ class ProfileStore(private val prefs: SharedPreferences) {
     val hrMaxAuto: Int get() = Zones.hrMaxTanaka(age)
 
     /** Effective HR-max: the manual override if set, else the Tanaka estimate. */
-    val hrMax: Int get() = if (hrMaxOverride > 0) hrMaxOverride else hrMaxAuto
+    val hrMax: Int get() = physiologicalHrModel.maxHr
+
+    /** One persisted calibration record; derived, not a backup/profile measurement. */
+    internal val physiologicalCalibration: com.otidotid.alke.analytics.AdaptivePhysiologicalHr.Calibration?
+        get() {
+            val fields = prefs.getString("adaptive_hr_v679", null)?.split("|") ?: return null
+            if (fields.size != 5 || fields[0].toLongOrNull() != dateOfBirthMillis) return null
+            val reviewed = fields[1].toLongOrNull() ?: return null
+            return com.otidotid.alke.analytics.AdaptivePhysiologicalHr.Calibration(
+                reviewed, fields[2].toIntOrNull()?.takeIf { it in 40..230 },
+                fields[3].toIntOrNull()?.takeIf { it in 25..120 }, fields[4] == "true"
+            )
+        }
+    internal fun savePhysiologicalCalibration(c: com.otidotid.alke.analytics.AdaptivePhysiologicalHr.Calibration) {
+        prefs.edit().putString("adaptive_hr_v679",
+            listOf(dateOfBirthMillis, c.reviewedAt, c.maxHr, c.restingHr, c.confirmed).joinToString("|")).apply()
+    }
+    internal val physiologicalHrModel: com.otidotid.alke.analytics.AdaptivePhysiologicalHr.Model
+        get() = com.otidotid.alke.analytics.AdaptivePhysiologicalHr.model(
+            hrMaxAuto, hrMaxOverride, hrZoneThresholds, physiologicalCalibration, System.currentTimeMillis()/1000L
+        )
+    internal val physiologicalHrScoredMax: Int
+        get() = prefs.getInt("adaptive_hr_scored_max", 0)
+    internal fun markPhysiologicalHrScored(maxHr: Int) {
+        prefs.edit().putInt("adaptive_hr_scored_max", maxHr).apply()
+    }
 
     /**
      * Five personalized inclusive zone starts in BPM, or null for the conventional %HRmax zones.
@@ -377,16 +402,13 @@ class ProfileStore(private val prefs: SharedPreferences) {
 
     /** The single display-zone model used by live HR, workout splits, and haptic coaching. */
     val hrZoneSet: HrZoneSet
-        get() = HrZones.zones(
-            maxHR = hrMax.toDouble(),
-            customLowerBounds = hrZoneThresholds?.map(Int::toDouble)
-        )
+        get() = physiologicalHrModel.zones
 
     val hasCustomHrZones: Boolean get() = hrZoneThresholds != null
 
     /** Enable by seeding the editor with conventional boundaries; disabling restores the defaults. */
     fun setCustomHrZonesEnabled(enabled: Boolean) {
-        hrZoneThresholds = if (enabled) HrZones.defaultLowerBounds(hrMax.toDouble()) else null
+        hrZoneThresholds = if (enabled) physiologicalHrModel.lower else null
     }
 
     /** Move one boundary while preserving strict ordering, with neighbour-aware clamps. */
@@ -598,7 +620,7 @@ fun SettingsScreen(
         val profilePrefs = context.getSharedPreferences(ProfileStore.PREFS, Context.MODE_PRIVATE)
         // Held strongly for the effect's lifetime, for the same weak-listener reason as above.
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key in ProfileStore.HEALTH_CONNECT_WEIGHT_KEYS) rev++
+            if (key == null || key in ProfileStore.HEALTH_CONNECT_WEIGHT_KEYS || key == "adaptive_hr_v679") rev++
         }
         profilePrefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { profilePrefs.unregisterOnSharedPreferenceChangeListener(listener) }
@@ -1088,11 +1110,23 @@ fun SettingsScreen(
                             text = if (profile.hrMaxOverride > 0) {
                                 "Manual override"
                             } else {
-                                "Auto · ${profile.hrMaxAuto} bpm (Tanaka)"
+                                "Auto · ${profile.hrMax} bpm (${if (profile.physiologicalHrModel.maxSource == "ADAPTIVE") "Adaptive" else "Tanaka fallback"})"
                             },
                             style = AlkeType.footnote,
                             color = if (profile.hrMaxOverride > 0) Palette.accent else Palette.textTertiary,
                         )
+                    }
+                }
+                SettingsRowDivider()
+                SettingsFormRow(label = "HR zone model") {
+                    Column(horizontalAlignment = Alignment.End) {
+                        val model = profile.physiologicalHrModel
+                        Text(if (model.method == "HRR") "Adaptive HR reserve" else if (model.method == "CUSTOM") "Custom" else "Max HR fallback",
+                            style = AlkeType.subhead, color = Palette.textPrimary)
+                        Text("RHR: ${model.restingHr?.let { "$it bpm" } ?: "Awaiting evidence"}",
+                            style = AlkeType.footnote, color = Palette.textTertiary)
+                        Text("Evidence: ${model.confidence.lowercase().replaceFirstChar { it.uppercase() }}",
+                            style = AlkeType.footnote, color = Palette.textTertiary)
                     }
                 }
                 SettingsRowDivider()

@@ -1,0 +1,48 @@
+name: ALKE Helio Phase 1
+on:
+  push:
+    branches: [alke/helio-lab-phase1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  helio-lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Pure HR packet tests
+        run: |
+          mkdir -p /tmp/helio-test
+          javac -d /tmp/helio-test android/helioLab/src/main/java/com/otidotid/alke/helio/lab/HeartRatePacket.java android/helioLab/tests/HeartRatePacketTest.java
+          java -cp /tmp/helio-test HeartRatePacketTest
+      - name: Build isolated APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --configure-on-demand :helioLab:assembleDebug
+      - name: Verify isolated APK and export signing verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          bt="$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)"
+          mkdir -p helio-output
+          cp android/helioLab/build/outputs/apk/debug/helioLab-debug.apk helio-output/ALKE-Helio-Phase1-debug.apk
+          apk=helio-output/ALKE-Helio-Phase1-debug.apk
+          "$bt/aapt" dump badging "$apk" | tee helio-output/badging.txt
+          grep -F "name='com.otidotid.alke.helio.lab'" helio-output/badging.txt
+          grep -F "application-label:'ALKE - Helio'" helio-output/badging.txt
+          ! grep -F 'android.permission.INTERNET' helio-output/badging.txt
+          "$bt/apksigner" verify --verbose --print-certs "$apk"
+          cp "$bt/lib/apksigner.jar" helio-output/apksigner.jar
+          (cd helio-output && sha256sum ALKE-Helio-Phase1-debug.apk > ALKE-Helio-Phase1-debug.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ALKE-Helio-Phase1
+          path: helio-output/
+          if-no-files-found: error

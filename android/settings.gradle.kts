@@ -24,3 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "ALKE"
 include(":app")
+include(":helioLab")

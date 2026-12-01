@@ -1,0 +1,3 @@
+# ALKE - Helio · Phase 1
+
+Standalone Android probe, package com.otidotid.alke.helio.lab. No existing ALKE data, Room, network, WHOOP driver, imports or vendor auth. Uses the documented Helio Strap Heart Rate Push feature: enable it once in Zepp under Device / Helio Strap / Health Monitoring, then open the probe, grant Nearby Devices, scan and choose the correct device. Connection and actual valid notifications are distinct statuses. No fake HR. Keep app foreground. No reset/unpair, and no commands other than standard BLE subscription. Copy diagnostics on failure. A successful physical smoke test requires sustained valid samples; CI does not prove hardware connectivity. Future full direct sync is out of scope.

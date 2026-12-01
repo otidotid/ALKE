@@ -230,6 +230,17 @@ fun InsightsScreen(vm: AppViewModel, onHydration: () -> Unit = {}, onCoach: () -
             vm.requestJournalDay(null)
         }
     }
+    val pendingFoodReminder by vm.pendingFoodReminder.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(pendingFoodReminder) {
+        if (pendingFoodReminder) {
+            dayOffset = 0L
+            journalExpanded = false
+            moodExpanded = false
+            caffeineExpanded = false
+            caloriesExpanded = true
+            vm.consumeFoodReminder()
+        }
+    }
     var importedQuestions by remember { mutableStateOf<List<String>>(emptyList()) }
     var dayAnswers by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     // #322: the selected day's native numeric values (question -> value), drives the numeric fields.

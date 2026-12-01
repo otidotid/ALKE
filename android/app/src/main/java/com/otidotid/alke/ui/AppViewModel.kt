@@ -418,6 +418,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val pendingJournalDayOffset: StateFlow<Long?> = _pendingJournalDayOffset
     fun requestJournalDay(offset: Long?) { _pendingJournalDayOffset.value = offset }
 
+    private val _pendingFoodReminder = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val pendingFoodReminder: StateFlow<Boolean> = _pendingFoodReminder
+    fun requestFoodReminder() { _pendingFoodReminder.value = true }
+    fun consumeFoodReminder() { _pendingFoodReminder.value = false }
+
     /**
      * Point the WHOOP scan at a specific family, then present nearby straps WITHOUT auto-connecting (the
      * Add-a-device wizard's WHOOP path). [WhoopBleClient.prepareForPresentScan] KEEPS a live same-model

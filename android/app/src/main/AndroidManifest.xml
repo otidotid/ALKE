@@ -390,6 +390,8 @@
             android:name="com.otidotid.alke.alarm.WindDownReceiver"
             android:exported="false" />
 
+        <receiver android:name="com.otidotid.alke.notif.SmartReminderSnoozeReceiver" android:exported="false" />
+
         <!-- Shares the strap log (a cache file) for bug reports. Not exported; read access is granted
              per-share via FLAG_GRANT_READ_URI_PERMISSION. Authority is applicationId-scoped so the
              full + demo flavors don't collide. -->

@@ -68,6 +68,7 @@ class AlkeApplication : Application() {
             // case it exists for is a strap that stopped talking. Scheduled here rather than beside a widget
             // so it does not inherit that widget's lifecycle. KEEP, so this is a no-op once scheduled.
             com.otidotid.alke.notif.StaleBatteryWorker.ensureScheduled(this)
+            com.otidotid.alke.notif.SmartReminderWorker.ensureScheduled(this)
             // Rolling offline snapshots and, after one-time secure setup, encrypted daily cloud archives.
             com.otidotid.alke.data.AutomaticHybridHistoryScheduler.ensureScheduled(this)
             com.otidotid.alke.ai.CloudSleepSettings.schedule(this, immediate = false)

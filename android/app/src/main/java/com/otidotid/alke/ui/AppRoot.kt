@@ -681,10 +681,21 @@ fun AppRoot(
     // Widget actions are allowlisted by WidgetNavigation, never arbitrary external routes.
     // A separate request id handles a second tap while the activity remains in the task stack.
     LaunchedEffect(widgetEntryRequest) {
-        if (widgetEntryRequest.first == Destination.AlkeHeartRateTimeline.route &&
-            nav.currentDestination?.route != Destination.AlkeHeartRateTimeline.route
-        ) {
-            nav.navigate(Destination.AlkeHeartRateTimeline.route) { launchSingleTop = true }
+        when (widgetEntryRequest.first) {
+            Destination.AlkeHeartRateTimeline.route, Destination.Hydration.route -> {
+                val route = requireNotNull(widgetEntryRequest.first)
+                if (nav.currentDestination?.route != route) nav.navigate(route) { launchSingleTop = true }
+            }
+            com.otidotid.alke.widget.WidgetNavigation.ROUTE_FOOD_LOG -> {
+                viewModel.requestFoodReminder()
+                if (nav.currentDestination?.route != Destination.Intelligence.route)
+                    nav.navigateTopLevel(Destination.Intelligence.route)
+            }
+            com.otidotid.alke.widget.WidgetNavigation.ROUTE_JOURNAL_LOG -> {
+                viewModel.requestJournalDay(0L)
+                if (nav.currentDestination?.route != Destination.Intelligence.route)
+                    nav.navigateTopLevel(Destination.Intelligence.route)
+            }
         }
     }
 

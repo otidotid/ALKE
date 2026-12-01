@@ -137,6 +137,7 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew -PstagingRelease --no-daemon :app:testPersonalDebugUnitTest \
+            --tests 'com.otidotid.alke.notif.SmartReminderPolicyTest' \
             --tests 'com.otidotid.alke.ui.TrainSessionHistoryPolicyTest' \
             --tests 'com.otidotid.alke.data.HybridHistoryPolicyTest' \
             --tests 'com.otidotid.alke.ui.BackupExactDocumentRetentionContractTest' \

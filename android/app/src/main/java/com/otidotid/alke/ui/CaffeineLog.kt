@@ -132,160 +132,145 @@ internal fun isIntakePastCutoff(intake: CaffeineIntake, bedtimeMinutes: Int): Bo
 
 // MARK: - The logging card (hosted in Insights, in the "log today" block)
 
-/**
- * Log a caffeine intake (time + OPTIONAL mg) and see a plain on-device "still active" hint. OPT-IN:
- * shows the empty-state line until the user logs one. Self-contained — owns its own SharedPreferences
- * state, so the host needs no wiring. The estimate is clearly framed as a rough guide, never a health
- * claim. Twin of macOS CaffeineLogCard.
- */
+// Daily beverage volume is not a caffeine dose. Keep legacy mg intakes and their
+// decay engine intact; never infer mg from ml or treat the daily total as one dose.
+internal data class DailyCaffeineLog(
+    val day: String, val volumeMl: Int, val lastMinutes: Int?, val beverage: String?,
+)
+private const val DAILY_CAFFEINE_KEY = "alke.dailyCaffeineLogs.v1"
+
+internal fun validDailyCaffeineLog(day: String, volumeMl: Int, lastMinutes: Int?): Boolean =
+    runCatching { java.time.LocalDate.parse(day) }.isSuccess &&
+        volumeMl >= 0 && (if (volumeMl == 0) lastMinutes == null else lastMinutes != null && lastMinutes in 0..1439)
+
+internal fun loadDailyCaffeineLogs(context: Context): List<DailyCaffeineLog> {
+    val raw = context.getSharedPreferences(CAFFEINE_PREFS, Context.MODE_PRIVATE)
+        .getString(DAILY_CAFFEINE_KEY, "[]") ?: "[]"
+    return runCatching {
+        val arr = JSONArray(raw)
+        (0 until arr.length()).mapNotNull { i ->
+            val item = arr.optJSONObject(i) ?: return@mapNotNull null
+            val day = item.optString("day")
+            val ml = item.optInt("volumeMl", -1)
+            val minutes = if (item.isNull("lastMinutes")) null else item.optInt("lastMinutes", -1)
+            if (!validDailyCaffeineLog(day, ml, minutes)) null
+            else DailyCaffeineLog(day, ml, minutes, item.optString("beverage").takeIf { it in listOf("Coffee", "Tea", "Other", "Mixed") })
+        }.distinctBy { it.day }.sortedByDescending { it.day }
+    }.getOrDefault(emptyList())
+}
+
+internal fun saveDailyCaffeineLog(context: Context, log: DailyCaffeineLog) {
+    require(validDailyCaffeineLog(log.day, log.volumeMl, log.lastMinutes))
+    val logs = listOf(log) + loadDailyCaffeineLogs(context).filterNot { it.day == log.day }
+    val arr = JSONArray()
+    logs.forEach {
+        arr.put(JSONObject().put("day", it.day).put("volumeMl", it.volumeMl)
+            .put("lastMinutes", it.lastMinutes ?: JSONObject.NULL)
+            .put("beverage", it.beverage ?: JSONObject.NULL))
+    }
+    context.getSharedPreferences(CAFFEINE_PREFS, Context.MODE_PRIVATE)
+        .edit().putString(DAILY_CAFFEINE_KEY, arr.toString()).apply()
+}
+
+internal fun dailyCaffeineClock(minutes: Int): String =
+    String.format(java.util.Locale.US, "%02d:%02d", minutes / 60, minutes % 60)
+
+internal fun dailyCaffeineEvidence(context: Context, logs: List<DailyCaffeineLog>): List<String> {
+    val current = logs.take(14).map { log ->
+        if (log.volumeMl == 0) "${log.day}: explicitly logged no caffeinated beverages (0 ml)"
+        else "${log.day}: ${log.volumeMl} ml total beverage volume; last consumed ${log.lastMinutes?.let(::dailyCaffeineClock)} local time; type ${log.beverage ?: "unknown"}; caffeine dose mg unknown"
+    }
+    val dates = logs.map { it.day }.toSet()
+    val legacy = loadCaffeineIntakes(context).filter { intake ->
+        java.time.Instant.ofEpochSecond(intake.atEpochSec).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString() !in dates
+    }.map { intake ->
+        val time = java.time.Instant.ofEpochSecond(intake.atEpochSec).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()
+        "Legacy dose log ${time}: " + (intake.mg?.let { "${it} mg caffeine" } ?: "dose unknown")
+    }
+    return (current + legacy).take(14)
+}
+
 @Composable
 fun CaffeineLogCard(onChanged: () -> Unit = {}) {
     val context = LocalContext.current
-    var intakes by remember { mutableStateOf(loadCaffeineIntakes(context)) }
-    var mgDraft by remember { mutableStateOf("") }
-    // Recompute against "now" each recomposition; a logged intake bumps `intakes` which recomposes.
-    val nowSec = System.currentTimeMillis() / 1000L
-    val estimate = CaffeineActiveEstimate.compute(intakes, nowSec)
-
-    // Cutoff nudge (PR#566, mvanhorn) — opt-in, default OFF. SharedPreferences isn't reactive, so the
-    // toggle + bedtime mirror into local state and write straight through. The cutoff time is derived
-    // purely from the bedtime via CaffeineDecay; no notification — a quiet inline hint only.
-    var cutoffEnabled by remember { mutableStateOf(AlkePrefs.caffeineCutoffEnabled(context)) }
-    var bedtimeMinutes by remember { mutableStateOf(AlkePrefs.caffeineBedtimeMinutes(context)) }
-    val cutoffMinutes = CaffeineDecay.cutoffMinutesSinceMidnight(bedtimeMinutes)
-
-    Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
-        Row(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.weight(1f)) {
-                Overline("Log")
-                Text(uiString(R.string.l10n_caffeine_log_caffeine_22859fa3), style = AlkeType.title2, color = Palette.textPrimary)
+    val today = java.time.LocalDate.now()
+    var selectedDay by remember { mutableStateOf(today) }
+    var logs by remember { mutableStateOf(loadDailyCaffeineLogs(context)) }
+    val saved = logs.firstOrNull { it.day == selectedDay.toString() }
+    var volume by remember(selectedDay, saved) { mutableStateOf(saved?.volumeMl?.toString() ?: "") }
+    var minutes by remember(selectedDay, saved) { mutableStateOf(saved?.lastMinutes) }
+    var beverage by remember(selectedDay, saved) { mutableStateOf(saved?.beverage) }
+    val ml = volume.toIntOrNull()
+    val now = java.time.LocalTime.now()
+    val futureTime = selectedDay == today && (minutes ?: 0) > now.hour * 60 + now.minute
+    val canSave = ml != null && ml >= 0 && (ml == 0 || (minutes != null && !futureTime))
+    AlkeCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Caffeine Log", style = AlkeType.headline, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+                CaffeineChip(if (selectedDay == today) "Today" else selectedDay.toString()) {
+                    android.app.DatePickerDialog(context, { _, y, m, d ->
+                        selectedDay = java.time.LocalDate.of(y, m + 1, d)
+                    }, selectedDay.year, selectedDay.monthValue - 1, selectedDay.dayOfMonth)
+                        .apply { datePicker.maxDate = System.currentTimeMillis() }.show()
+                }
             }
-        }
-        AlkeCard {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    uiString(R.string.l10n_caffeine_log_log_a_coffee_tea_or_energy_982bde5b),
-                    style = AlkeType.footnote,
-                    color = Palette.textTertiary,
-                )
-
-                CaffeineActiveHint(estimate, hasAnyLog = intakes.isNotEmpty())
-
-                CaffeineDivider()
-
-                // Cutoff nudge (PR#566, mvanhorn): the latest you can have caffeine and still clear most of
-                // it by bed. Opt-in. When on, shows the cutoff time (derived from your bedtime) and flags a
-                // late intake below. A guide from the same half-life model, not a rule.
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(uiString(R.string.l10n_caffeine_log_late_caffeine_nudge_6b2ff690), style = AlkeType.body, color = Palette.textPrimary)
-                        Text(
-                            uiString(R.string.l10n_caffeine_log_flag_drinks_late_enough_to_still_af311272),
-                            style = AlkeType.footnote,
-                            color = Palette.textTertiary,
-                        )
-                    }
-                    Switch(
-                        checked = cutoffEnabled,
-                        onCheckedChange = {
-                            cutoffEnabled = it
-                            AlkePrefs.setCaffeineCutoffEnabled(context, it)
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Palette.surfaceBase,
-                            checkedTrackColor = Palette.accent,
-                            uncheckedThumbColor = Palette.textSecondary,
-                            uncheckedTrackColor = Palette.surfaceInset,
-                            uncheckedBorderColor = Palette.hairline,
-                        ),
-                        modifier = Modifier.semantics { contentDescription = uiString(R.string.l10n_caffeine_log_late_caffeine_nudge_6b2ff690) },
-                    )
+            Text("Total daily consumption", style = AlkeType.caption, color = Palette.textSecondary)
+            OutlinedTextField(value = volume,
+                onValueChange = { volume = it.filter(Char::isDigit).take(6) },
+                placeholder = { Text("Enter volume", style = AlkeType.body, color = Palette.textTertiary) },
+                suffix = { Text("ml", style = AlkeType.caption, color = Palette.textSecondary) },
+                singleLine = true, textStyle = AlkeType.body,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                colors = caffeineFieldColors(), shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth())
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                for (amount in listOf(100, 150, 200, 250)) {
+                    CaffeineChip("+$amount") { volume = ((volume.toIntOrNull() ?: 0) + amount).coerceAtMost(999999).toString() }
                 }
-                if (cutoffEnabled) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(uiString(R.string.l10n_caffeine_log_bedtime_e3cb8bd6), style = AlkeType.footnote, color = Palette.textSecondary)
-                        Spacer(Modifier.weight(1f))
-                        TimeChip(
-                            minutes = bedtimeMinutes,
-                            accessibilityLabel = "Bedtime for the caffeine cutoff",
-                            onPicked = {
-                                bedtimeMinutes = it
-                                AlkePrefs.setCaffeineBedtimeMinutes(context, it)
-                            },
-                        )
-                    }
-                    Text(
-                        uiString(R.string.l10n_caffeine_log_have_your_last_caffeine_by_about_16b09033, clockLabel(cutoffMinutes), clockLabel(bedtimeMinutes)),
-                        style = AlkeType.footnote,
-                        color = Palette.textTertiary,
-                    )
-                }
-
-                CaffeineDivider()
-
-                // Optional amount — leave blank if unknown. We never invent a number.
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = mgDraft,
-                        onValueChange = { mgDraft = it },
-                        placeholder = {
-                            Text(uiString(R.string.l10n_caffeine_log_amount_in_mg_optional_f0749888), style = AlkeType.body, color = Palette.textTertiary)
-                        },
-                        singleLine = true,
-                        textStyle = AlkeType.body,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        colors = caffeineFieldColors(),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("mg", style = AlkeType.footnote, color = Palette.textTertiary)
-                }
-
-                // Log "now" or a quick number of hours ago.
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(uiString(R.string.l10n_caffeine_log_had_it_8576ac66), style = AlkeType.footnote, color = Palette.textSecondary)
-                    Spacer(Modifier.weight(1f))
-                    for (h in intArrayOf(0, 1, 2, 3)) {
-                        CaffeineChip(if (h == 0) "Now" else "${h}h ago") {
-                            val at = (System.currentTimeMillis() / 1000L) - h * 3600L
-                            intakes = addCaffeineIntake(context, at, mgDraft)
-                            onChanged()
-                            mgDraft = ""
-                            Toast.makeText(context, "Caffeine logged.", Toast.LENGTH_SHORT).show()
-                        }
-                        Spacer(Modifier.width(6.dp))
-                    }
-                }
-
-                if (intakes.isNotEmpty()) {
-                    CaffeineDivider()
-                    Text(uiString(R.string.l10n_caffeine_log_logged_today_0071a46c), style = AlkeType.caption, color = Palette.textTertiary)
-                    intakes.forEach { intake ->
-                        val late = cutoffEnabled && isIntakePastCutoff(intake, bedtimeMinutes)
-                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    caffeineIntakeLabel(intake, context),
-                                    style = AlkeType.body,
-                                    color = Palette.textPrimary,
-                                )
-                                if (late) {
-                                    Text(
-                                        uiString(R.string.l10n_caffeine_log_after_your_clocklabel_cutoffminutes_cutoff_may_3c023900, clockLabel(cutoffMinutes)),
-                                        style = AlkeType.caption,
-                                        color = Palette.statusWarning,
-                                    )
-                                }
-                            }
-                            CaffeineRemoveButton {
-                                intakes = removeCaffeineIntake(context, intake.id)
-                                onChanged()
-                            }
-                        }
+            }
+            Text("Last consumed at", style = AlkeType.caption, color = Palette.textSecondary)
+            Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                .background(Palette.surfaceInset).border(1.dp, Palette.hairline, RoundedCornerShape(10.dp))
+                .clickable {
+                    val initial = minutes ?: (now.hour * 60 + now.minute)
+                    android.app.TimePickerDialog(context, { _, h, m -> minutes = h * 60 + m },
+                        initial / 60, initial % 60, false).show()
+                }.padding(horizontal = 12.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(minutes?.let(::dailyCaffeineClock) ?: "Select time", style = AlkeType.body,
+                    color = Palette.textPrimary, modifier = Modifier.weight(1f))
+                Text("Edit", style = AlkeType.caption, color = Palette.accent)
+            }
+            if (futureTime && ml != 0) Text("Choose a time that has already passed.", style = AlkeType.caption, color = Palette.statusWarning)
+            Text("Beverage type (optional)", style = AlkeType.caption, color = Palette.textSecondary)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Coffee", "Tea", "Other", "Mixed").forEach { type ->
+                    val shape = RoundedCornerShape(12.dp)
+                    Box(modifier = Modifier.weight(1f).clip(shape)
+                        .background(Palette.surfaceInset)
+                        .border(1.dp, if (beverage == type) Palette.accent else Palette.hairline, shape)
+                        .clickable { beverage = if (beverage == type) null else type }
+                        .padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                        Text(type, style = AlkeType.caption, color = if (beverage == type) Palette.accent else Palette.textSecondary)
                     }
                 }
             }
+            androidx.compose.material3.Button(onClick = {
+                val amount = ml ?: return@Button
+                saveDailyCaffeineLog(context, DailyCaffeineLog(selectedDay.toString(), amount,
+                    if (amount == 0) null else minutes, if (amount == 0) null else beverage))
+                logs = loadDailyCaffeineLogs(context)
+                onChanged()
+                Toast.makeText(context, "Caffeine log saved.", Toast.LENGTH_SHORT).show()
+            }, enabled = canSave, shape = RoundedCornerShape(12.dp),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Palette.accent, contentColor = Palette.surfaceBase),
+                modifier = Modifier.fillMaxWidth()) {
+                Text("Save Log", style = AlkeType.body)
+            }
+            if (saved != null) Text("Saved · ${saved.volumeMl} ml" +
+                (saved.lastMinutes?.let { " · ${dailyCaffeineClock(it)}" } ?: ""),
+                style = AlkeType.caption, color = Palette.textSecondary)
         }
     }
 }

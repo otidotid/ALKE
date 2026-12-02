@@ -29,6 +29,43 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+      - name: Prepare protocol regression fixtures
+        run: |
+          set -euo pipefail
+          root=helio-upstream/protocol/src/test
+          dst=android/app/src/test/java
+          for f in org/openstrap/protocol/auth/AuthHandshakeTest.kt org/openstrap/protocol/history/GdspClientTest.kt org/openstrap/protocol/history/RecordParsersTest.kt org/openstrap/protocol/services/ServicesTest.kt; do
+            mkdir -p "$dst/$(dirname "$f")"
+            cp "$root/kotlin/$f" "$dst/$f"
+          done
+          mkdir -p android/app/src/test/resources/workout
+          cp "$root/resources/workout/"*.bin android/app/src/test/resources/workout/
+      - name: Run Helio protocol, database and ALKE regression gate
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew -PstagingRelease --no-daemon :app:testPersonalDebugUnitTest \
+            --tests 'org.openstrap.protocol.auth.AuthHandshakeTest' \
+            --tests 'org.openstrap.protocol.history.GdspClientTest' \
+            --tests 'org.openstrap.protocol.history.RecordParsersTest' \
+            --tests 'org.openstrap.protocol.services.*Test' \
+            --tests 'com.otidotid.alke.helio.HelioNativeIntegrationTest' \
+            --tests 'com.otidotid.alke.ble.StandardHeartRateTest' \
+            --tests 'com.otidotid.alke.analytics.AnalyticsEngineProvidedSleepTest' \
+            --tests 'com.otidotid.alke.ai.CloudActivityContractTest' \
+            --tests 'com.otidotid.alke.ai.CloudSleepContractTest' \
+            --tests 'com.otidotid.alke.ai.CloudSleepEvidenceTest' \
+            --tests 'com.otidotid.alke.data.SleepSessionUpsertPolicyTest' \
+            --tests 'com.otidotid.alke.data.WhoopRepositoryTransactionTest'
+      - name: Upload test evidence even if regression gate fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ALKE-HELIO-regression-evidence
+          path: |
+            android/app/build/test-results/testPersonalDebugUnitTest/
+            android/app/build/reports/tests/testPersonalDebugUnitTest/
+          if-no-files-found: warn
       - name: Assemble complete native ALKE Helio
         working-directory: android
         run: |

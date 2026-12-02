@@ -104,7 +104,7 @@ class AlkeApplication : Application() {
             if (field.isEmpty()) {
                 field = runCatching { runBlocking { deviceRegistry.activeDeviceId() } }
                     .onFailure { Log.w("AlkeApplication", "activeDeviceId resolve failed; using fallback", it) }
-                    .getOrNull() ?: WhoopBleClient.DEFAULT_DEVICE_ID
+                    .getOrNull() ?: if (com.otidotid.alke.helio.HelioLab.enabled) com.otidotid.alke.helio.HelioLab.ID else WhoopBleClient.DEFAULT_DEVICE_ID
             }
             return field
         }
@@ -157,7 +157,7 @@ class AlkeApplication : Application() {
         ).apply {
             // #1881: the same fact seeds the connect gate, closing the launch race where the radio can
             // reach the WHOOP flow before SourceCoordinator has wired up and asserted it.
-            if (startupId != activeDeviceId) setWhoopIsActiveDevice(false)
+            if (startupId != activeDeviceId || com.otidotid.alke.helio.HelioLab.enabled) setWhoopIsActiveDevice(false)
             // Apply the persisted "Debug logging" preference at the composition root so the low-level
             // client never has to read the UI/prefs layer. Default OFF — see WhoopBleClient.debugLogcat.
             debugLogcat = AlkePrefs.debugLogging(applicationContext)
@@ -196,7 +196,7 @@ class AlkeApplication : Application() {
             // exactly. `stopWhoop` alone was edge-triggered: it dropped the link once and nothing stopped
             // `onBluetoothRadioOn` bringing it straight back — every Bluetooth toggle reached it, and it
             // clears `intentionalDisconnect` before reconnecting. Swift twin: AppModel.wireSourceCoordinator.
-            startWhoop = { ble.setWhoopIsActiveDevice(true); ble.connect(persistedWhoopModel()) },
+            startWhoop = { if (!com.otidotid.alke.helio.HelioLab.enabled) { ble.setWhoopIsActiveDevice(true); ble.connect(persistedWhoopModel()) } },
             stopWhoop = { ble.setWhoopIsActiveDevice(false); ble.disconnect() },
             // Multi-WHOOP (MW-2/MW-3): pin the connection to the active WHOOP's persisted address and
             // re-attribute live samples to it on a WHOOP→WHOOP switch. Both inert on the single-WHOOP

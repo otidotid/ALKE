@@ -134,8 +134,8 @@ android {
         // separate from the public GitHub Release APK and the old Thoop install.
         create("personal") {
             dimension = "tier"
-            applicationIdSuffix = ".personal"
-            versionNameSuffix = "-personal"
+            applicationIdSuffix = ".helio"
+            versionNameSuffix = "-helio"
             buildConfigField("String", "TIER", "\"personal\"")
             buildConfigField("boolean", "ENABLE_DEMO", "false")
         }

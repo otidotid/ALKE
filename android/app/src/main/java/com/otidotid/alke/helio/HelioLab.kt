@@ -1,0 +1,20 @@
+package com.otidotid.alke.helio
+
+import android.content.Context
+import com.otidotid.alke.BuildConfig
+import com.otidotid.alke.data.SecurePrefs
+import kotlinx.coroutines.flow.MutableStateFlow
+
+object HelioLab {
+    const val ID = "amazfit-helio-lab"
+    val enabled: Boolean get() = BuildConfig.APPLICATION_ID == "com.otidotid.alke.helio.debug"
+    val status = MutableStateFlow("Not connected")
+    fun saveKey(context: Context, value: String): Boolean {
+        val key = value.trim().removePrefix("0x").lowercase()
+        if (!Regex("[0-9a-f]{32}").matches(key)) return false
+        return SecurePrefs.of(context, "alke_helio_key").edit().putString("auth", key).commit()
+    }
+    fun key(context: Context): ByteArray? =
+        SecurePrefs.of(context, "alke_helio_key").getString("auth", null)?.takeIf { Regex("[0-9a-f]{32}").matches(it) }
+            ?.chunked(2)?.map { it.toInt(16).toByte() }?.toByteArray()
+}

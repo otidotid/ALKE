@@ -419,10 +419,17 @@ class SourceCoordinator(
      * connecting — the caller ([switchToStrap]) does the connect-by-address-else-scan bring-up. Mirrors
      * macOS `SourceCoordinator.makeSource(for:)`.
      */
+    fun syncHelioNow(): Boolean = (activeSource as? com.otidotid.alke.helio.HelioNativeSource)?.let { it.syncNow(); true } ?: false
+    fun reconnectHelio(): Boolean = (activeSource as? com.otidotid.alke.helio.HelioNativeSource)?.let { it.reconnect(); true } ?: false
+    fun disconnectHelio(): Boolean = (activeSource as? com.otidotid.alke.helio.HelioNativeSource)?.let { it.stop(); true } ?: false
+
     private fun makeSource(id: String, row: PairedDeviceRow?): LiveHrSource {
         // Non-null in production (set at the composition root); only the JVM-test paths that never reach a
         // strap switch leave it null. Fail loudly rather than silently no-op if that invariant breaks.
         val ctx = requireNotNull(context) { "SourceCoordinator.context is required to run a strap source" }
+        if (com.otidotid.alke.helio.HelioLab.enabled && id == com.otidotid.alke.helio.HelioLab.ID) {
+            return com.otidotid.alke.helio.HelioNativeSource(ctx, id, requireNotNull(repository), liveSink, batterySink, straplog)
+        }
         return when (row?.sourceKind) {
             SourceKind.ftms.name -> FtmsSource(
                 context = ctx,

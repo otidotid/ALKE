@@ -1,0 +1,57 @@
+name: ALKE HELIO native full app
+on:
+  push:
+    branches: [alke/helio-native-full]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: alke-helio-native-full
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: sayed0am/unstrap
+          ref: 0d323c9bfb74f5374e49f90013888fb0e57fdc57
+          path: helio-upstream
+          persist-credentials: false
+      - name: Prepare pinned protocol sources and licenses
+        run: python3 android/tools/prepare_helio_native.py helio-upstream
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Assemble complete native ALKE Helio
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew -PstagingRelease --no-daemon :app:assemblePersonalDebug
+      - name: Validate isolated native ALKE APK
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/personal/debug/app-personal-debug.apk
+          bt="$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)"
+          mkdir -p helio-native-output
+          "$bt/aapt" dump badging "$apk" > helio-native-output/badging.txt
+          grep -F "name='com.otidotid.alke.helio.debug'" helio-native-output/badging.txt
+          grep -F "application-label:'ALKE - HELIO'" helio-native-output/badging.txt
+          unzip -t "$apk" >/dev/null
+          ! unzip -Z1 "$apk" | grep -Eq '(\.p12$|\.jks$|\.keystore$|\.noopbak$|\.alkebak$)'
+          unzip -Z1 "$apk" | grep -F 'assets/helio-protocol-license/SOURCE.txt'
+          "$bt/apksigner" verify --print-certs "$apk"
+          cp "$apk" helio-native-output/ALKE-HELIO-Native-unsigned-personal.apk
+          cp "$bt/lib/apksigner.jar" helio-native-output/
+          (cd helio-native-output && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ALKE-HELIO-Native-Full
+          path: helio-native-output/
+          if-no-files-found: error

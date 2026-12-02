@@ -153,6 +153,10 @@ fun AddDeviceWizard(
      *  is never the only door. Defaults to a plain close so existing call sites keep compiling. */
     onUseFileImport: () -> Unit = onClose,
 ) {
+    if (com.otidotid.alke.helio.HelioLab.enabled) {
+        HelioPairDialog(viewModel, onClose)
+        return
+    }
     val scope = rememberCoroutineScope()
 
     var step by remember { mutableStateOf(WizardStep.Type) }

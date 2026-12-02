@@ -483,6 +483,16 @@ private fun WearStep() {
 
 @Composable
 private fun ConnectStep(viewModel: AppViewModel) {
+    if (com.otidotid.alke.helio.HelioLab.enabled) {
+        var showHelio by remember { mutableStateOf(false) }
+        Column(Modifier.fillMaxWidth().padding(20.dp)) {
+            Text("Connect your Amazfit Helio Strap", style = AlkeType.title2)
+            Text("Keep Zepp paired. Add your Helio and enter its authentication key for history sync.")
+            TextButton(onClick = { showHelio = true }) { Text("Add Helio Strap") }
+        }
+        if (showHelio) AddDeviceWizard(viewModel = viewModel, onClose = { showHelio = false })
+        return
+    }
     val context = LocalContext.current
     val live by viewModel.live.collectAsState()
     val selectedModel by viewModel.selectedModel.collectAsState()

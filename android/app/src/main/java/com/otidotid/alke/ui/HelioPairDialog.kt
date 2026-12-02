@@ -1,0 +1,80 @@
+package com.otidotid.alke.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.otidotid.alke.ble.WhoopConnectionService
+import com.otidotid.alke.data.PairedDeviceRow
+import com.otidotid.alke.data.SourceKind
+import com.otidotid.alke.data.DeviceStatus
+import com.otidotid.alke.helio.HelioLab
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val scanner = remember { viewModel.makeHuamiScanner() }
+    val found by scanner.discovered.collectAsState()
+    val scanning by scanner.scanning.collectAsState()
+    val status by HelioLab.status.collectAsState()
+    var selected by remember { mutableStateOf("") }
+    var key by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val requestScan = rememberRequestScan { scanner.scan() }
+    DisposableEffect(Unit) { onDispose { scanner.stop() } }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onClose() },
+        title = { Text("Amazfit Helio Strap") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Keep Zepp paired. Enable Heart Rate Push there. History needs your existing 32-hex Zepp device authentication key; no factory reset or new binding.")
+                Text(status, color = MaterialTheme.colorScheme.primary)
+                TextButton(onClick = { requestScan() }, enabled = !busy) { Text(if (scanning) "Scanning…" else "Scan for Helio") }
+                found.forEach { device ->
+                    if (device.name.contains("Helio", ignoreCase = true)) {
+                        TextButton(onClick = { selected = device.address }) {
+                            Text(device.name + if (selected == device.address) "  ✓" else "")
+                        }
+                    }
+                }
+                OutlinedTextField(value = selected, onValueChange = { selected = it }, label = { Text("Helio Bluetooth address") }, singleLine = true)
+                OutlinedTextField(value = key, onValueChange = { key = it }, label = { Text("Zepp auth key (optional for live HR)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy, onClick = {
+                if (!android.bluetooth.BluetoothAdapter.checkBluetoothAddress(selected.trim().uppercase())) {
+                    error = "Select your Helio or enter its Bluetooth address."
+                } else if (key.isNotBlank() && !runCatching { HelioLab.saveKey(ctx, key) }.getOrDefault(false)) {
+                    error = "Key must contain 32 hexadecimal characters."
+                } else {
+                    scanner.stop()
+                    busy = true
+                    scope.launch {
+                        try {
+                            val now = System.currentTimeMillis() / 1000
+                            viewModel.registerDevice(PairedDeviceRow(
+                                id = HelioLab.ID, brand = "Amazfit", model = "Helio Strap",
+                                nickname = "Helio Strap", peripheralId = selected.trim().uppercase(),
+                                sourceKind = SourceKind.huami.name, capabilities = "hr",
+                                status = DeviceStatus.paired.name, addedAt = now, lastSeenAt = now
+                            ), makeActive = true)
+                            viewModel.connect(promoteService = true)
+                            onClose()
+                        } catch (e: Exception) { busy = false; error = "Pairing could not start: " + e.javaClass.simpleName }
+                    }
+                }
+            }) { Text("Connect") }
+        },
+        dismissButton = { TextButton(onClick = onClose, enabled = !busy) { Text("Cancel") } },
+    )
+}

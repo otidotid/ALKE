@@ -5,6 +5,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WebSyncContractTest {
+    @Test fun archiveAbsenceIsNotDeletion() {
+        val row = WebSync.DismissalKey("sleep", "owner-a", 100L, 200L)
+        assertTrue(!WebSync.shouldPropagateDismissal(row, emptySet(), false))
+        assertTrue(!WebSync.shouldPropagateDismissal(row, setOf(row), true))
+        assertTrue(WebSync.shouldPropagateDismissal(row, setOf(row), false))
+    }
+
+    @Test fun dismissalsRequireExactCategoryOwnerAndSpan() {
+        val row = WebSync.DismissalKey("workout", "owner-a", 100L, 200L)
+        for (marker in listOf(row.copy(ownerHash = "owner-b"), row.copy(start = 101L),
+            row.copy(end = 201L), row.copy(category = "sleep"))) {
+            assertTrue(!WebSync.shouldPropagateDismissal(row, setOf(marker), false))
+        }
+        assertTrue(WebSync.shouldPropagateDismissal(row, setOf(row), false))
+        val lab = row.copy(category = "lab_marker")
+        assertTrue(!WebSync.shouldPropagateDismissal(lab, setOf(lab), false))
+    }
+
     @Test fun revisionsIncreaseEvenIfClockMovesBackwards() {
         assertEquals(100L, WebSync.revision(0L, 100L))
         assertEquals(101L, WebSync.revision(100L, 95L))

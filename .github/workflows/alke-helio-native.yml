@@ -38,6 +38,16 @@ jobs:
             mkdir -p "$dst/$(dirname "$f")"
             cp "$root/kotlin/$f" "$dst/$f"
           done
+          # Kotlin 1.9 cannot smart-cast a nullable property declared in the main module.
+          # Preserve both upstream assertions, including the explicit non-null requirement.
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("android/app/src/test/java/org/openstrap/protocol/history/RecordParsersTest.kt")
+          s=p.read_text()
+          old="assertEquals(4, s.v2.extend.size)"
+          assert s.count(old)==1
+          p.write_text(s.replace(old,"assertEquals(4, requireNotNull(s.v2).extend.size)"))
+          PY
           mkdir -p android/app/src/test/resources/workout
           cp "$root/resources/workout/"*.bin android/app/src/test/resources/workout/
       - name: Run Helio protocol, database and ALKE regression gate

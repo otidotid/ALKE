@@ -8,6 +8,8 @@ import androidx.room.InvalidationTracker
 import androidx.work.*
 import com.otidotid.alke.data.WhoopDatabase
 import com.otidotid.alke.data.WhoopRepository
+import com.otidotid.alke.ui.ProfileStore
+import com.otidotid.alke.ui.readPresentedWorkoutHistory
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -41,7 +43,9 @@ internal object WebSync {
     private var observed = false
     private val tokenPattern = Regex("[a-fA-F0-9]{64}")
     private val dayPattern = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
-    private const val COVERAGE_VERSION = 2
+    private const val COVERAGE_VERSION = 3
+    private const val SENSOR_HISTORY_DAYS = 14
+    private const val RR_READ_LIMIT = 250001
     private const val MAX_RECORD_BYTES = 12 * 1024
     private val weeklyKeys = listOf("fitness_age", "fitness_age_confidence", "vo2max_est")
     private fun folder(ctx: Context) = File(ctx.noBackupFilesDir, "web-sync-v1").apply { mkdirs() }
@@ -180,7 +184,7 @@ internal object WebSync {
     @Synchronized private fun observe(ctx: Context) {
         if (observed) return
         val app = ctx.applicationContext
-        WhoopDatabase.get(app).invalidationTracker.addObserver(object : InvalidationTracker.Observer("dailyMetric", "metricSeries", "sleepSession") {
+        WhoopDatabase.get(app).invalidationTracker.addObserver(object : InvalidationTracker.Observer("dailyMetric", "metricSeries", "sleepSession", "workout", "dismissedWorkout") {
             override fun onInvalidated(tables: Set<String>) {
                 if (active) enqueue(app)
             }
@@ -285,7 +289,8 @@ internal object WebSync {
                     queue("daily", "daily:" + d.day, d.day, payload)
                 }
                 // These are persisted values, never a new Fitness Age or VO2 calculation.
-                val today = LocalDate.now().toString()
+                val todayDate = LocalDate.now()
+                val today = todayDate.toString()
                 for (key in weeklyKeys) {
                     for (point in repository.metricSeriesComputedUnion(active, key, "0000-01-01", today)) {
                         if (!point.value.isFinite()) continue
@@ -329,8 +334,94 @@ internal object WebSync {
                     queue("sleep", "sleep:" + sleep.startTs, day, payload,
                         sleep.effectiveStartTs * 1000L, sleep.endTs * 1000L)
                 }
+                // Use the same deduplication, exclusions and Health Connect reconciliation as Train.
+                val profile = ProfileStore.from(ctx)
+                val restingHr = rows.lastOrNull { it.day == today }?.restingHr?.toDouble()
+                for (workout in readPresentedWorkoutHistory(ctx, repository, active, profile, restingHr)) {
+                    if (workout.startTs < 0 || workout.endTs <= workout.startTs) continue
+                    val day = Instant.ofEpochSecond(workout.startTs).atZone(zone).toLocalDate().toString()
+                    if (day > today) continue
+                    val sport = workout.sport
+                    val sportKey = fingerprint(JSONObject().put("sport", sport)).take(24)
+                    val payload = JSONObject().apply {
+                        put("sport", sport.take(128))
+                        number("durationS", workout.durationS)
+                        number("energyKcal", workout.energyKcal)
+                        number("avgHr", workout.avgHr)
+                        number("maxHr", workout.maxHr)
+                        number("strain", workout.strain)
+                        number("distanceM", workout.distanceM)
+                        number("steps", workout.steps)
+                        // Stored zone snapshot only; no recalculation or live zone inference here.
+                        workout.zonesJSON?.let { zones ->
+                            if (zones.toByteArray(Charsets.UTF_8).size <= 8000) {
+                                put("zonesJSON", zones)
+                                if (toString().toByteArray(Charsets.UTF_8).size > 10000) {
+                                    remove("zonesJSON")
+                                    put("zonesOmitted", true)
+                                }
+                            } else put("zonesOmitted", true)
+                        }
+                    }
+                    queue("workout", "workout:" + workout.startTs + ":" + sportKey, day, payload,
+                        workout.startTs * 1000L, workout.endTs * 1000L)
+                }
                 flush()
-                c.put("lastSuccess", System.currentTimeMillis()).put("message", "Health metrics sync complete")
+                // Bound each pass: refresh the current day and rotate one previous local day.
+                // Local archives are not restored automatically; missing rows are not deletions.
+                val oldest = todayDate.minusDays((SENSOR_HISTORY_DAYS - 1).toLong())
+                val cursor = runCatching { LocalDate.parse(c.optString("sensorCursor")) }.getOrNull()
+                    ?.takeIf { !it.isBefore(oldest) && it.isBefore(todayDate) } ?: oldest
+                val sensorDays = listOf(todayDate, cursor).distinct()
+                var partial = false
+                for (sensorDay in sensorDays) {
+                    currentCoroutineContext().ensureActive()
+                    val day = sensorDay.toString()
+                    val from = sensorDay.atStartOfDay(zone).toEpochSecond()
+                    val to = minOf(sensorDay.plusDays(1).atStartOfDay(zone).toEpochSecond() - 1,
+                        System.currentTimeMillis() / 1000L)
+                    if (to < from) continue
+                    val hr = repository.hrSamplesUnion(active, from, to, limit = 100001)
+                    if (hr.size >= 100001) {
+                        partial = true
+                    } else {
+                        // Stable 15-minute chunks; offsets in seconds from record start.
+                        for ((slot, samples) in hr.sortedBy { it.ts }.groupBy { (it.ts - from) / 900L }) {
+                            val base = from + slot * 900L
+                            val packed = JSONArray()
+                            for (sample in samples) packed.put(JSONArray().put(sample.ts - base).put(sample.bpm))
+                            queue("heart_rate", "heart_rate:" + base, day,
+                                JSONObject().put("encoding", "offset_s_bpm").put("samples", packed)
+                                    .put("sampleCount", samples.size),
+                                base * 1000L, (samples.last().ts + 1) * 1000L)
+                        }
+                    }
+                    // Read the whole local day through ALKE's own RR channel selection and deduplication,
+                    // then partition for transport only. These are observations, not a new HRV estimate.
+                    val rr = repository.rrIntervalsUnion(active, from, to, limit = RR_READ_LIMIT)
+                    if (rr.size >= RR_READ_LIMIT) {
+                        partial = true
+                    } else {
+                        val ordered = rr.sortedWith(compareBy({ it.ts }, { it.seq }, { it.rrMs }, { it.ord ?: -1 }))
+                        for ((slot, samples) in ordered.groupBy { (it.ts - from) / 300L }) {
+                            val base = from + slot * 300L
+                            for ((part, group) in samples.chunked(250).withIndex()) {
+                                val packed = JSONArray()
+                                for (beat in group) packed.put(JSONArray().put(beat.ts - base).put(beat.rrMs)
+                                    .put(beat.seq).put(beat.ord ?: JSONObject.NULL))
+                                queue("rr_interval", "rr_interval:" + base + ":" + part, day,
+                                    JSONObject().put("encoding", "offset_s_rr_ms_seq_ord").put("samples", packed)
+                                        .put("sampleCount", group.size),
+                                    base * 1000L, (group.last().ts + 1) * 1000L)
+                            }
+                        }
+                    }
+                    flush()
+                }
+                val nextCursor = cursor.plusDays(1).takeIf { it.isBefore(todayDate) } ?: oldest
+                c.put("sensorCursor", nextCursor.toString())
+                c.put("lastSuccess", System.currentTimeMillis()).put("message",
+                    if (partial) "Partial sync: sensor read limit reached" else "Health metrics sync complete")
                 write(config(ctx), c)
                 ListenableWorker.Result.success()
             } catch (e: CancellationException) { throw e }

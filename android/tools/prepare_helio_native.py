@@ -5,6 +5,12 @@ assert subprocess.check_output(["git","-C",str(up),"rev-parse","HEAD"],text=True
 dst=pathlib.Path("android/app/src/main/java/org/openstrap")
 assert not dst.exists()
 shutil.copytree(up/"protocol/src/main/kotlin/org/openstrap/protocol", dst/"protocol")
+# Kotlin 1.x does not smart-cast nullable locals through the boolean alias.
+channel=dst/"protocol/ChannelSession.kt"
+source=channel.read_text()
+old="val body = if (encrypt) c.encrypt(sid, payload) else payload"
+assert source.count(old)==1
+channel.write_text(source.replace(old,"val body = if (encrypt) requireNotNull(c).encrypt(sid, payload) else payload"))
 ble=dst/"app/ble"
 ble.mkdir(parents=True)
 for name in ("GattClient.kt","GattStrapLink.kt"):

@@ -20,6 +20,8 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -32,6 +34,8 @@ internal object WebSync {
     private const val PERIODIC = "alke-web-sync-periodic"
     private const val IMMEDIATE = "alke-web-sync-immediate"
     private val mutex = Mutex()
+    @Volatile private var active = false
+    private var observed = false
     private val tokenPattern = Regex("[a-fA-F0-9]{64}")
     private val dayPattern = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
     private fun folder(ctx: Context) = File(ctx.noBackupFilesDir, "web-sync-v1").apply { mkdirs() }
@@ -90,10 +94,18 @@ internal object WebSync {
             connection.setFixedLengthStreamingMode(bytes.size)
             connection.outputStream.use { it.write(bytes) }
             val status = connection.responseCode
-            val response = if (status == 200) connection.inputStream.bufferedReader().use {
-                val buf = CharArray(8192); val n = it.read(buf)
-                if (n > 0) JSONObject(String(buf, 0, n)) else null
-            } else null
+            val input = if (status in 200..299) connection.inputStream else connection.errorStream
+            val response = input?.bufferedReader()?.use { reader ->
+                val buffer = CharArray(4096)
+                val output = StringBuilder()
+                while (true) {
+                    val count = reader.read(buffer)
+                    if (count < 0) break
+                    require(output.length + count <= 16384)
+                    output.append(buffer, 0, count)
+                }
+                runCatching { JSONObject(output.toString()) }.getOrNull()
+            }
             return status to response
         } finally { connection.disconnect() }
     }
@@ -109,17 +121,20 @@ internal object WebSync {
             val origin = endpoint(originInput)
             require(tokenPattern.matches(token)) { "Use a newly generated 64-character hexadecimal sync token" }
             // Authenticated empty batch is rejected by API v1, without sending health records.
-            val (status, _) = request(origin, token, JSONObject())
-            require(status == 400) { "Connection validation failed (HTTP " + status + ")" }
+            val (status, response) = request(origin, token, JSONObject())
+            require(status == 400 && response?.optString("error") == "invalid_batch") { "Connection validation failed (HTTP " + status + ")" }
             val prior = read(config(ctx))
             require(!prior.has("origin") || prior.getString("origin") == origin) { "Changing server requires an explicit migration" }
             write(config(ctx), JSONObject().put("origin", origin).put("credential", seal(token))
                 .put("enabled", true).put("lastSuccess", prior.optLong("lastSuccess")).put("message", "Connected"))
         }
+        active = true
+        observe(ctx)
         schedule(ctx)
         enqueue(ctx)
     }
     suspend fun disable(ctx: Context) = withContext(Dispatchers.IO) {
+        active = false
         // Cancel running work before waiting for the lock. In-flight HTTP requests can still complete.
         WorkManager.getInstance(ctx).cancelUniqueWork(PERIODIC)
         WorkManager.getInstance(ctx).cancelUniqueWork(IMMEDIATE)
@@ -128,6 +143,27 @@ internal object WebSync {
             c.put("enabled", false).put("message", "Paused")
             c.remove("credential")
             write(config(ctx), c)
+        }
+    }
+    // Room invalidations follow committed daily metric writes, including wearable analysis.
+    // Coalesce bursts in WorkManager. Periodic work catches writes that happen during a running job.
+    @Synchronized private fun observe(ctx: Context) {
+        if (observed) return
+        val app = ctx.applicationContext
+        WhoopDatabase.get(app).invalidationTracker.addObserver(object : InvalidationTracker.Observer("dailyMetric") {
+            override fun onInvalidated(tables: Set<String>) {
+                if (active) enqueue(app)
+            }
+        })
+        observed = true
+    }
+    suspend fun restoreScheduling(ctx: Context) = withContext(Dispatchers.IO) {
+        val enabled = status(ctx).enabled
+        active = enabled
+        if (enabled) {
+            observe(ctx)
+            schedule(ctx)
+            enqueue(ctx)
         }
     }
     private fun constraints() = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
@@ -161,13 +197,14 @@ internal object WebSync {
                 val state = read(ledger(ctx))
                 val batch = JSONArray()
                 val pending = mutableListOf<String>()
-                fun flush() {
+                suspend fun flush() {
+                    currentCoroutineContext().ensureActive()
                     if (batch.length() == 0) return
                     // Persist revision and fingerprint BEFORE send; a lost response retries the same revision.
                     write(ledger(ctx), state)
                     val envelope = JSONObject().put("schema_version", 1).put("source_id", "android-primary").put("records", batch)
                     val (http, response) = request(origin, token, envelope)
-                    if (http != 200 || response?.optString("status") != "ok" ||
+                    if (http != 200 || response == null || response.optString("status") != "ok" ||
                         response.optInt("submitted") != batch.length()) throw SyncFailure(http)
                     pending.forEach { state.getJSONObject(it).put("acked", true) }
                     write(ledger(ctx), state)

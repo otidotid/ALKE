@@ -9,6 +9,9 @@ object HelioLab {
     const val ID = "amazfit-helio-lab"
     val enabled: Boolean get() = BuildConfig.APPLICATION_ID == "com.otidotid.alke.helio.debug"
     val status = MutableStateFlow("Not connected")
+    val linkFailure = MutableStateFlow("None")
+    val attemptCount = MutableStateFlow(0)
+    val addressStatus = MutableStateFlow("Not selected")
     val authStatus = MutableStateFlow("Not attempted")
     val hrStatus = MutableStateFlow("No samples")
     val batteryStatus = MutableStateFlow("Not read")

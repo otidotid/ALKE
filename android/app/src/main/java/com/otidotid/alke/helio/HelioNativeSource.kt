@@ -38,7 +38,8 @@ class HelioNativeSource(
     private val alke get() = context.applicationContext as? AlkeApplication
     private val request = Channel<Unit>(Channel.CONFLATED)
     private var runner: Job? = null
-    private var address: String? = null
+    @Volatile private var address: String? = null
+    @Volatile private var connecting = false
     private val zone = ZoneId.systemDefault()
     private val controlUuid = UUID.fromString("00000004-0000-3512-2118-0009af100700")
     private val dataUuid = UUID.fromString("00000005-0000-3512-2118-0009af100700")
@@ -47,25 +48,42 @@ class HelioNativeSource(
     private fun say(s: String) { HelioLab.status.value = s; log("Helio: " + s) }
     override fun scan() { say("Select the Helio Strap in Add Device") }
     @Synchronized override fun connect(address: String) {
+        // SourceCoordinator and foreground-service entry points may both start the same source.
+        // Do not cancel a GATT handshake already running for the selected address.
+        if (this.address == address && runner?.isActive == true) return
+        startLink(address)
+    }
+    @Synchronized private fun startLink(address: String) {
         this.address = address
+        HelioLab.addressStatus.value = address.takeLast(8)
         val old = runner
         old?.cancel()
         runner = scope.launch {
             old?.join()
             while (isActive) {
+                HelioLab.attemptCount.value++
                 try { connected(address) }
-                catch (e: CancellationException) { throw e }
-                catch (e: Exception) { say("Link interrupted: " + e.javaClass.simpleName) }
+                catch (e: Exception) {
+                    if (!currentCoroutineContext().isActive) throw e
+                    val message = e.message.orEmpty().replace(Regex("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}"),"[address]").take(160)
+                    HelioLab.linkFailure.value = e.javaClass.simpleName + if(message.isBlank()) "" else ": $message"
+                    say("Link failed · retrying")
+                } finally { connecting=false }
                 delay(15_000)
             }
         }
     }
     fun syncNow() { request.trySend(Unit); if (runner?.isActive != true) reconnect() }
-    fun reconnect() { address?.let { connect(it) } }
+    @Synchronized fun reconnect() {
+        if(connecting && runner?.isActive==true) return
+        address?.let { startLink(it) }
+    }
     @Synchronized override fun stop() { runner?.cancel(); say("Disconnected"); alke?.ble?.clearHelioLink() }
 
     private suspend fun connected(addr: String) = coroutineScope {
-        val gatt = GattClient(context, addr) { /* No raw packets or credentials in logs. */ }
+        val gatt = GattClient(context, addr) { message ->
+            if(message.startsWith("GATT callback") || message.startsWith("GATT link") || message.startsWith("GATT discovery")) say(message)
+        }
         var session: ChannelSession? = null
         val jobs = mutableListOf<Job>()
         val hrLock = kotlinx.coroutines.sync.Mutex()
@@ -100,8 +118,14 @@ class HelioNativeSource(
             HelioLab.hrStatus.value="Waiting for samples"
             HelioLab.batteryStatus.value="Not read"
             HelioLab.historyStatus.value="Waiting for authentication"
-            say("Connecting")
+            connecting=true
+            say("Connecting · attempt " + HelioLab.attemptCount.value)
+            if(android.os.Build.VERSION.SDK_INT>=31 && androidx.core.content.ContextCompat.checkSelfPermission(context,android.Manifest.permission.BLUETOOTH_CONNECT)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                throw SecurityException("Nearby devices permission is required")
+            }
             gatt.connect()
+            connecting=false
+            HelioLab.linkFailure.value="None"
             say("BLE connected · services discovered")
             alke?.ble?.publishHelioConnected()
             repo.upsertDevice(id,addr,"Helio Strap")
@@ -234,7 +258,8 @@ class HelioNativeSource(
         } finally {
             jobs.forEach { it.cancel() }
             session?.stop()
-            gatt.close()
+            withContext(NonCancellable + Dispatchers.Main.immediate) { gatt.close() }
+            connecting=false
             alke?.ble?.clearHelioLink()
             HelioLab.hrStatus.value="Disconnected · no live HR"
             HelioLab.batteryStatus.value="Disconnected"

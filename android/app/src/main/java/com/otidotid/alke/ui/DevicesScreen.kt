@@ -213,6 +213,11 @@ fun DevicesScreen(
         if (com.otidotid.alke.helio.HelioLab.enabled) item {
             val lab = com.otidotid.alke.helio.HelioLab
             val link by lab.status.collectAsStateWithLifecycle()
+            val failure by lab.linkFailure.collectAsStateWithLifecycle()
+            val attempts by lab.attemptCount.collectAsStateWithLifecycle()
+            val address by lab.addressStatus.collectAsStateWithLifecycle()
+            var changePair by remember { mutableStateOf(false) }
+            val requestReconnect=rememberRequestScan { viewModel.connect() }
             val auth by lab.authStatus.collectAsStateWithLifecycle()
             val hr by lab.hrStatus.collectAsStateWithLifecycle()
             val batt by lab.batteryStatus.collectAsStateWithLifecycle()
@@ -220,12 +225,16 @@ fun DevicesScreen(
             Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text("Helio connection diagnostics", style=AlkeType.subhead, color=Palette.textPrimary)
                 Text("Link: $link", color=Palette.textSecondary)
+                Text("Address ending: $address · attempts $attempts", color=Palette.textSecondary)
+                Text("Last GATT error: $failure", color=Palette.textSecondary)
                 Text("Authentication: $auth", color=Palette.textSecondary)
                 Text("Heart rate: $hr", color=Palette.textSecondary)
                 Text("Battery: $batt", color=Palette.textSecondary)
                 Text("History: $hist", color=Palette.textSecondary)
                 TextButton(onClick={ viewModel.syncNow() }) { Text("Sync Helio history") }
-                TextButton(onClick={ viewModel.connect() }) { Text("Reconnect Helio") }
+                TextButton(onClick=requestReconnect) { Text("Reconnect Helio") }
+                TextButton(onClick={ changePair=true }) { Text("Verify address / edit key") }
+                if(changePair) HelioPairDialog(viewModel) { changePair=false }
             }
         }
         live.reconnectGuide?.let { guide ->
@@ -1880,6 +1889,12 @@ private data class DeviceCapabilityProfile(
 )
 
 private fun deviceProfile(device: PairedDeviceRow): DeviceCapabilityProfile {
+    if (com.otidotid.alke.helio.HelioLab.enabled && device.id == com.otidotid.alke.helio.HelioLab.ID) {
+        return DeviceCapabilityProfile(displayModel="Amazfit Helio Strap · Native beta",
+            captures="HR · HRV · Sleep · SpO₂ · Steps · Battery · Workout history",
+            powers="ALKE full modules when authenticated sensor data is available",
+            footnote="Hardware validation pending. Only real received measurements are shown; check diagnostics for authentication and sync.")
+    }
     // FTMS gym machine: a live machine + (when reported) HR session, recorded via the existing
     // live-workout path. Effort-scored only when the machine actually reports heart rate.
     if (device.sourceKind == SourceKind.ftms.name) {

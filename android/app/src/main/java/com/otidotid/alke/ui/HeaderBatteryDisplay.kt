@@ -33,7 +33,7 @@ object HeaderBatteryDisplay {
      * [LiveConsoleReadout.batteryPercent] applies.
      */
     fun resolve(activeIsWhoop: Boolean, connected: Boolean, strapPct: Double?, ringPct: Int?): State {
-        if (!activeIsWhoop) {
+        if (!activeIsWhoop && !com.otidotid.alke.helio.HelioLab.enabled) {
             return if (ringPct == null) State.NotActiveDevice else State.Charge(ringPct.toDouble(), isRing = true)
         }
         if (!connected) return State.Offline

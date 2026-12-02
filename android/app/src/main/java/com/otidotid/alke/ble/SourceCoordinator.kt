@@ -419,6 +419,7 @@ class SourceCoordinator(
      * connecting — the caller ([switchToStrap]) does the connect-by-address-else-scan bring-up. Mirrors
      * macOS `SourceCoordinator.makeSource(for:)`.
      */
+    fun updateHelioAddress(address: String) { (activeSource as? com.otidotid.alke.helio.HelioNativeSource)?.connect(address) }
     fun syncHelioNow(): Boolean = (activeSource as? com.otidotid.alke.helio.HelioNativeSource)?.let { it.syncNow(); true } ?: false
     fun reconnectHelio(): Boolean = (activeSource as? com.otidotid.alke.helio.HelioNativeSource)?.let { it.reconnect(); true } ?: false
     fun disconnectHelio(): Boolean = (activeSource as? com.otidotid.alke.helio.HelioNativeSource)?.let { it.stop(); true } ?: false

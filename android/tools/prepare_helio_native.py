@@ -20,6 +20,16 @@ for name in ("GattClient.kt","GattStrapLink.kt"):
         # ALKE compiles with SDK35; retain the upstream compatible pre-37 connection branch.
         text,n=re.subn(r'val g = if \(Build.VERSION.SDK_INT >= 37\) \{.*?\n            \} else \{\s*@Suppress\("DEPRECATION"\)\s*device.connectGatt\(context, false, callback, BluetoothDevice.TRANSPORT_LE\)\s*\}', 'val g = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)', text, flags=re.S)
         assert n==1
+        # Phase 1 dispatched connection operations on the Android main looper. Keep the pinned protocol
+        # but use that same dispatch and report GATT callback/discovery facts (no key or payload logs).
+        patches=[
+            ('                start()','                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) { start() }'),
+            ('            if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {','            log("GATT callback status=$status state=$newState")\n            if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {'),
+            ('        op<Unit>(Op.DISCOVER) { requireGatt().discoverServices() }','        log("GATT link established; discovering services")\n        op<Unit>(Op.DISCOVER, timeoutMs = 15000) { requireGatt().discoverServices() }\n        log("GATT discovery complete; services=${requireGatt().services.size}")'),
+        ]
+        for old,new in patches:
+            assert text.count(old)==1, old
+            text=text.replace(old,new)
     (ble/name).write_text(text)
 assets=pathlib.Path("android/app/src/main/assets/helio-protocol-license")
 assets.mkdir(parents=True,exist_ok=True)

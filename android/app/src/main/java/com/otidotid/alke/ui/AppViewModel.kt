@@ -453,6 +453,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun registerDevice(device: com.otidotid.alke.data.PairedDeviceRow, makeActive: Boolean) {
         addPairedDevice(device)
         if (makeActive) setActiveDevice(device.id)
+        if (makeActive && com.otidotid.alke.helio.HelioLab.enabled && device.id == com.otidotid.alke.helio.HelioLab.ID) {
+            device.peripheralId?.let { alkeApp.sourceCoordinator.updateHelioAddress(it) }
+        }
     }
 
     /**

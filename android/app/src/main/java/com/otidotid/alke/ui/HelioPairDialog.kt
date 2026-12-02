@@ -29,8 +29,30 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val requestScan = rememberRequestScan { scanner.scan() }
+    LaunchedEffect(Unit) {
+        selected = viewModel.pairedDevices().firstOrNull { it.id==HelioLab.ID }?.peripheralId.orEmpty()
+    }
     LaunchedEffect(scanning) { if (scanning) { kotlinx.coroutines.delay(15_000); scanner.stopScan() } }
     DisposableEffect(Unit) { onDispose { scanner.stop() } }
+    val requestConnect = rememberRequestScan {
+        if (android.os.Build.VERSION.SDK_INT>=31 && androidx.core.content.ContextCompat.checkSelfPermission(ctx,android.Manifest.permission.BLUETOOTH_CONNECT)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            error = "Allow Nearby devices permission in Android settings."
+        } else if (!android.bluetooth.BluetoothAdapter.checkBluetoothAddress(selected.trim().uppercase())) {
+            error = "Select your Helio or enter its Bluetooth address."
+        } else if (key.isNotBlank() && !runCatching { HelioLab.saveKey(ctx, key) }.getOrDefault(false)) {
+            error = "Key must contain 32 hexadecimal characters."
+        } else {
+            scanner.stop(); busy=true
+            scope.launch {
+                try {
+                    val now=System.currentTimeMillis()/1000
+                    viewModel.registerDevice(PairedDeviceRow(id=HelioLab.ID,brand="Amazfit",model="Helio Strap",nickname="Helio Strap",peripheralId=selected.trim().uppercase(),sourceKind=SourceKind.huami.name,capabilities="hr",status=DeviceStatus.paired.name,addedAt=now,lastSeenAt=now),makeActive=true)
+                    viewModel.connect(promoteService=true)
+                    onClose()
+                } catch(e:Exception) { busy=false; error="Pairing could not start: "+e.javaClass.simpleName }
+            }
+        }
+    }
     AlertDialog(
         onDismissRequest = { if (!busy) onClose() },
         title = { Text("Amazfit Helio Strap") },
@@ -51,29 +73,7 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(enabled = !busy, onClick = {
-                if (!android.bluetooth.BluetoothAdapter.checkBluetoothAddress(selected.trim().uppercase())) {
-                    error = "Select your Helio or enter its Bluetooth address."
-                } else if (key.isNotBlank() && !runCatching { HelioLab.saveKey(ctx, key) }.getOrDefault(false)) {
-                    error = "Key must contain 32 hexadecimal characters."
-                } else {
-                    scanner.stop()
-                    busy = true
-                    scope.launch {
-                        try {
-                            val now = System.currentTimeMillis() / 1000
-                            viewModel.registerDevice(PairedDeviceRow(
-                                id = HelioLab.ID, brand = "Amazfit", model = "Helio Strap",
-                                nickname = "Helio Strap", peripheralId = selected.trim().uppercase(),
-                                sourceKind = SourceKind.huami.name, capabilities = "hr",
-                                status = DeviceStatus.paired.name, addedAt = now, lastSeenAt = now
-                            ), makeActive = true)
-                            viewModel.connect(promoteService = true)
-                            onClose()
-                        } catch (e: Exception) { busy = false; error = "Pairing could not start: " + e.javaClass.simpleName }
-                    }
-                }
-            }) { Text("Connect") }
+            TextButton(enabled = !busy, onClick = requestConnect) { Text("Connect") }
         },
         dismissButton = { TextButton(onClick = onClose, enabled = !busy) { Text("Cancel") } },
     )

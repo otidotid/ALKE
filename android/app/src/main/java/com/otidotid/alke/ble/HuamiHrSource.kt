@@ -231,7 +231,7 @@ class HuamiHrSource(
             if (firstSight) log("Huami: found ${logSafeDeviceName(name)} ($address) rssi ${result.rssi}")
             val dev = DiscoveredDevice(
                 address = address,
-                name = name.ifBlank { if (com.otidotid.alke.helio.HelioLab.enabled) "Unnamed HR sensor" else brand.displayBrand },
+                name = name.ifBlank { if (com.otidotid.alke.helio.HelioLab.enabled) "Unnamed HR sensor" else (brand?.displayBrand ?: "Unknown device") },
                 rssi = result.rssi,
             )
             val list = _discovered.value.toMutableList()

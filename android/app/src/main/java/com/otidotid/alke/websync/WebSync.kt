@@ -13,6 +13,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -28,7 +31,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** First integration slice: canonical merged daily metrics only. No original DB writes. */
+/** Read-only export of canonical daily, stored weekly score and selected sleep records. */
 internal object WebSync {
     private const val KEY_ALIAS = "alke_web_sync_v1"
     private const val PERIODIC = "alke-web-sync-periodic"
@@ -38,6 +41,9 @@ internal object WebSync {
     private var observed = false
     private val tokenPattern = Regex("[a-fA-F0-9]{64}")
     private val dayPattern = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+    private const val COVERAGE_VERSION = 2
+    private const val MAX_RECORD_BYTES = 12 * 1024
+    private val weeklyKeys = listOf("fitness_age", "fitness_age_confidence", "vo2max_est")
     private fun folder(ctx: Context) = File(ctx.noBackupFilesDir, "web-sync-v1").apply { mkdirs() }
     private fun config(ctx: Context) = AtomicFile(File(folder(ctx), "config.json"))
     private fun ledger(ctx: Context) = AtomicFile(File(folder(ctx), "ledger.json"))
@@ -149,7 +155,8 @@ internal object WebSync {
             val prior = read(config(ctx))
             require(!prior.has("origin") || prior.getString("origin") == origin) { "Changing server requires an explicit migration" }
             write(config(ctx), JSONObject().put("origin", origin).put("credential", seal(token))
-                .put("enabled", true).put("lastSuccess", prior.optLong("lastSuccess")).put("message", "Connected"))
+                .put("enabled", true).put("coverageVersion", COVERAGE_VERSION)
+                .put("lastSuccess", prior.optLong("lastSuccess")).put("message", "Connected"))
         }
         active = true
         observe(ctx)
@@ -173,7 +180,7 @@ internal object WebSync {
     @Synchronized private fun observe(ctx: Context) {
         if (observed) return
         val app = ctx.applicationContext
-        WhoopDatabase.get(app).invalidationTracker.addObserver(object : InvalidationTracker.Observer("dailyMetric") {
+        WhoopDatabase.get(app).invalidationTracker.addObserver(object : InvalidationTracker.Observer("dailyMetric", "metricSeries", "sleepSession") {
             override fun onInvalidated(tables: Set<String>) {
                 if (active) enqueue(app)
             }
@@ -211,13 +218,21 @@ internal object WebSync {
         mutex.withLock {
             val c = read(config(ctx))
             if (!c.optBoolean("enabled")) return@withLock ListenableWorker.Result.success()
+            if (c.optInt("coverageVersion") != COVERAGE_VERSION) {
+                c.put("enabled", false).put("message", "Please review the expanded sync coverage and reconnect")
+                c.remove("credential")
+                write(config(ctx), c)
+                active = false
+                return@withLock ListenableWorker.Result.failure()
+            }
             try {
                 val token = unseal(c.getJSONObject("credential"))
                 val origin = endpoint(c.getString("origin"))
                 requireStrictServer(origin)
-                val dao = WhoopDatabase.get(ctx).whoopDao()
-                val active = dao.activeDeviceId() ?: "my-whoop"
-                val rows = WhoopRepository(dao).daysMerged(active)
+                val db = WhoopDatabase.get(ctx)
+                val active = db.whoopDao().activeDeviceId() ?: "my-whoop"
+                val repository = WhoopRepository(db, ctx)
+                val rows = repository.daysMerged(active)
                 val state = read(ledger(ctx))
                 val batch = JSONArray()
                 val pending = mutableListOf<String>()
@@ -235,6 +250,26 @@ internal object WebSync {
                     pending.clear()
                     while (batch.length() > 0) batch.remove(batch.length() - 1)
                 }
+                suspend fun queue(category: String, id: String, day: String, payload: JSONObject,
+                                  startMs: Long? = null, endMs: Long? = null) {
+                    currentCoroutineContext().ensureActive()
+                    if (!dayPattern.matches(day)) return
+                    val record = JSONObject().put("category", category).put("record_id", id).put("local_day", day)
+                        .put("deleted", 0).put("payload", payload)
+                    if (startMs != null) record.put("start_ms", startMs)
+                    if (endMs != null) record.put("end_ms", endMs)
+                    require(record.toString().toByteArray(Charsets.UTF_8).size <= MAX_RECORD_BYTES)
+                    val hash = fingerprint(record)
+                    val prior = state.optJSONObject(id)
+                    if (prior != null && prior.optString("hash") == hash && prior.optBoolean("acked")) return
+                    val rev = if (prior != null && prior.optString("hash") == hash) prior.getLong("revision")
+                        else revision(prior?.optLong("revision") ?: 0, System.currentTimeMillis())
+                    state.put(id, JSONObject().put("hash", hash).put("revision", rev).put("acked", false))
+                    batch.put(record.put("revision", rev))
+                    pending.add(id)
+                    // 15 x 12 KiB stays below the Worker's 256 KiB envelope cap.
+                    if (batch.length() == 15) flush()
+                }
                 for (d in rows) {
                     if (!dayPattern.matches(d.day)) continue
                     val payload = JSONObject().apply {
@@ -247,20 +282,55 @@ internal object WebSync {
                         number("steps", d.steps); number("activeKcalEst", d.activeKcalEst)
                         number("avgSdnn", d.avgSdnn); number("skinTempC", d.skinTempC)
                     }
-                    val id = "daily:" + d.day
-                    val hash = fingerprint(payload)
-                    val prior = state.optJSONObject(id)
-                    if (prior != null && prior.optString("hash") == hash && prior.optBoolean("acked")) continue
-                    val rev = if (prior != null && prior.optString("hash") == hash) prior.getLong("revision")
-                        else revision(prior?.optLong("revision") ?: 0, System.currentTimeMillis())
-                    state.put(id, JSONObject().put("hash", hash).put("revision", rev).put("acked", false))
-                    batch.put(JSONObject().put("category", "daily").put("record_id", id).put("local_day", d.day)
-                        .put("revision", rev).put("deleted", 0).put("payload", payload))
-                    pending.add(id)
-                    if (batch.length() == 25) flush()
+                    queue("daily", "daily:" + d.day, d.day, payload)
+                }
+                // These are persisted values, never a new Fitness Age or VO2 calculation.
+                val today = LocalDate.now().toString()
+                for (key in weeklyKeys) {
+                    for (point in repository.metricSeriesComputedUnion(active, key, "0000-01-01", today)) {
+                        if (!point.value.isFinite()) continue
+                        val field = when (key) {
+                            "fitness_age" -> "fitnessAge"
+                            "fitness_age_confidence" -> "confidence"
+                            else -> "vo2max"
+                        }
+                        // Separate records preserve the original score date and source semantics.
+                        queue("fitness_age", "fitness_age:" + key + ":" + point.day, point.day,
+                            JSONObject().put(field, point.value).put("metric", key))
+                    }
+                }
+                // The repository's existing merged history handles imported/computed precedence
+                // and cloud sleep exclusions. Do not export raw competing sessions or device IDs.
+                val zone = ZoneId.systemDefault()
+                for (sleep in repository.allSleepSessionsUnion(active)) {
+                    if (sleep.endTs <= sleep.effectiveStartTs || sleep.effectiveStartTs < 0) continue
+                    val day = Instant.ofEpochSecond(sleep.endTs).atZone(zone).toLocalDate().toString()
+                    if (day > today) continue
+                    val payload = JSONObject().apply {
+                        number("durationS", sleep.endTs - sleep.effectiveStartTs)
+                        number("efficiency", sleep.efficiency)
+                        number("restingHr", sleep.restingHr)
+                        number("avgHrv", sleep.avgHrv)
+                        put("userEdited", sleep.userEdited)
+                        sleep.stagingSparse?.let { put("stagingSparse", it) }
+                        sleep.cloudEpisodeType?.let { put("episodeType", it) }
+                        val stages = sleep.stagesJSON
+                        if (stages != null) {
+                            if (stages.toByteArray(Charsets.UTF_8).size <= 8000) {
+                                put("stagesJSON", stages)
+                                if (toString().toByteArray(Charsets.UTF_8).size > 10000) {
+                                    remove("stagesJSON")
+                                    put("stagesOmitted", true)
+                                }
+                            } else put("stagesOmitted", true)
+                        }
+                    }
+                    // Match immutable detected onset; user-adjusted onset is exported separately.
+                    queue("sleep", "sleep:" + sleep.startTs, day, payload,
+                        sleep.effectiveStartTs * 1000L, sleep.endTs * 1000L)
                 }
                 flush()
-                c.put("lastSuccess", System.currentTimeMillis()).put("message", "Daily sync complete")
+                c.put("lastSuccess", System.currentTimeMillis()).put("message", "Health metrics sync complete")
                 write(config(ctx), c)
                 ListenableWorker.Result.success()
             } catch (e: CancellationException) { throw e }

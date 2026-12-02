@@ -53,7 +53,7 @@ internal fun WebSyncScreen() {
                 Text("Last successful sync: " + if (status.lastSuccess > 0)
                     DateFormat.getDateTimeInstance().format(Date(status.lastSuccess)) else "Never",
                     color = Palette.textSecondary)
-                Text("Daily metrics, stored Fitness Age & VO₂ Max, sleep sessions · read-only web dashboard", color = Palette.textSecondary)
+                Text("Daily metrics, weekly scores, sleep, workout, and recent HR/RR samples · read-only web dashboard", color = Palette.textSecondary)
                 if (status.enabled) {
                     Button(onClick = { WebSync.enqueue(context); message = "Sync queued" }, enabled = !busy,
                         modifier = Modifier.fillMaxWidth()) { Text("Sync now") }
@@ -73,7 +73,7 @@ internal fun WebSyncScreen() {
                         visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = consent, onCheckedChange = { consent = it })
-                        Text("I have rotated both Cloudflare tokens, verified read/write separation, and consent to upload daily health metrics, stored weekly fitness scores and sleep session history.")
+                        Text("I have rotated both Cloudflare tokens, verified read/write separation, and consent to upload daily health metrics, weekly fitness scores, sleep, workout and recent HR/RR sample history.")
                     }
                     Button(onClick = {
                         scope.launch {
@@ -91,7 +91,7 @@ internal fun WebSyncScreen() {
                         modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Checking…" else "Connect and enable automatic sync") }
                 }
                 if (message.isNotEmpty()) Text(message, color = Palette.textSecondary)
-                Text("Pausing stops future uploads; it does not erase records already in the cloud. This beta exports locally available daily metrics, stored weekly fitness scores and selected sleep sessions. It does not automatically retrieve archived history.",
+                Text("Pausing stops future uploads; it does not erase records already in the cloud. This beta exports locally available daily, fitness, sleep and workout history plus a rolling 14-day HR/RR sample window. It does not retrieve archived history or send GPS routes and notes.",
                     color = Palette.textSecondary)
             }
         }

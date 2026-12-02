@@ -1,6 +1,9 @@
 package com.otidotid.alke.helio
 
 import android.content.Context
+import com.otidotid.alke.AlkeApplication
+import com.otidotid.alke.ai.CloudActivityScheduler
+import com.otidotid.alke.ai.CloudSleepSettings
 import com.otidotid.alke.ble.LiveHrSource
 import com.otidotid.alke.ble.StandardHeartRate
 import com.otidotid.alke.data.*
@@ -28,6 +31,7 @@ class HelioNativeSource(
     private val log: (String) -> Unit,
 ) : LiveHrSource {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val alke get() = context.applicationContext as? AlkeApplication
     private val request = Channel<Unit>(Channel.CONFLATED)
     private var runner: Job? = null
     private var address: String? = null
@@ -40,8 +44,10 @@ class HelioNativeSource(
     override fun scan() { say("Select the Helio Strap in Add Device") }
     @Synchronized override fun connect(address: String) {
         this.address = address
-        if (runner?.isActive == true) { request.trySend(Unit); return }
+        val old = runner
+        old?.cancel()
         runner = scope.launch {
+            old?.join()
             while (isActive) {
                 try { connected(address) }
                 catch (e: CancellationException) { throw e }
@@ -52,7 +58,7 @@ class HelioNativeSource(
     }
     fun syncNow() { request.trySend(Unit); if (runner?.isActive != true) reconnect() }
     fun reconnect() { address?.let { connect(it) } }
-    @Synchronized override fun stop() { runner?.cancel(); runner = null; say("Disconnected") }
+    @Synchronized override fun stop() { runner?.cancel(); say("Disconnected"); alke?.ble?.clearHelioLink() }
 
     private suspend fun connected(addr: String) = coroutineScope {
         val gatt = GattClient(context, addr) { /* Never log key or raw packet payload. */ }
@@ -108,6 +114,7 @@ class HelioNativeSource(
             s.start(this)
             try { s.handshake(auth) } finally { auth.fill(0) }
             say("Authenticated · ready for history")
+            alke?.ble?.publishHelioHistoryState(ready=true, syncing=false)
             if (s.services.has(DeviceFeatures.ENDPOINT)) {
                 s.features = runCatching {
                     DeviceFeatures.parseMessage(s.request(DeviceFeatures.ENDPOINT, DeviceFeatures.request, 5000) {
@@ -127,9 +134,10 @@ class HelioNativeSource(
             }
             while (isActive && gatt.connected.value) {
                 try {
+                    alke?.ble?.publishHelioHistoryState(ready=true, syncing=true)
                     history(gatt, s)
                 } catch (e: CancellationException) { throw e }
-                  catch (e: Exception) { say("History incomplete: " + e.javaClass.simpleName) }
+                  catch (e: Exception) { say("History incomplete: " + e.javaClass.simpleName); alke?.ble?.publishHelioHistoryState(ready=true, syncing=false, error="Helio history incomplete") }
                 if (!gatt.connected.value) break
                 withTimeoutOrNull(300_000L) { request.receive() }
             }
@@ -137,6 +145,7 @@ class HelioNativeSource(
             hrCollector?.cancel()
             session?.stop()
             gatt.close()
+            alke?.ble?.clearHelioLink()
         }
     }
 
@@ -162,7 +171,7 @@ class HelioNativeSource(
             }, ctrl, data)
             val version = client.queryVersion()
             val advertised = version?.supportedTypes()
-            val specs = HistoryTypeSpecs.plan(advertised, s.features).filter { it.parser != null && it.code in setOf(1,2,5,37,38,46,56,58,72,73,76,78,86,87) }
+            val specs = HistoryTypeSpecs.plan(advertised, s.features).filter { it.parser != null && it.code in setOf(1,2,5,18,19,37,38,46,56,58,72,73,76,78,86,87) }
             val store = HelioHistoryStore(repo, id, zone)
             val prefs = context.getSharedPreferences("helio-history-cursors", Context.MODE_PRIVATE)
             val now = System.currentTimeMillis() / 1000
@@ -211,6 +220,14 @@ class HelioNativeSource(
                 if (rounds > 48) failures++
             }
             store.refreshDays()
+            val complete = specs.isNotEmpty() && failures == 0 && gatt.connected.value
+            alke?.ble?.publishHelioHistoryState(ready=true, syncing=false, completed=complete,
+                error=if (complete) null else "Helio history incomplete")
+            if (count > 0) {
+                // Honor existing per-installation consent/token gates. Never copy credentials from production.
+                CloudSleepSettings.schedule(context, immediate = true)
+                CloudActivityScheduler.afterOffload(context)
+            }
             say(if (specs.isEmpty()) "History unavailable: no supported type advertised" else "History sync: $count records, $failures incomplete types")
         } finally {
             listeners.cancel()

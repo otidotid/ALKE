@@ -101,6 +101,7 @@ class AlkeApplication : Application() {
     @Volatile
     var activeDeviceId: String = ""
         get() {
+            if (com.otidotid.alke.helio.HelioLab.enabled) return com.otidotid.alke.helio.HelioLab.ID
             if (field.isEmpty()) {
                 field = runCatching { runBlocking { deviceRegistry.activeDeviceId() } }
                     .onFailure { Log.w("AlkeApplication", "activeDeviceId resolve failed; using fallback", it) }

@@ -2324,6 +2324,18 @@ class WhoopBleClient(
      * non-WHOOP device is active), so it never races the WHOOP battery path. Out-of-range values are
      * ignored. Mirrors the Swift StandardHRSource→LiveState.setBattery wiring.
      */
+    fun publishHelioHistoryState(ready: Boolean, syncing: Boolean, completed: Boolean = false, error: String? = null) {
+        if (!com.otidotid.alke.helio.HelioLab.enabled) return
+        _state.update { st -> st.copy(historyReady = ready, backfilling = syncing,
+            lastSyncAt = if (completed) System.currentTimeMillis()/1000 else st.lastSyncAt,
+            lastSyncError = error) }
+    }
+
+    fun clearHelioLink() {
+        if (!com.otidotid.alke.helio.HelioLab.enabled) return
+        _state.update { it.clearedBiometrics().copy(connected=false, streamingLiveHR=false, historyReady=false, backfilling=false) }
+    }
+
     fun publishExternalBattery(pct: Int) {
         if (pct in 0..100) _state.update { it.copy(batteryPct = pct.toDouble()) }
     }
@@ -4312,6 +4324,7 @@ class WhoopBleClient(
 
     /** The one gate every WHOOP scan/connect entry point passes through (#1881). Swift twin: `BLEManager`. */
     private fun whoopConnectAllowed(reason: String): Boolean {
+        if (com.otidotid.alke.helio.HelioLab.enabled) return false
         if (whoopIsActiveDevice) return true
         // The flag is a CACHE of a registry fact, and the registry is the authority. Re-validate so the
         // gate can never latch: it is set from the coordinator's stop/start closures and seeded at

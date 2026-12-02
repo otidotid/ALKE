@@ -77,6 +77,26 @@ internal object AlkeInsightsAi {
     private const val KEY_EVIDENCE = "evidence"
     private const val KEY_SUMMARY = "summary"
 
+    /** Read only the existing cache for optional Web Sync. Never generate or send a new AI request.
+     * A cached result is an evidence-day snapshot, not a fresh interpretation of today's records. */
+    internal data class CachedWebSummary(val day: String, val summary: String)
+
+    internal fun cachedWebSummary(context: Context): CachedWebSummary? {
+        if (!AiKeyStore.readConsent(context) ||
+            !AlkePrefs.coachEnabled(context) || !AlkePrefs.coachSignals(context)) return null
+        val snapshot = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
+        val evidence = snapshot[KEY_EVIDENCE] as? String ?: return null
+        val header = evidence.lineSequence().take(2).toList()
+        if (header.size != 2 || header[0] != "insight-nutrition-v674") return null
+        val prefix = "ALKE Insights evidence for day "
+        if (!header[1].startsWith(prefix)) return null
+        val day = header[1].removePrefix(prefix)
+        if (!Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}").matches(day)) return null
+        if (runCatching { java.time.LocalDate.parse(day) }.getOrNull() == null) return null
+        val summary = (snapshot[KEY_SUMMARY] as? String)?.takeIf { it.isNotBlank() } ?: return null
+        return CachedWebSummary(day, summary.take(1000))
+    }
+
     suspend fun generate(context: Context, evidence: AlkeInsightsEvidence): String? {
         if (!evidence.hasEvidence()) return null
         if (!AiKeyStore.readConsent(context) ||

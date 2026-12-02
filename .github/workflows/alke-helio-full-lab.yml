@@ -1,0 +1,71 @@
+name: ALKE Helio Full Lab
+on:
+  push:
+    branches: [alke/helio-full-lab]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: alke-helio-full-lab
+  cancel-in-progress: true
+jobs:
+  helio-full-lab:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: sayed0am/unstrap
+          ref: 0d323c9bfb74f5374e49f90013888fb0e57fdc57
+          path: helio-upstream
+          persist-credentials: false
+      - name: Apply isolated lab identity and safeguards
+        run: python3 android/tools/prepare_helio_full_lab.py helio-upstream
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Install pinned Android SDK
+        shell: bash -e {0}
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" > /dev/null
+      - name: Full protocol suite
+        working-directory: helio-upstream
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :protocol:test
+      - name: Build full Helio reference APK (no demo)
+        working-directory: helio-upstream
+        run: ./gradlew --no-daemon :app:assembleRelease -PappVersion=3.1.0
+      - name: Verify standalone package and APK
+        run: |
+          set -euo pipefail
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          mkdir -p helio-full-output
+          cp helio-upstream/app/build/outputs/apk/release/app-release.apk helio-full-output/ALKE-HELIO-Full-Lab-unsigned-personal.apk
+          apk=helio-full-output/ALKE-HELIO-Full-Lab-unsigned-personal.apk
+          "$bt/aapt" dump badging "$apk" | tee helio-full-output/badging.txt
+          grep -F "name='com.otidotid.alke.helio.full'" helio-full-output/badging.txt
+          grep -F "application-label:'ALKE - HELIO'" helio-full-output/badging.txt
+          ! grep -F 'android.permission.health.' helio-full-output/badging.txt
+          ! grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' helio-full-output/badging.txt
+          "$bt/apksigner" verify --verbose --print-certs "$apk"
+          unzip -l "$apk" | grep 'assets/helio-lab-licenses/SOURCE.txt'
+          cp "$bt/lib/apksigner.jar" helio-full-output/apksigner.jar
+          cp helio-upstream/LICENSE-MIT helio-upstream/LICENSE-APACHE helio-full-output/
+          cp docs/helio-full-lab.md helio-full-output/SMOKE-TEST.md
+          (cd helio-full-output && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ALKE-HELIO-Full-Lab
+          path: helio-full-output/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Helio-protocol-test-results
+          path: helio-upstream/protocol/build/test-results/
+          if-no-files-found: ignore

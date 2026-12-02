@@ -79,6 +79,28 @@ internal object WebSync {
             url.host.matches(Regex("[a-z0-9-]+[.][a-z0-9-]+[.]workers[.]dev"))) { "Enter an HTTPS workers.dev origin" }
         return "https://" + url.host
     }
+    // Do not upload any records to the legacy API, which silently accepts stale revisions.
+    private fun requireStrictServer(origin: String) {
+        val connection = URL(origin + "/health").openConnection() as HttpURLConnection
+        try {
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 15000
+            connection.readTimeout = 15000
+            require(connection.responseCode == 200) { "Web Sync server unavailable" }
+            val body = connection.inputStream.bufferedReader().use { reader ->
+                val buffer = CharArray(2048)
+                val out = StringBuilder()
+                while (true) {
+                    val n = reader.read(buffer)
+                    if (n < 0) break
+                    require(out.length + n <= 8192)
+                    out.append(buffer, 0, n)
+                }
+                JSONObject(out.toString())
+            }
+            require(body.optString("revision_policy") == "strict-v1") { "Web Sync server upgrade required" }
+        } finally { connection.disconnect() }
+    }
     private fun request(origin: String, token: String, body: JSONObject): Pair<Int, JSONObject?> {
         val bytes = body.toString().toByteArray(Charsets.UTF_8)
         require(bytes.size <= 256 * 1024)
@@ -121,6 +143,7 @@ internal object WebSync {
             val origin = endpoint(originInput)
             require(tokenPattern.matches(token)) { "Use a newly generated 64-character hexadecimal sync token" }
             // Authenticated empty batch is rejected by API v1, without sending health records.
+            requireStrictServer(origin)
             val (status, response) = request(origin, token, JSONObject())
             require(status == 400 && response?.optString("error") == "invalid_batch") { "Connection validation failed (HTTP " + status + ")" }
             val prior = read(config(ctx))
@@ -191,6 +214,7 @@ internal object WebSync {
             try {
                 val token = unseal(c.getJSONObject("credential"))
                 val origin = endpoint(c.getString("origin"))
+                requireStrictServer(origin)
                 val dao = WhoopDatabase.get(ctx).whoopDao()
                 val active = dao.activeDeviceId() ?: "my-whoop"
                 val rows = WhoopRepository(dao).daysMerged(active)
@@ -205,7 +229,7 @@ internal object WebSync {
                     val envelope = JSONObject().put("schema_version", 1).put("source_id", "android-primary").put("records", batch)
                     val (http, response) = request(origin, token, envelope)
                     if (http != 200 || response == null || response.optString("status") != "ok" ||
-                        response.optInt("submitted") != batch.length()) throw SyncFailure(http)
+                        response.optInt("submitted") != batch.length() || response.optString("revision_policy") != "strict-v1") throw SyncFailure(http)
                     pending.forEach { state.getJSONObject(it).put("acked", true) }
                     write(ledger(ctx), state)
                     pending.clear()
@@ -226,8 +250,8 @@ internal object WebSync {
                     val id = "daily:" + d.day
                     val hash = fingerprint(payload)
                     val prior = state.optJSONObject(id)
-                    if (prior?.optString("hash") == hash && prior.optBoolean("acked")) continue
-                    val rev = if (prior?.optString("hash") == hash) prior.getLong("revision")
+                    if (prior != null && prior.optString("hash") == hash && prior.optBoolean("acked")) continue
+                    val rev = if (prior != null && prior.optString("hash") == hash) prior.getLong("revision")
                         else revision(prior?.optLong("revision") ?: 0, System.currentTimeMillis())
                     state.put(id, JSONObject().put("hash", hash).put("revision", rev).put("acked", false))
                     batch.put(JSONObject().put("category", "daily").put("record_id", id).put("local_day", d.day)

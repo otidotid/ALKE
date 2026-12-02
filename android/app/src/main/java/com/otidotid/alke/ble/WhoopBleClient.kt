@@ -2331,9 +2331,17 @@ class WhoopBleClient(
             lastSyncError = error) }
     }
 
+    fun publishHelioConnected() {
+        if (com.otidotid.alke.helio.HelioLab.enabled) _state.update { it.copy(connected=true) }
+    }
+
+    fun clearHelioHr() {
+        if (com.otidotid.alke.helio.HelioLab.enabled) _state.update { it.clearedBiometrics() }
+    }
+
     fun clearHelioLink() {
         if (!com.otidotid.alke.helio.HelioLab.enabled) return
-        _state.update { it.clearedBiometrics().copy(connected=false, streamingLiveHR=false, historyReady=false, backfilling=false) }
+        _state.update { it.clearedBiometrics().copy(connected=false, streamingLiveHR=false, historyReady=false, backfilling=false, batteryPct=null) }
     }
 
     fun publishExternalBattery(pct: Int) {

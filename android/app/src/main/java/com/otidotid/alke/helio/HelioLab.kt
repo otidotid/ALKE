@@ -9,6 +9,10 @@ object HelioLab {
     const val ID = "amazfit-helio-lab"
     val enabled: Boolean get() = BuildConfig.APPLICATION_ID == "com.otidotid.alke.helio.debug"
     val status = MutableStateFlow("Not connected")
+    val authStatus = MutableStateFlow("Not attempted")
+    val hrStatus = MutableStateFlow("No samples")
+    val batteryStatus = MutableStateFlow("Not read")
+    val historyStatus = MutableStateFlow("Not synced")
     fun saveKey(context: Context, value: String): Boolean {
         val key = value.trim().removePrefix("0x").lowercase()
         if (!Regex("[0-9a-f]{32}").matches(key)) return false

@@ -134,7 +134,9 @@ class HuamiHrSource(
         }
         // No ScanFilter (broad scan); the callback filters by recognised name.
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
-        sc.startScan(null, settings, scanCallback)
+        if (com.otidotid.alke.helio.HelioLab.enabled) {
+            runCatching { sc.startScan(null, settings, scanCallback) }.onFailure { stopScan(); log("Helio scan failed: " + it.javaClass.simpleName) }
+        } else sc.startScan(null, settings, scanCallback)
     }
 
     fun stopScan() {
@@ -220,12 +222,16 @@ class HuamiHrSource(
             val name = result.scanRecord?.deviceName ?: runCatching { device.name }.getOrNull() ?: ""
             // Keep only recognised Amazfit / Zepp / Mi Band devices — a broad scan sees everything nearby.
             val brand = ExperimentalBrand.recognise(name)
-            if (brand != ExperimentalBrand.AMAZFIT && brand != ExperimentalBrand.MI_BAND) return
+            if (com.otidotid.alke.helio.HelioLab.enabled) {
+                val hrAdvertised = result.scanRecord?.serviceUuids?.any { it.uuid == STD_HEART_RATE_SERVICE } == true
+                val namedHelio = name.contains("helio", true) || name.contains("amazfit", true) || name.contains("zepp", true)
+                if (!namedHelio && !hrAdvertised) return
+            } else if (brand != ExperimentalBrand.AMAZFIT && brand != ExperimentalBrand.MI_BAND) return
             val firstSight = seen.put(address, device) == null
             if (firstSight) log("Huami: found ${logSafeDeviceName(name)} ($address) rssi ${result.rssi}")
             val dev = DiscoveredDevice(
                 address = address,
-                name = name.ifBlank { brand.displayBrand },
+                name = name.ifBlank { if (com.otidotid.alke.helio.HelioLab.enabled) "Unnamed HR sensor" else brand.displayBrand },
                 rssi = result.rssi,
             )
             val list = _discovered.value.toMutableList()

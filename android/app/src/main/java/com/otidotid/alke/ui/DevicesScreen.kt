@@ -210,6 +210,24 @@ fun DevicesScreen(
         // four steps that actually resolve it were rendered one tab away. The reporter in #802 filed an
         // issue with the guide already armed, because nothing on Devices said so. Same state, same strings
         // as LiveScreen; no new copy.
+        if (com.otidotid.alke.helio.HelioLab.enabled) item {
+            val lab = com.otidotid.alke.helio.HelioLab
+            val link by lab.status.collectAsStateWithLifecycle()
+            val auth by lab.authStatus.collectAsStateWithLifecycle()
+            val hr by lab.hrStatus.collectAsStateWithLifecycle()
+            val batt by lab.batteryStatus.collectAsStateWithLifecycle()
+            val hist by lab.historyStatus.collectAsStateWithLifecycle()
+            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("Helio connection diagnostics", style=AlkeType.subhead, color=Palette.textPrimary)
+                Text("Link: $link", color=Palette.textSecondary)
+                Text("Authentication: $auth", color=Palette.textSecondary)
+                Text("Heart rate: $hr", color=Palette.textSecondary)
+                Text("Battery: $batt", color=Palette.textSecondary)
+                Text("History: $hist", color=Palette.textSecondary)
+                TextButton(onClick={ viewModel.syncNow() }) { Text("Sync Helio history") }
+                TextButton(onClick={ viewModel.connect() }) { Text("Reconnect Helio") }
+            }
+        }
         live.reconnectGuide?.let { guide ->
             item {
                 Column(

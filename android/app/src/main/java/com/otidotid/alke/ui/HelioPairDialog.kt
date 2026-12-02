@@ -29,6 +29,7 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val requestScan = rememberRequestScan { scanner.scan() }
+    LaunchedEffect(scanning) { if (scanning) { kotlinx.coroutines.delay(15_000); scanner.stopScan() } }
     DisposableEffect(Unit) { onDispose { scanner.stop() } }
     AlertDialog(
         onDismissRequest = { if (!busy) onClose() },
@@ -39,12 +40,11 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
                 Text(status, color = MaterialTheme.colorScheme.primary)
                 TextButton(onClick = { requestScan() }, enabled = !busy) { Text(if (scanning) "Scanning…" else "Scan for Helio") }
                 found.forEach { device ->
-                    if (device.name.contains("Helio", ignoreCase = true)) {
-                        TextButton(onClick = { selected = device.address }) {
-                            Text(device.name + if (selected == device.address) "  ✓" else "")
-                        }
+                    TextButton(onClick = { selected = device.address }) {
+                        Text(device.name + " · " + device.address.takeLast(5) + if (selected == device.address) "  ✓" else "")
                     }
                 }
+                if (!scanning && found.isEmpty()) Text("No devices found? Check Heart Rate Push or enter Helio's address manually.")
                 OutlinedTextField(value = selected, onValueChange = { selected = it }, label = { Text("Helio Bluetooth address") }, singleLine = true)
                 OutlinedTextField(value = key, onValueChange = { key = it }, label = { Text("Zepp auth key (optional for live HR)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                 if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)

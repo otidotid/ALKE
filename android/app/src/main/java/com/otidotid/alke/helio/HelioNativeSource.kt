@@ -18,6 +18,10 @@ import org.openstrap.protocol.history.*
 import org.openstrap.protocol.services.BatteryInfo
 import org.openstrap.protocol.services.DeviceFeatures
 import org.openstrap.protocol.services.Endpoints
+import org.openstrap.protocol.services.LiveHeartRate
+import org.openstrap.protocol.services.ConnectCodec
+import org.openstrap.protocol.u8
+import kotlinx.coroutines.sync.withLock
 import java.time.ZoneId
 import java.util.UUID
 
@@ -61,91 +65,179 @@ class HelioNativeSource(
     @Synchronized override fun stop() { runner?.cancel(); say("Disconnected"); alke?.ble?.clearHelioLink() }
 
     private suspend fun connected(addr: String) = coroutineScope {
-        val gatt = GattClient(context, addr) { /* Never log key or raw packet payload. */ }
+        val gatt = GattClient(context, addr) { /* No raw packets or credentials in logs. */ }
         var session: ChannelSession? = null
+        val jobs = mutableListOf<Job>()
+        val hrLock = kotlinx.coroutines.sync.Mutex()
         var lastHrTs = 0L
-        var hrCollector: Job? = null
+        var lastHrArrival = 0L
+        var lastChannelHr = 0L
+        var received = 0L
+        suspend fun acceptHr(bpm: Int, rr: List<Int> = emptyList(), channel: Boolean = false) = hrLock.withLock {
+            if (bpm !in 30..220) return@withLock
+            val arrival = android.os.SystemClock.elapsedRealtime()
+            if (!channel && lastChannelHr > 0 && arrival-lastChannelHr < 5000) return@withLock
+            if (channel) lastChannelHr=arrival
+            lastHrArrival=arrival
+            received++
+            HelioLab.hrStatus.value = (if(channel) "Zepp channel" else "Standard BLE") + " · $received readings"
+            live(bpm,rr)
+            val now=System.currentTimeMillis()/1000
+            if(now!=lastHrTs) {
+                lastHrTs=now
+                repo.insert(StreamBatch(hr=listOf(HrRow(now,bpm)),rr=rr.map { RrRow(now,it) }),id)
+            } else if(rr.isNotEmpty()) repo.insert(StreamBatch(rr=rr.map { RrRow(now,it) }),id)
+        }
+        suspend fun publishBattery(pct: Int) {
+            if (pct in 0..100) {
+                battery(pct)
+                HelioLab.batteryStatus.value="$pct% received"
+                repo.insert(StreamBatch(battery=listOf(BatteryRow(System.currentTimeMillis()/1000,pct.toDouble(),null))),id)
+            }
+        }
         try {
+            HelioLab.authStatus.value="Not attempted"
+            HelioLab.hrStatus.value="Waiting for samples"
+            HelioLab.batteryStatus.value="Not read"
+            HelioLab.historyStatus.value="Waiting for authentication"
             say("Connecting")
             gatt.connect()
-            say("BLE connected")
-            repo.upsertDevice(id, addr, "Helio Strap")
-            hrCollector = launch(start = CoroutineStart.UNDISPATCHED) {
-                gatt.notifications.filter { it.characteristic == StrapUuids.HR_MEASUREMENT }.collect { n ->
-                    val flags = n.value.firstOrNull()?.toInt()?.and(255) ?: return@collect
-                    if (flags and 6 == 4) return@collect
-                    val hr = StandardHeartRate.parse(n.value) ?: return@collect
-                    if (hr.hr !in 30..220) return@collect
-                    val now = System.currentTimeMillis() / 1000
-                    val rr = hr.rr.filter { it in 250..2000 }
-                    live(hr.hr, rr)
-                    if (now != lastHrTs) {
-                        lastHrTs = now
-                        repo.insert(StreamBatch(hr = listOf(HrRow(now, hr.hr)), rr = rr.map { RrRow(now, it) }), id)
-                    } else if (rr.isNotEmpty()) repo.insert(StreamBatch(rr = rr.map { RrRow(now, it) }), id)
+            say("BLE connected · services discovered")
+            alke?.ble?.publishHelioConnected()
+            repo.upsertDevice(id,addr,"Helio Strap")
+            jobs += launch { while(isActive) {
+                delay(2000)
+                hrLock.withLock {
+                    if(lastHrArrival>0 && android.os.SystemClock.elapsedRealtime()-lastHrArrival>12000) {
+                        lastHrArrival=0
+                        HelioLab.hrStatus.value="No recent HR samples"
+                        alke?.ble?.clearHelioHr()
+                    }
+                }
+            } }
+            // The broadcast route that worked in Phase 1 stays available without a vendor key.
+            jobs += launch(start=CoroutineStart.UNDISPATCHED) {
+                gatt.notifications.filter { it.characteristic==StrapUuids.HR_MEASUREMENT }.collect { n ->
+                    if(LiveHeartRate.measurementOffBody(n.value)) return@collect
+                    val hr=StandardHeartRate.parse(n.value) ?: return@collect
+                    acceptHr(hr.hr,hr.rr.filter { it in 250..2000 })
                 }
             }
-            if (gatt.hasCharacteristic(StrapUuids.HEART_RATE_SERVICE, StrapUuids.HR_MEASUREMENT)) {
-                runCatching { gatt.enableNotifications(StrapUuids.HEART_RATE_SERVICE, StrapUuids.HR_MEASUREMENT) }
-                    .onFailure { say("HR subscription failed; check Heart Rate Push") }
-            }
-            suspend fun publishBattery(pct: Int) {
-                if (pct in 0..100) {
-                    battery(pct)
-                    repo.insert(StreamBatch(battery = listOf(BatteryRow(System.currentTimeMillis()/1000, pct.toDouble(), null))), id)
-                }
-            }
-            if (gatt.hasCharacteristic(batteryService, batteryChar)) {
-                runCatching { gatt.read(batteryService, batteryChar).firstOrNull()?.toInt()?.and(255) }
+            if(gatt.hasCharacteristic(StrapUuids.HEART_RATE_SERVICE,StrapUuids.HR_MEASUREMENT)) {
+                runCatching { gatt.enableNotifications(StrapUuids.HEART_RATE_SERVICE,StrapUuids.HR_MEASUREMENT) }
+                    .onSuccess { HelioLab.hrStatus.value="Standard HR subscribed · awaiting samples" }
+                    .onFailure { HelioLab.hrStatus.value="Standard HR subscription failed" }
+            } else HelioLab.hrStatus.value="Standard HR service absent"
+            if(gatt.hasCharacteristic(batteryService,batteryChar)) {
+                runCatching { gatt.read(batteryService,batteryChar).firstOrNull()?.toInt()?.and(255) }
                     .getOrNull()?.let { publishBattery(it) }
             }
-            val auth = HelioLab.key(context)
-            if (auth == null) {
-                say("Live HR only · add Zepp key for sleep/history")
+            val auth=HelioLab.key(context)
+            if(auth==null) {
+                HelioLab.authStatus.value="Key missing · live HR only"
+                HelioLab.historyStatus.value="Authentication required"
                 gatt.connected.first { !it }
                 return@coroutineScope
             }
-            val link = GattStrapLink(gatt)
-            val mtu = runCatching { gatt.requestMtu(247) }.getOrDefault(23)
-            link.payloadMtu = (mtu - 3).coerceAtLeast(20)
-            link.enableChannelNotifications()
-            val s = ChannelSession(link) { /* protocol logging may contain sensitive bytes; omit */ }
-            session = s
-            s.start(this)
-            try { s.handshake(auth) } finally { auth.fill(0) }
+            // Match the pinned reference: negotiate channel at its default payload size.
+            val link=GattStrapLink(gatt)
+            val s=ChannelSession(link) { message ->
+                if(message.startsWith("channel v")) HelioLab.authStatus.value="Channel negotiated"
+                if(message.startsWith("services:")) HelioLab.authStatus.value="Services discovered · authenticating"
+            }
+            HelioLab.authStatus.value="Opening Zepp channel"
+            try {
+                link.enableChannelNotifications()
+                session=s
+                s.start(this)
+                delay(150)
+                s.handshake(auth)
+            } catch(e:Exception) {
+                if(!currentCoroutineContext().isActive) throw e
+                HelioLab.authStatus.value="Failed: "+e.javaClass.simpleName
+                HelioLab.historyStatus.value="Blocked by authentication"
+                say("Zepp auth failed · standard HR fallback")
+                s.stop(); session=null
+                gatt.connected.first { !it }
+                return@coroutineScope
+            } finally { auth.fill(0) }
+            HelioLab.authStatus.value="Authenticated"
             say("Authenticated · ready for history")
-            alke?.ble?.publishHelioHistoryState(ready=true, syncing=false)
-            if (s.services.has(DeviceFeatures.ENDPOINT)) {
-                s.features = runCatching {
-                    DeviceFeatures.parseMessage(s.request(DeviceFeatures.ENDPOINT, DeviceFeatures.request, 5000) {
-                        it.firstOrNull()?.toInt() == DeviceFeatures.REPLY
-                    })
-                }.getOrNull()
+            alke?.ble?.publishHelioHistoryState(ready=true,syncing=false)
+            if(s.services.has(Endpoints.CONNECT)) {
+                runCatching { s.request(Endpoints.CONNECT,ConnectCodec.MTU_QUERY,5000) { it.size>=3 && it.u8(0)==2 } }
+                    .getOrNull()?.let { p -> val n=p.u8(1) or (p.u8(2) shl 8); if(n+3 in 23..247) link.payloadMtu=n }
             }
-            if (s.services.has(Endpoints.BATTERY)) {
-                runCatching {
-                    BatteryInfo.parseChannel(s.request(Endpoints.BATTERY, BatteryInfo.GET) {
-                        it.firstOrNull()?.toInt() == 4
-                    })
-                }.getOrNull()?.let { publishBattery(it.level) }
-            } else if (gatt.hasCharacteristic(StrapUuids.MAIN_SERVICE, StrapUuids.BATTERY)) {
-                runCatching { BatteryInfo.parse(gatt.read(StrapUuids.MAIN_SERVICE, StrapUuids.BATTERY)) }
-                    .getOrNull()?.let { publishBattery(it.level) }
+            // The Zepp channel is authoritative for battery; version query and retry mirror reference.
+            if(s.services.has(Endpoints.BATTERY)) {
+                runCatching { s.request(Endpoints.BATTERY,BatteryInfo.VERSION,5000) { it.isNotEmpty() && it.u8(0)==BatteryInfo.VERSION_REPLY } }
+                jobs += launch { s.messagesFor(Endpoints.BATTERY).collect { p -> BatteryInfo.parseChannel(p)?.let { publishBattery(it.level) } } }
             }
-            while (isActive && gatt.connected.value) {
+            suspend fun readBattery(): BatteryInfo? = runCatching {
+                if(s.services.has(Endpoints.BATTERY)) BatteryInfo.parseChannel(s.request(Endpoints.BATTERY,BatteryInfo.GET,5000) { it.isNotEmpty() && it.u8(0)==4 })
+                else if(gatt.hasCharacteristic(StrapUuids.MAIN_SERVICE,StrapUuids.BATTERY)) BatteryInfo.parse(gatt.read(StrapUuids.MAIN_SERVICE,StrapUuids.BATTERY))
+                else null
+            }.getOrNull()
+            val batt=readBattery() ?: run { delay(2000); readBattery() }
+            if(batt!=null) publishBattery(batt.level)
+            else if(HelioLab.batteryStatus.value=="Not read") HelioLab.batteryStatus.value="No valid battery response"
+            // Start the authenticated live stream, not merely a GATT notification subscription.
+            if(s.services.has(Endpoints.HEART_RATE)) {
+                jobs += launch(start=CoroutineStart.UNDISPATCHED) {
+                    s.messagesFor(Endpoints.HEART_RATE).collect { p -> LiveHeartRate.parsePush(p)?.let { acceptHr(it,channel=true) } }
+                }
+                jobs += launch {
+                    while(isActive && gatt.connected.value) {
+                        try {
+                            val opened=s.request(Endpoints.OPEN_APP,LiveHeartRate.OPEN,15000) { it.isNotEmpty() && it.u8(0)==5 }
+                            check(opened.size>=2 && opened.u8(1)==0) { "HR open refused" }
+                            s.request(Endpoints.HEART_RATE,LiveHeartRate.SUBSCRIBE,5000) { it.isNotEmpty() && it.u8(0)==4 }
+                            if(received==0L) HelioLab.hrStatus.value="Zepp HR subscribed · awaiting samples"
+                            while(isActive && gatt.connected.value) { delay(LiveHeartRate.KEEP_ALIVE_MS); s.send(Endpoints.OPEN_APP,LiveHeartRate.KEEP_ALIVE) }
+                        } catch(e:Exception) {
+                            if(!currentCoroutineContext().isActive) throw e
+                            HelioLab.hrStatus.value="Zepp HR start/keep-alive failed: "+e.javaClass.simpleName
+                            delay(15000)
+                        }
+                    }
+                }
+            } else if(gatt.hasCharacteristic(StrapUuids.HEART_RATE_SERVICE,StrapUuids.HR_CONTROL)) {
+                jobs += launch {
+                    while(isActive && gatt.connected.value) {
+                        try {
+                            gatt.write(StrapUuids.HEART_RATE_SERVICE,StrapUuids.HR_CONTROL,LiveHeartRate.LEGACY_START,withResponse=true)
+                            while(isActive && gatt.connected.value) { delay(LiveHeartRate.KEEP_ALIVE_MS); gatt.write(StrapUuids.HEART_RATE_SERVICE,StrapUuids.HR_CONTROL,LiveHeartRate.LEGACY_KEEP_ALIVE,withResponse=true) }
+                        } catch(e:Exception) {
+                            if(!currentCoroutineContext().isActive) throw e
+                            HelioLab.hrStatus.value="Legacy HR start failed: "+e.javaClass.simpleName
+                            delay(15000)
+                        }
+                    }
+                }
+            }
+            if(s.services.has(DeviceFeatures.ENDPOINT)) {
+                s.features=runCatching { DeviceFeatures.parseMessage(s.request(DeviceFeatures.ENDPOINT,DeviceFeatures.request,5000) { it.isNotEmpty() && it.u8(0)==DeviceFeatures.REPLY }) }.getOrNull()
+            }
+            while(isActive && gatt.connected.value) {
                 try {
-                    alke?.ble?.publishHelioHistoryState(ready=true, syncing=true)
-                    history(gatt, s)
-                } catch (e: CancellationException) { throw e }
-                  catch (e: Exception) { say("History incomplete: " + e.javaClass.simpleName); alke?.ble?.publishHelioHistoryState(ready=true, syncing=false, error="Helio history incomplete") }
-                if (!gatt.connected.value) break
+                    HelioLab.historyStatus.value="Syncing"
+                    alke?.ble?.publishHelioHistoryState(ready=true,syncing=true)
+                    history(gatt,s)
+                } catch(e:Exception) {
+                    if(!currentCoroutineContext().isActive) throw e
+                    HelioLab.historyStatus.value="Incomplete: "+e.javaClass.simpleName
+                    alke?.ble?.publishHelioHistoryState(ready=true,syncing=false,error="Helio history incomplete")
+                }
+                if(!gatt.connected.value) break
                 withTimeoutOrNull(300_000L) { request.receive() }
             }
         } finally {
-            hrCollector?.cancel()
+            jobs.forEach { it.cancel() }
             session?.stop()
             gatt.close()
             alke?.ble?.clearHelioLink()
+            HelioLab.hrStatus.value="Disconnected · no live HR"
+            HelioLab.batteryStatus.value="Disconnected"
         }
     }
 
@@ -228,7 +320,8 @@ class HelioNativeSource(
                 CloudSleepSettings.schedule(context, immediate = true)
                 CloudActivityScheduler.afterOffload(context)
             }
-            say(if (specs.isEmpty()) "History unavailable: no supported type advertised" else "History sync: $count records, $failures incomplete types")
+            HelioLab.historyStatus.value=if (specs.isEmpty()) "No supported history types" else "$count records · $failures incomplete types"
+            say("Authenticated · history pass finished")
         } finally {
             listeners.cancel()
             ctrl.close(); data.close()

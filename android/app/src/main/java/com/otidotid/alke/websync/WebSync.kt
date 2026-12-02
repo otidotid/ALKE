@@ -46,7 +46,7 @@ internal object WebSync {
     private var observed = false
     private val tokenPattern = Regex("[a-fA-F0-9]{64}")
     private val dayPattern = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
-    private const val COVERAGE_VERSION = 4
+    private const val COVERAGE_VERSION = 5
     private const val SENSOR_HISTORY_DAYS = 14
     private const val RR_READ_LIMIT = 250001
     private const val MAX_RECORD_BYTES = 12 * 1024
@@ -187,7 +187,7 @@ internal object WebSync {
     @Synchronized private fun observe(ctx: Context) {
         if (observed) return
         val app = ctx.applicationContext
-        WhoopDatabase.get(app).invalidationTracker.addObserver(object : InvalidationTracker.Observer("dailyMetric", "metricSeries", "sleepSession", "workout", "dismissedWorkout", "labMarker", "scoreInputProvenance") {
+        WhoopDatabase.get(app).invalidationTracker.addObserver(object : InvalidationTracker.Observer("dailyMetric", "metricSeries", "sleepSession", "workout", "dismissedWorkout", "labMarker", "scoreInputProvenance", "dismissedSleep") {
             override fun onInvalidated(tables: Set<String>) {
                 if (active) enqueue(app)
             }
@@ -243,6 +243,7 @@ internal object WebSync {
                 val state = read(ledger(ctx))
                 val batch = JSONArray()
                 val pending = mutableListOf<String>()
+                val seenSessions = HashSet<String>()
                 suspend fun flush() {
                     currentCoroutineContext().ensureActive()
                     if (batch.length() == 0) return
@@ -258,20 +259,28 @@ internal object WebSync {
                     while (batch.length() > 0) batch.remove(batch.length() - 1)
                 }
                 suspend fun queue(category: String, id: String, day: String, payload: JSONObject,
-                                  startMs: Long? = null, endMs: Long? = null) {
+                                  startMs: Long? = null, endMs: Long? = null,
+                                  deleted: Boolean = false, ownerHash: String? = null,
+                                  originalStart: Long? = null, originalEnd: Long? = null) {
                     currentCoroutineContext().ensureActive()
                     if (!dayPattern.matches(day)) return
                     val record = JSONObject().put("category", category).put("record_id", id).put("local_day", day)
-                        .put("deleted", 0).put("payload", payload)
+                        .put("deleted", if (deleted) 1 else 0).put("payload", payload)
                     if (startMs != null) record.put("start_ms", startMs)
                     if (endMs != null) record.put("end_ms", endMs)
                     require(record.toString().toByteArray(Charsets.UTF_8).size <= MAX_RECORD_BYTES)
                     val hash = fingerprint(record)
                     val prior = state.optJSONObject(id)
-                    if (prior != null && prior.optString("hash") == hash && prior.optBoolean("acked")) return
+                    if (prior != null && prior.optString("hash") == hash && prior.optBoolean("acked") &&
+                        (ownerHash == null || prior.optString("ownerHash") == ownerHash)) return
                     val rev = if (prior != null && prior.optString("hash") == hash) prior.getLong("revision")
                         else revision(prior?.optLong("revision") ?: 0, System.currentTimeMillis())
-                    state.put(id, JSONObject().put("hash", hash).put("revision", rev).put("acked", false))
+                    val entry = JSONObject().put("hash", hash).put("revision", rev).put("acked", false)
+                        .put("category", category).put("day", day).put("deleted", deleted)
+                    if (ownerHash != null) entry.put("ownerHash", ownerHash)
+                    if (originalStart != null) entry.put("originalStart", originalStart)
+                    if (originalEnd != null) entry.put("originalEnd", originalEnd)
+                    state.put(id, entry)
                     batch.put(record.put("revision", rev))
                     pending.add(id)
                     // 15 x 12 KiB stays below the Worker's 256 KiB envelope cap.
@@ -385,8 +394,11 @@ internal object WebSync {
                         }
                     }
                     // Match immutable detected onset; user-adjusted onset is exported separately.
-                    queue("sleep", "sleep:" + sleep.startTs, day, payload,
-                        sleep.effectiveStartTs * 1000L, sleep.endTs * 1000L)
+                    val id = "sleep:" + sleep.startTs
+                    if (!seenSessions.add(id)) continue
+                    queue("sleep", id, day, payload, sleep.effectiveStartTs * 1000L, sleep.endTs * 1000L,
+                        ownerHash = fingerprint(JSONObject().put("owner", sleep.deviceId)),
+                        originalStart = sleep.startTs, originalEnd = sleep.endTs)
                 }
                 // Use the same deduplication, exclusions and Health Connect reconciliation as Train.
                 val profile = ProfileStore.from(ctx)
@@ -417,8 +429,35 @@ internal object WebSync {
                             } else put("zonesOmitted", true)
                         }
                     }
-                    queue("workout", "workout:" + workout.startTs + ":" + sportKey, day, payload,
-                        workout.startTs * 1000L, workout.endTs * 1000L)
+                    val id = "workout:" + workout.startTs + ":" + sportKey
+                    if (!seenSessions.add(id)) continue
+                    queue("workout", id, day, payload, workout.startTs * 1000L, workout.endTs * 1000L,
+                        ownerHash = fingerprint(JSONObject().put("owner", workout.deviceId)),
+                        originalStart = workout.startTs, originalEnd = workout.endTs)
+                }
+                flush()
+                // Propagate only explicit, durable local dismissal markers. Never infer a deletion
+                // from absence: archives, window limits, changing source selection and restore can
+                // all legitimately hide records. Owner hashes are kept only in the local ledger.
+                val dismissed = HashSet<DismissalKey>()
+                for (marker in repository.dismissedSleepsUnion(active)) {
+                    dismissed.add(DismissalKey("sleep", fingerprint(JSONObject().put("owner", marker.deviceId)),
+                        marker.startTs, marker.endTs))
+                }
+                for (marker in repository.dismissedDetectedUnion(active)) {
+                    dismissed.add(DismissalKey("workout", fingerprint(JSONObject().put("owner", marker.deviceId)),
+                        marker.startTs, marker.endTs))
+                }
+                for (id in state.keys().asSequence().toList()) {
+                    val entry = state.optJSONObject(id) ?: continue
+                    if (!entry.has("ownerHash") || !entry.has("originalStart") || !entry.has("originalEnd")) continue
+                    val key = DismissalKey(entry.optString("category"), entry.optString("ownerHash"),
+                        entry.optLong("originalStart"), entry.optLong("originalEnd"))
+                    if (!shouldPropagateDismissal(key, dismissed, id in seenSessions)) continue
+                    // The same tombstone is retried after a lost response. A live record, if restored
+                    // by ALKE's undo/re-detection path, takes precedence and receives a newer revision.
+                    queue(key.category, id, entry.optString("day"), JSONObject(), deleted = true,
+                        ownerHash = key.ownerHash, originalStart = key.start, originalEnd = key.end)
                 }
                 flush()
                 // Bound each pass: refresh the current day and rotate one previous local day.
@@ -488,6 +527,10 @@ internal object WebSync {
             }
         }
     }
+    internal data class DismissalKey(val category: String, val ownerHash: String, val start: Long, val end: Long)
+    internal fun shouldPropagateDismissal(key: DismissalKey, explicit: Set<DismissalKey>, present: Boolean): Boolean =
+        !present && key.category in setOf("sleep", "workout") && key.ownerHash.isNotBlank() &&
+            key.start >= 0 && key.end > key.start && key in explicit
     private class SyncFailure(val http: Int) : Exception()
 }
 class WebSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {

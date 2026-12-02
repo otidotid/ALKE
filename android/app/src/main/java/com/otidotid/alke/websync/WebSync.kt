@@ -8,6 +8,9 @@ import androidx.room.InvalidationTracker
 import androidx.work.*
 import com.otidotid.alke.data.WhoopDatabase
 import com.otidotid.alke.data.WhoopRepository
+import com.otidotid.alke.analytics.FitnessAgePaceEngine
+import com.otidotid.alke.analytics.LabMarkerCategory
+import com.otidotid.alke.analytics.currentFitnessAgeMetabolicFactor
 import com.otidotid.alke.ui.ProfileStore
 import com.otidotid.alke.ui.readPresentedWorkoutHistory
 import java.io.File
@@ -43,7 +46,7 @@ internal object WebSync {
     private var observed = false
     private val tokenPattern = Regex("[a-fA-F0-9]{64}")
     private val dayPattern = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
-    private const val COVERAGE_VERSION = 3
+    private const val COVERAGE_VERSION = 4
     private const val SENSOR_HISTORY_DAYS = 14
     private const val RR_READ_LIMIT = 250001
     private const val MAX_RECORD_BYTES = 12 * 1024
@@ -184,7 +187,7 @@ internal object WebSync {
     @Synchronized private fun observe(ctx: Context) {
         if (observed) return
         val app = ctx.applicationContext
-        WhoopDatabase.get(app).invalidationTracker.addObserver(object : InvalidationTracker.Observer("dailyMetric", "metricSeries", "sleepSession", "workout", "dismissedWorkout") {
+        WhoopDatabase.get(app).invalidationTracker.addObserver(object : InvalidationTracker.Observer("dailyMetric", "metricSeries", "sleepSession", "workout", "dismissedWorkout", "labMarker", "scoreInputProvenance") {
             override fun onInvalidated(tables: Set<String>) {
                 if (active) enqueue(app)
             }
@@ -302,6 +305,57 @@ internal object WebSync {
                         // Separate records preserve the original score date and source semantics.
                         queue("fitness_age", "fitness_age:" + key + ":" + point.day, point.day,
                             JSONObject().put(field, point.value).put("metric", key))
+                    }
+                }
+                // Read score and paired factors together under the existing transaction. No score writes.
+                val scoreSnapshots = repository.withMetabolicCalculationTransaction {
+                    repository.metricSeriesComputedUnion(active, "fitness_age", "0000-01-01", today)
+                        .filter { it.value.isFinite() }
+                        .sortedBy { it.day }
+                        .map { score ->
+                            val trace = repository.scoreInputDetails(score.deviceId, score.day, "fitness_age")
+                            val fields = JSONObject()
+                            trace?.algorithmVersion?.let { fields.put("algorithmVersion", it) }
+                            for (key in listOf("fitness_factor_bmi", "fitness_factor_whtr",
+                                "fitness_factor_body_fat", "fitness_factor_metabolic_delta")) {
+                                val candidate = repository.metricSeries(score.deviceId, key, score.day, score.day)
+                                    .firstOrNull { it.deviceId == score.deviceId && it.day == score.day && it.key == key }
+                                val selected = if (key == "fitness_factor_metabolic_delta") {
+                                    val factorTrace = repository.scoreInputDetails(score.deviceId, score.day, key)
+                                    currentFitnessAgeMetabolicFactor(score.deviceId, score.day, trace, candidate, factorTrace)
+                                } else candidate
+                                fields.number(key, selected?.value)
+                            }
+                            score to fields
+                        }
+                }
+                val history = scoreSnapshots.map { FitnessAgePaceEngine.Point(it.first.day, it.first.value) }
+                for ((index, snapshot) in scoreSnapshots.withIndex()) {
+                    val (score, factors) = snapshot
+                    // Reuse the exact pace engine used by the ALKE card; no independent formula.
+                    val pace = FitnessAgePaceEngine.calculate(history.subList(
+                        maxOf(0, index + 1 - FitnessAgePaceEngine.MAX_POINTS), index + 1))
+                    val payload = JSONObject().put("metric", "fitness_factors")
+                        .put("factors", factors)
+                        .put("paceConfidence", pace.confidence.name)
+                        .put("sampleWeeks", pace.sampleWeeks)
+                        .put("weeksNeeded", pace.weeksNeeded)
+                    payload.number("paceOfAging", pace.pace)
+                    queue("fitness_age", "fitness_age:factors:" + score.day, score.day, payload)
+                }
+                // Match Lab Book's existing source/category selection. Exclude private notes,
+                // free-text reference ranges, qualitative descriptions and device identifiers.
+                for (category in LabMarkerCategory.entries) {
+                    for (marker in repository.labMarkersByCategory("my-whoop", category.raw)) {
+                        val value = marker.value?.takeIf { it.isFinite() } ?: continue
+                        if (marker.takenAt < 0 || marker.day > today) continue
+                        val key = fingerprint(JSONObject().put("id", marker.id))
+                        val payload = JSONObject().put("markerKey", marker.markerKey.take(160))
+                            .put("category", category.raw).put("value", value)
+                            .put("unit", marker.unit.take(64))
+                        marker.sampleCondition?.let { payload.put("sampleCondition", it.take(80)) }
+                        payload.number("hoursSinceMeal", marker.hoursSinceMeal)
+                        queue("lab_marker", "lab_marker:" + key, marker.day, payload, marker.takenAt * 1000L)
                     }
                 }
                 // The repository's existing merged history handles imported/computed precedence

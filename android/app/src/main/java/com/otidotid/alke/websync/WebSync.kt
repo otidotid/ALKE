@@ -12,6 +12,7 @@ import com.otidotid.alke.analytics.FitnessAgePaceEngine
 import com.otidotid.alke.analytics.LabMarkerCategory
 import com.otidotid.alke.analytics.currentFitnessAgeMetabolicFactor
 import com.otidotid.alke.ui.ProfileStore
+import com.otidotid.alke.ui.AlkeInsightsAi
 import com.otidotid.alke.ui.readPresentedWorkoutHistory
 import java.io.File
 import java.net.HttpURLConnection
@@ -366,6 +367,13 @@ internal object WebSync {
                         payload.number("hoursSinceMeal", marker.hoursSinceMeal)
                         queue("lab_marker", "lab_marker:" + key, marker.day, payload, marker.takenAt * 1000L)
                     }
+                }
+                // Read a previously generated summary only; never call the Coach Worker.
+                val insight = AlkeInsightsAi.cachedWebSummary(ctx)
+                if (insight != null && insight.day <= today) {
+                    queue("insight", "insight:cached:" + insight.day, insight.day,
+                        JSONObject().put("summary", insight.summary).put("cached", true)
+                            .put("evidenceDay", insight.day).put("isCloudAi", true))
                 }
                 // The repository's existing merged history handles imported/computed precedence
                 // and cloud sleep exclusions. Do not export raw competing sessions or device IDs.

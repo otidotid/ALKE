@@ -55,7 +55,7 @@ internal fun WebSyncScreen() {
                     color = Palette.textSecondary)
                 Text("Daily metrics, weekly scores, fitness factors, sleep, workout, numeric labs, cached AI Insights and recent HR/RR samples · read-only web dashboard", color = Palette.textSecondary)
                 if (status.enabled) {
-                    Button(onClick = { WebSync.enqueue(context); message = "Sync queued" }, enabled = !busy,
+                    Button(onClick = { WebSync.enqueue(context, manual = true); message = "Sync requested" }, enabled = !busy,
                         modifier = Modifier.fillMaxWidth()) { Text("Sync now") }
                     TextButton(onClick = {
                         scope.launch {

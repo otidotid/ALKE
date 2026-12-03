@@ -50,6 +50,8 @@ internal object WebSync {
     private const val COVERAGE_VERSION = 5
     private const val SENSOR_HISTORY_DAYS = 14
     private const val RR_READ_LIMIT = 250001
+    internal const val AUTO_MIN_INTERVAL_MS = 10 * 60 * 1000L
+    internal const val MANUAL_REQUEST = "manual-request"
     private const val MAX_RECORD_BYTES = 12 * 1024
     private val weeklyKeys = listOf("fitness_age", "fitness_age_confidence", "vo2max_est")
     private fun folder(ctx: Context) = File(ctx.noBackupFilesDir, "web-sync-v1").apply { mkdirs() }
@@ -164,12 +166,13 @@ internal object WebSync {
             require(!prior.has("origin") || prior.getString("origin") == origin) { "Changing server requires an explicit migration" }
             write(config(ctx), JSONObject().put("origin", origin).put("credential", seal(token))
                 .put("enabled", true).put("coverageVersion", COVERAGE_VERSION)
-                .put("lastSuccess", prior.optLong("lastSuccess")).put("message", "Connected"))
+                .put("lastSuccess", prior.optLong("lastSuccess"))
+                .put("sensorCursor", prior.optString("sensorCursor")).put("message", "Connected"))
         }
         active = true
         observe(ctx)
         schedule(ctx)
-        enqueue(ctx)
+        enqueue(ctx, manual = true)
     }
     suspend fun disable(ctx: Context) = withContext(Dispatchers.IO) {
         active = false
@@ -210,8 +213,10 @@ internal object WebSync {
             .setConstraints(constraints()).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
         WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, work)
     }
-    fun enqueue(ctx: Context) {
+    fun enqueue(ctx: Context, manual: Boolean = false) {
         val work = OneTimeWorkRequestBuilder<WebSyncWorker>().setConstraints(constraints())
+            .setInputData(workDataOf(MANUAL_REQUEST to manual))
+            .setInitialDelay(if (manual) 0L else 30L, TimeUnit.SECONDS)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
         WorkManager.getInstance(ctx).enqueueUniqueWork(IMMEDIATE, ExistingWorkPolicy.KEEP, work)
     }
@@ -222,7 +227,10 @@ internal object WebSync {
         if (value != null && value.toDouble().isFinite()) put(name, value)
     }
     // Shared mutex serializes periodic and manual jobs in the single application process.
-    suspend fun run(ctx: Context): ListenableWorker.Result = withContext(Dispatchers.IO) {
+    internal fun skipRecentAutomatic(manual: Boolean, lastSuccess: Long, now: Long): Boolean =
+        !manual && lastSuccess > 0L && now >= lastSuccess && now - lastSuccess < AUTO_MIN_INTERVAL_MS
+
+    suspend fun run(ctx: Context, manual: Boolean = false): ListenableWorker.Result = withContext(Dispatchers.IO) {
         mutex.withLock {
             val c = read(config(ctx))
             if (!c.optBoolean("enabled")) return@withLock ListenableWorker.Result.success()
@@ -232,6 +240,9 @@ internal object WebSync {
                 write(config(ctx), c)
                 active = false
                 return@withLock ListenableWorker.Result.failure()
+            }
+            if (skipRecentAutomatic(manual, c.optLong("lastSuccess"), System.currentTimeMillis())) {
+                return@withLock ListenableWorker.Result.success()
             }
             try {
                 val token = unseal(c.getJSONObject("credential"))
@@ -252,6 +263,7 @@ internal object WebSync {
                     write(ledger(ctx), state)
                     val envelope = JSONObject().put("schema_version", 1).put("source_id", "android-primary").put("records", batch)
                     val (http, response) = request(origin, token, envelope)
+                    currentCoroutineContext().ensureActive()
                     if (http != 200 || response == null || response.optString("status") != "ok" ||
                         response.optInt("submitted") != batch.length() || response.optString("revision_policy") != "strict-v1") throw SyncFailure(http)
                     pending.forEach { state.getJSONObject(it).put("acked", true) }
@@ -523,6 +535,7 @@ internal object WebSync {
                 c.put("sensorCursor", nextCursor.toString())
                 c.put("lastSuccess", System.currentTimeMillis()).put("message",
                     if (partial) "Partial sync: sensor read limit reached" else "Health metrics sync complete")
+                currentCoroutineContext().ensureActive()
                 write(config(ctx), c)
                 ListenableWorker.Result.success()
             } catch (e: CancellationException) { throw e }
@@ -542,5 +555,5 @@ internal object WebSync {
     private class SyncFailure(val http: Int) : Exception()
 }
 class WebSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result = WebSync.run(applicationContext)
+    override suspend fun doWork(): Result = WebSync.run(applicationContext, inputData.getBoolean(WebSync.MANUAL_REQUEST, false))
 }

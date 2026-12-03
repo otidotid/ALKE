@@ -1131,6 +1131,7 @@ fun AppRoot(
                                 MeSettingsPage.ACCOUNT -> ScreenScaffold(title = page.title) {
                                     GoogleAccountCard(accountOnly = true, onOpenBackup = { nav.navigate(Destination.BackupSync.route) })
                                 }
+                                MeSettingsPage.WEB_SYNC -> WebSyncScreen()
                                 MeSettingsPage.DOCK -> MeDockSettings(onBack = { nav.popBackStack() })
                                 MeSettingsPage.ALARMS -> SmartAlarmScreen(viewModel)
                                 else -> SettingsScreen(

@@ -255,7 +255,7 @@ class AlkeAlpha5ExperienceContractTest {
         assertTrue(health.contains("SkinTempSuiteSection("))
     }
 
-    @Test fun oneInsightModuleRetainsSevenConsolidatedSectionsAndJournalDeepLinks() {
+    @Test fun oneInsightModuleRetainsPremiumLogSectionsAndJournalDeepLinks() {
         val nav = source("src/main/java/com/otidotid/alke/ui/AppRoot.kt")
         assertTrue(nav.contains("composable(Destination.Intelligence.route) { InsightsScreen(viewModel,"))
         assertTrue(nav.contains("composable(Destination.InsightsHub.route) { InsightsScreen(viewModel,"))
@@ -267,8 +267,7 @@ class AlkeAlpha5ExperienceContractTest {
             """PremiumJournalTile\("Journal"""",
             """PremiumJournalTile\("Mood"""",
             """PremiumJournalTile\("Caffeine"""",
-            """Text\("Personal Analytics"""",
-            """PremiumLink\("Metric Relationships"""",
+            """PremiumJournalTile\("Calories"""",
             """item\s*\{\s*ConsolidatedInsightAiSummary\s*\(""",
         )
         val positions = sections.map { pattern ->
@@ -277,6 +276,33 @@ class AlkeAlpha5ExperienceContractTest {
         assertTrue("Unified Insight sections missing or out of order: $positions",
             positions.zipWithNext().all { (a, b) -> a >= 0 && b > a })
         assertFalse(ui.contains("InsightsHubEmbeddedSection(hubState)"))
+        // v680 owner-approved: hide the old analytics surfaces, not their evidence.
+        val screen = ui.substringAfter("fun InsightsScreen(").substringBefore("private fun ConsolidatedInsightSignals(")
+        assertFalse(screen.contains("Text(\"Personal Analytics\""))
+        assertFalse(screen.contains("PremiumLink(\"Metric Relationships\""))
+        assertFalse(screen.contains("PremiumLink(\"Personal Experiment\""))
+        assertFalse(screen.contains("RelationshipsSection(relationships)"))
+        assertFalse(screen.contains("PremiumLink(\"Skin Temperature details\""))
+        assertTrue(screen.contains("item { InsightSkinTemperatureDetails(vm) }"))
+        assertTrue(screen.contains("val relationships = remember(model) { computeRelationships(model) }"))
+        assertTrue(screen.contains("relationships = relationshipsEvidence"))
+        assertTrue(screen.contains("moodEvidence = moodInsightsEvidence(days, moodSeries)"))
+        assertTrue(screen.contains("dailyCaffeineEvidence(ctx, dailyCaffeineLogs)"))
+        assertTrue(screen.contains("caffeineEvidence = caffeineEvidence"))
+        assertTrue(screen.contains("experimentEvidence = experimentEvidence"))
+        assertTrue(screen.contains("pendingJournalDay"))
+        val mood = source("src/main/java/com/otidotid/alke/ui/MindSection.kt")
+        val moodCard = mood.substringAfter("fun MindSection(").substringBefore("// MARK: - Pieces")
+        assertFalse(moodCard.contains("MindCorrelationRow("))
+        assertTrue(moodCard.contains("store.setMood(todayKey, face.value)"))
+        assertTrue(mood.contains("fun moodInsightsEvidence("))
+        val caffeine = source("src/main/java/com/otidotid/alke/ui/CaffeineLog.kt")
+        val caffeineCard = caffeine.substringAfter("fun CaffeineLogCard(").substringBefore("private fun CaffeineActiveHint(")
+        assertTrue(caffeineCard.contains("android.app.TimePickerDialog("))
+        assertTrue(caffeineCard.contains("saveDailyCaffeineLog("))
+        assertFalse(caffeineCard.contains("CaffeineActiveHint("))
+        assertFalse(caffeineCard.contains("addCaffeineIntake("))
+        assertTrue(caffeine.contains("caffeine dose mg unknown"))
         val ai = source("src/main/java/com/otidotid/alke/ui/AlkeInsightsAi.kt")
         for (signal in listOf("journalEntries", "moodEvidence", "caffeineEvidence",
                 "experimentEvidence", "relationships", "patternEvidence")) {
@@ -335,9 +361,10 @@ class AlkeAlpha5ExperienceContractTest {
     @Test fun insightDisclosureCardsUseOnlyScaffoldSpacing() {
         val ui = source("src/main/java/com/otidotid/alke/ui/InsightsScreen.kt")
         val disclosures = ui.substringAfter("} // Journal disclosure")
-            .substringBefore("Text(\"Personal Analytics\"")
+            .substringBefore("item { ConsolidatedInsightAiSummary(")
         assertTrue(disclosures.contains("if (moodExpanded)"))
         assertTrue(disclosures.contains("if (caffeineExpanded)"))
+        assertTrue(disclosures.contains("if (caloriesExpanded)"))
         assertFalse("Collapsed disclosures must not leave spacer items",
             disclosures.contains("Spacer("))
         val between = ui.substringAfter("LazyScreenScaffold(")

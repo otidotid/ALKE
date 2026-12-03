@@ -197,11 +197,8 @@ fun InsightsScreen(vm: AppViewModel, onHydration: () -> Unit = {}, onCoach: () -
     val day by vm.today.collectAsStateWithLifecycle()
     var journalExpanded by rememberSaveable { mutableStateOf(true) }
     var moodExpanded by rememberSaveable { mutableStateOf(false) }
-    var relationshipsExpanded by rememberSaveable { mutableStateOf(false) }
-    var skinExpanded by rememberSaveable { mutableStateOf(false) }
     var caffeineExpanded by rememberSaveable { mutableStateOf(false) }
     var caloriesExpanded by rememberSaveable { mutableStateOf(false) }
-    var experimentExpanded by rememberSaveable { mutableStateOf(false) }
     var insightEvidenceRevision by remember { mutableStateOf(0) }
 
     // Journal answers (all history): imported "my-whoop" rows UNIONED with native "alke-journal"
@@ -365,16 +362,13 @@ fun InsightsScreen(vm: AppViewModel, onHydration: () -> Unit = {}, onCoach: () -
         value = runCatching { com.otidotid.alke.data.MoodStore(vm.repo).moodSeries() }
             .getOrDefault(emptyList())
     }
-    val caffeineEvidence = remember(ctx, insightEvidenceRevision) {
-        loadCaffeineIntakes(ctx).take(16).map { intake ->
-            val localTime = java.time.Instant.ofEpochSecond(intake.atEpochSec)
-                .atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()
-            "Logged ${localTime}: " +
-                (intake.mg?.let { String.format(Locale.US, "%.0f mg", it) }
-                    ?: "amount not entered")
-        }
+    val dailyCaffeineLogs = remember(ctx, insightEvidenceRevision, currentDayKey) {
+        loadDailyCaffeineLogs(ctx)
     }
-val expCandidates = experimentCandidates(
+    val caffeineEvidence = remember(ctx, insightEvidenceRevision, currentDayKey, dailyCaffeineLogs) {
+        dailyCaffeineEvidence(ctx, dailyCaffeineLogs)
+    }
+    val expCandidates = experimentCandidates(
         behaviours, importedQuestions,
         catalogItems.filter { it.hidden }.map { it.canonical }, experimentBehaviour)
     val expOutcome = Outcome.entries.firstOrNull {
@@ -388,10 +382,10 @@ val expCandidates = experimentCandidates(
             resolvedExpBehaviour, experimentDurationDays, experimentBaselineDays)
     }
     val experimentEvidence = buildList {
+        // Retain real historical observations only; do not advertise the removed UI.
         val exp = expSnapshot
         if (exp == null) {
-            if (experimentStartedDay.isBlank()) add("Experiment not started")
-            else add("Experiment awaiting baseline and intervention observations")
+            if (experimentStartedDay.isNotBlank()) add("Historical experiment awaiting paired observations")
         } else {
             add("Testing ${exp.behavior} against ${exp.outcome.outcomeName}, " +
                 "day ${exp.daysElapsed} of ${exp.durationDays}")
@@ -418,7 +412,8 @@ val expCandidates = experimentCandidates(
         String.format(Locale.US,
             "%s: Pearson r=%+.2f, n=%d paired days, %s",
             relation.title, relation.r, relation.n,
-            if (relation.significant) "passes internal threshold" else "not statistically significant")
+            if (relation.significant) "passes internal threshold" else "not statistically significant") +
+            if (relation.id in setOf("hrv-rec", "sleep-rec", "rhr-rec")) "; overlaps score inputs; not independent evidence" else ""
     }
     // Load independently of disclosure so closed tiles still contribute to Insight Summary.
     val foodRepo = remember(ctx) { FoodIntakeRepository.get(ctx) }
@@ -494,15 +489,10 @@ val expCandidates = experimentCandidates(
         fullBleedBackground = screenBackdropFullBleed(showDayCycleBackground, skyBehindCards),
     ) {
 
-                // 2. Your Signals — current readings; unavailable metrics stay unavailable.
+        // Your Signals: temperature and baseline in the signal card; clock and other
+        // nightly observations retain their own existing cards, without a disclosure.
         item { ConsolidatedInsightSignals(insightDay) }
-        item {
-            AlkePanel(Modifier.fillMaxWidth()) {
-                PremiumLink("Skin Temperature details", if(skinExpanded) "Collapse" else "Nightly signals, cycle awareness and illness heads-up",
-                    { skinExpanded = !skinExpanded })
-            }
-        }
-        if(skinExpanded) item { InsightSkinTemperatureDetails(vm) }
+        item { InsightSkinTemperatureDetails(vm) }
 
         // 3. Log Journal — a premium collapsible disclosure. Existing history,
         //    custom-question editor, numeric entries and all callbacks stay intact.
@@ -515,19 +505,8 @@ val expCandidates = experimentCandidates(
                 }
                 val mood = moodSeries.lastOrNull { it.first == currentDayKey }?.second
                 val moodText = when(mood) { 1.0 -> "Awful"; 2.0 -> "Low"; 3.0 -> "Okay"; 4.0 -> "Good"; 5.0 -> "Great"; else -> "Not logged" }
-                val caffeineToday = remember(ctx, insightEvidenceRevision, currentDayKey) {
-                    val zone = java.time.ZoneId.systemDefault()
-                    val date = java.time.LocalDate.now(zone)
-                    loadCaffeineIntakes(ctx).filter {
-                        java.time.Instant.ofEpochSecond(it.atEpochSec).atZone(zone).toLocalDate() == date
-                    }
-                }
-                val mg = caffeineToday.mapNotNull { it.mg }
-                val caffeineText = when {
-                    caffeineToday.isEmpty() -> "Not logged"
-                    mg.size != caffeineToday.size -> "${caffeineToday.size} logged"
-                    else -> String.format(Locale.US, "%.0f mg",mg.sum())
-                }
+                val caffeineToday = dailyCaffeineLogs.firstOrNull { it.day == currentDayKey }
+                val caffeineText = caffeineToday?.let { "${it.volumeMl} ml" } ?: "Not logged"
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
                     // Preserve the existing three-across tile width; the fourth tile is reached by gesture.
                     val tileWidth = ((maxWidth - 16.dp) / 3).coerceAtLeast(88.dp)
@@ -641,81 +620,8 @@ val expCandidates = experimentCandidates(
             }
         }
 
-        // 6. Personal Experiment — the same local n-of-1 engine and history.
-        item {
-            AlkePanel(Modifier.fillMaxWidth()) {
-                Text("Personal Analytics", style = AlkeType.headline, color = Palette.textPrimary)
-                PremiumLink("Personal Experiment", "Test a personal hypothesis", { experimentExpanded = !experimentExpanded; relationshipsExpanded=false })
-                PremiumLink("Metric Relationships", "Pearson r and recorded patterns", { relationshipsExpanded = !relationshipsExpanded; experimentExpanded=false })
-            }
-        }
-        if (experimentExpanded) {
-        item {
-        run {
-            // Candidates are gated to behaviours the user actually has data for, 
-            // logged journal questions ∪ imported wording, minus hidden, NOT the
-            // starter catalog (triage fix a/b). Empty → real empty-state guard.
-            // Hidden canonicals come from the v2 catalog now (#322), same triage-fix semantics.
-            val candidates = expCandidates
-            val resolvedBehaviour = resolvedExpBehaviour
-            val snapshot = expSnapshot
-
-            ExperimentSection(
-                snapshot = snapshot,
-                candidates = candidates,
-                resolvedBehaviour = resolvedBehaviour,
-                outcome = expOutcome,
-                length = ExperimentLength.fromDays(experimentDurationDays),
-                onBehaviour = {
-                    experimentBehaviour = it
-                    saveExperimentString(ctx, EXP_BEHAVIOUR, it)
-                },
-                onOutcome = {
-                    experimentOutcomeName = it.outcomeName
-                    saveExperimentString(ctx, EXP_OUTCOME, it.outcomeName)
-                },
-                onLength = {
-                    experimentDurationDays = it.days
-                    saveExperimentInt(ctx, EXP_DURATION, it.days)
-                },
-                onStart = {
-                    val behaviour = resolvedBehaviour
-                    if (behaviour != null) {
-                        experimentBehaviour = behaviour
-                        saveExperimentString(ctx, EXP_BEHAVIOUR, behaviour)
-                        experimentBaselineDays = experimentDurationDays
-                        saveExperimentInt(ctx, EXP_BASELINE, experimentDurationDays)
-                        val today = journalDayKey(0L)
-                        experimentStartedDay = today
-                        saveExperimentString(ctx, EXP_STARTED, today)
-                    }
-                },
-                onEnd = {
-                    experimentStartedDay = ""
-                    saveExperimentString(ctx, EXP_STARTED, "")
-                },
-                onMark = { answeredYes ->
-                    val behaviour = snapshot?.behavior
-                    if (behaviour != null) {
-                        scope.launch {
-                            vm.repo.upsertJournal(
-                                listOf(JournalEntry(JOURNAL_DEVICE_ID, journalDayKey(0L), behaviour, answeredYes)),
-                            )
-                            journalSeq++       // refresh behaviours map (logged-today, compliance)
-                            experimentSeq++    // refresh the snapshot
-                        }
-                    }
-                },
-            )
-        }
-        }
-        } // Personal Experiment disclosure
-
-        // 7. Pearson r — Metric Relationship. All prior behaviour, activity
-        //    cost, lag-aware What Moves You and dose-response evidence is now
-        //    nested under this analysis area, not a second Insight module.
-        if (relationshipsExpanded) { item { RelationshipsSection(relationships) } }
-
+        // Experiment history, Pearson-r and behaviour evidence remain internal.
+        // Do not render statistical or experiment UI; evidence is constructed above.
         // One final interpretation AFTER the underlying journal, mood, caffeine,
         // experiment and correlation evidence. No duplicate daily score hero.
         item { ConsolidatedInsightAiSummary(aiSummary, onRetry = { insightAiRetry++ }, onCoach = onCoach) }
@@ -764,7 +670,10 @@ private fun ConsolidatedInsightSignals(day: DailyMetric?) {
             Triple("Resting HR", "RECORDED", day?.restingHr?.takeIf { it > 0 }?.let { "$it bpm" }),
             Triple("Sleep performance", "CALCULATED", day?.let { com.otidotid.alke.analytics.RestScorer.restFromDaily(it) }?.takeIf { it.isFinite() }?.let {
                 String.format(Locale.US, "%.0f%%", it) }),
-            Triple("Skin Temperature", "RECORDED", skin?.let { String.format(Locale.US, "%.1f C", it) }),
+            Triple("Skin Temperature", "RECORDED", skin?.let { String.format(Locale.US, "%.1f °C", it) }),
+            Triple("Skin Temperature vs baseline", "CALCULATED",
+                day?.skinTempDevC?.takeIf { it.isFinite() && !com.otidotid.alke.analytics.VitalBands.isAbsoluteSkinTemp(it) }
+                    ?.let { String.format(Locale.US, "%+.1f °C", it) }),
         )
         // IMPORTANT: AlkeCard's content is a Box, not a Column.
         // Direct siblings overlap. Nest all signals inside one vertical Column.

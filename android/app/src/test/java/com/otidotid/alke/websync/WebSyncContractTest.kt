@@ -5,6 +5,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WebSyncContractTest {
+    @Test fun automaticScanCooldownDoesNotBlockManualOrFirstSync() {
+        val last = 1000000L
+        assertTrue(WebSync.skipRecentAutomatic(false, last, last + 1000L))
+        assertTrue(!WebSync.skipRecentAutomatic(true, last, last + 1000L))
+        assertTrue(!WebSync.skipRecentAutomatic(false, 0L, last))
+        assertTrue(!WebSync.skipRecentAutomatic(false, last, last - 1L))
+        assertTrue(!WebSync.skipRecentAutomatic(false, last, last + WebSync.AUTO_MIN_INTERVAL_MS))
+    }
+
     @Test fun archiveAbsenceIsNotDeletion() {
         val row = WebSync.DismissalKey("sleep", "owner-a", 100L, 200L)
         assertTrue(!WebSync.shouldPropagateDismissal(row, emptySet(), false))

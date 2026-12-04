@@ -10,15 +10,15 @@ import java.util.Locale
  * V3 evidence layer, not a validated combined age model.
  * Recorded duration is not measured intensity. Missing sessions are unknown.
  * WHO 2020: 150–300 moderate or 75–150 vigorous min/week, strength >=2 days.
- * BJSM 2026 (doi:10.1136/bjsports-2025-110503) and BJSM 2022
- * (doi:10.1136/bjsports-2021-105061): nonlinear training associations.
+ * BJSM 2022 (doi:10.1136/bjsports-2021-105061 and
+ * doi:10.1136/bjsports-2022-105519): nonlinear training associations.
  * Saturation below is a guidance policy, not a mortality or age coefficient.
  */
 internal object FitnessAgeV3Evidence {
     private val strengthNames = setOf("strength", "strength training", "weightlifting",
         "weight lifting", "powerlifting", "resistance training", "bodyweight training", "calisthenics")
     private val runningNames = setOf("run", "running", "outdoor running", "indoor running",
-        "treadmill", "treadmill running", "trail running", "track running", "jogging")
+        "treadmill", "treadmill run", "treadmill running", "trail running", "track running", "jogging")
     private val aerobicNames = runningNames + setOf("cycling", "biking", "bike", "swimming",
         "rowing", "elliptical", "walking", "hiking", "stationary bike")
     private fun label(row: WorkoutRow) = row.sport.trim().lowercase(Locale.ROOT)

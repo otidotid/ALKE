@@ -2957,7 +2957,7 @@ object IntelligenceEngine {
         val provenance = weeklyScoreProvenance(
             labs, rows, computedId, gateDays, profile, paceApplied = paceApplied,
         )
-        val publication = FitnessAgeV2WeeklyCandidate.publication(rows, provenance, saturday, candidate)
+        val publication = FitnessAgeV2WeeklyCandidate.publicationOrHold(rows, provenance, saturday, candidate)
         repo.upsertMetricSeriesWithProvenance(publication.first, publication.second)
     }
 

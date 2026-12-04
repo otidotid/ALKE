@@ -2945,7 +2945,7 @@ object IntelligenceEngine {
         importedDeviceId: String,
         computedId: String,
         saturday: String,
-    ) {
+    ): Boolean {
         val (rows, paceApplied) = applyWorkoutPaceVo2(
             repo, baseline, gateDays, profile, importedDeviceId, saturday,
         )
@@ -2957,8 +2957,12 @@ object IntelligenceEngine {
         val provenance = weeklyScoreProvenance(
             labs, rows, computedId, gateDays, profile, paceApplied = paceApplied,
         )
-        val publication = FitnessAgeV2WeeklyCandidate.publication(rows, provenance, saturday, candidate)
-        repo.upsertMetricSeriesWithProvenance(publication.first, publication.second)
+        val publication = FitnessAgeV2WeeklyCandidate.publicationOrHold(rows, provenance, saturday, candidate)
+        if (publication.first.isNotEmpty()) {
+            repo.upsertMetricSeriesWithProvenance(publication.first, publication.second)
+        }
+        return publication.second.any { it.day == saturday && it.key == "fitness_age" &&
+            it.algorithmVersion == FitnessAgeV2Candidate.VERSION }
     }
 
     /**
@@ -3155,7 +3159,12 @@ object IntelligenceEngine {
         val capturedLabs = HashMap<String, WeeklyLabInputs>()
         val rows = weeklyHistoricalRows(repo,
             sourceHistory, profile, computedId, newestDay, existing, capturedLabs,
-        )
+        ).filterNot {
+            // Backfill may supply independent VO2/Vitality evidence but cannot
+            // invent a V1 headline for a week whose V2 publication was held.
+            it.key == "fitness_age" || it.key == "fitness_age_confidence" ||
+                it.key.startsWith("fitness_factor_")
+        }
         if (rows.isEmpty()) {
             diag("weekly backfill: no eligible missing historical points")
             return
@@ -3336,8 +3345,7 @@ object IntelligenceEngine {
             publishCurrentFitnessAge(
                 repo, labs, originalRows, gate7, profile, importedDeviceId, computedId, weeklyDay,
             )
-        }
-        originalRows.isNotEmpty() && newestDay == weeklyDay
+        } else false
     }
 
     /**

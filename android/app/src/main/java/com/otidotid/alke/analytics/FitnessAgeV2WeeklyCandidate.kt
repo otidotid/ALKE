@@ -34,9 +34,13 @@ internal object FitnessAgeV2WeeklyCandidate {
         val anchor = runCatching { LocalDate.parse(saturday) }.getOrNull() ?: return null
         if (anchor.dayOfWeek != java.time.DayOfWeek.SATURDAY) return null
         val from = FitnessAgeV2Research.window(anchor).from.toString()
-        val daily = (repo.daysMerged(importedDeviceId) + freshDaily)
-            .filter { it.day in from..saturday }.associateBy { it.day }.values.toList()
-        val historical = repo.metricSeriesComputedUnion(importedDeviceId, "vo2max_est", from, saturday)
+        val daily = repo.fitnessAgeDailyHistory(importedDeviceId, from, saturday, freshDaily)
+            // Saturday's step counter is not a completed daily exposure.
+            .map { if (it.day == saturday) it.copy(steps = null) else it }
+        val historical = repo.metricSeriesComputedUnion(importedDeviceId, "vo2max_est", from, saturday) +
+            repo.fitnessAgeLegacyIds(importedDeviceId).flatMap {
+                repo.metricSeries(it, "vo2max_est", from, saturday)
+            }
         // The current computed point is supplied by the existing publication path.
         // Older points must have a matching estimator trace; never interpret an
         // arbitrary imported or unversioned number as measured CPET.
@@ -55,8 +59,48 @@ internal object FitnessAgeV2WeeklyCandidate {
             else emptyList()
         val strength = strengthGuidelineMet ?:
             FitnessAgeV2Evidence.strengthGuidelineEvidence(workouts, anchor, zone)
-        return compare(saturday, age, sex, daily, vo2, currentVo2,
-            aerobicGuidelineMet, strength, metabolic)
+        val evidence = FitnessAgeV2Evidence.daily(daily, anchor)
+        // Do not replace a longitudinal headline with a cardio-only estimate.
+        if (evidence.sleepDays < 28 || evidence.hrvDays < 28) return null
+        val candidate = compare(saturday, age, sex, daily, vo2.distinctBy { it.day }, currentVo2,
+            aerobicGuidelineMet, strength, metabolic) ?: return null
+        val previous = repo.metricSeriesComputedUnion(importedDeviceId, "fitness_age", from, saturday)
+            .maxByOrNull { it.day }
+        val previousTrace = previous?.let { repo.scoreInputDetails(it.deviceId, it.day, it.key) }
+        return candidate.takeIf { retainsMeasuredFactors(previousTrace, it) }
+    }
+
+    /** A lost factor is unknown, not evidence of either ageing or improvement. */
+    internal fun retainsMeasuredFactors(
+        previous: ScoreInputProvenanceRow?, candidate: FitnessAgeV2Candidate.Result,
+    ): Boolean {
+        if (previous?.algorithmVersion?.startsWith("fitness-age-v2-") != true) return true
+        val recorded = previous.observedInputs.orEmpty()
+            .substringAfter("product adjustments=", "").substringBefore(";")
+        val known = Regex("(sleep_policy|hrv_policy|steps_policy|strength_policy|metabolic_policy)=")
+            .findAll(recorded).map { it.groupValues[1] }.toSet()
+        return candidate.adjustments.map { it.key }.toSet().containsAll(known)
+    }
+
+    /** Fail closed on insufficient evidence: keep prior headline and its factors.
+     *  Independent VO2 observations still publish, so cold-start can accumulate coverage.
+     */
+    internal fun publicationOrHold(
+        rows: List<MetricSeriesRow>,
+        provenance: List<ScoreInputProvenanceRow>,
+        saturday: String,
+        result: FitnessAgeV2Candidate.Result?,
+    ): Pair<List<MetricSeriesRow>, List<ScoreInputProvenanceRow>> {
+        val output = publication(rows, provenance, saturday, result)
+        val publishedV2 = output.second.any {
+            it.day == saturday && it.key == "fitness_age" &&
+                it.algorithmVersion == FitnessAgeV2Candidate.VERSION
+        }
+        if (result != null && publishedV2) return output
+        fun held(day: String, key: String) = day == saturday &&
+            (key == "fitness_age" || key == "fitness_age_confidence" || key.startsWith("fitness_factor_"))
+        return rows.filterNot { held(it.day, it.key) } to
+            provenance.filterNot { held(it.day, it.key) }
     }
 
     internal fun hasKnownEstimator(row: MetricSeriesRow, trace: ScoreInputProvenanceRow?): Boolean {

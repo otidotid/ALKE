@@ -2191,6 +2191,7 @@ internal fun AlkeMeGroupExperience(
                 MeGroup.DATA -> {
                     MeNavigationRow("Data Sources", "Health Connect and file imports", Icons.Filled.Storage) { onNavigate(Destination.DataSources) }
                     MeNavigationRow("Backup & Restore", "Google Drive or local folder", Icons.Filled.CloudSync) { onNavigate(Destination.BackupSync) }
+                    MeNavigationRow("Web Sync", "Private health analytics", Icons.Filled.CloudSync) { onDetail(MeSettingsPage.WEB_SYNC) }
                     MeNavigationRow("Fused Record", "Review merged records", Icons.Filled.Insights) { onNavigate(Destination.FusedRecord) }
                     MeNavigationRow("Data Provenance", "How readings are sourced", AlkeIcons.Pulse) { onDetail(MeSettingsPage.PROVENANCE) }
                     MeNavigationRow("Self-hosted Sync", "Optional server export", Icons.Filled.Storage) { onNavigate(Destination.SelfHostedPush) }

@@ -205,14 +205,14 @@ fun JournalLogCard(
     var editing by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<JournalCatalogItem?>(null) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
+    AlkeCard {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // Header: title/overline on the left, the Tomorrow/Today/Yesterday toggle (or Edit/Done) on the right.
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Overline("Log")
                 Text(
                     uiString(R.string.l10n_journal_log_journal_57d7f743),
-                    style = AlkeType.title2,
+                    style = AlkeType.headline,
                     color = Palette.textPrimary,
                     maxLines = 1,
                     softWrap = false,
@@ -247,29 +247,23 @@ fun JournalLogCard(
                 }
             }
         }
-        AlkeCard {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     when {
-                        editing ->
-                            "Rename, regroup, or remove an item to tidy your list. Renaming keeps the " +
-                                "original question behind the scenes, so a WHOOP import still lines up. " +
-                                "Custom items are deleted; built-in ones are hidden and can be restored below."
-                        dayOffset == -1L ->
-                            "Logging ahead for tomorrow: today's activities inform tomorrow's " +
-                                "recovery, just as yesterday's are reflected in today's. Tomorrow's " +
-                                "answers line up with tomorrow's morning."
-                        else ->
-                            "Answers are about the night and day leading into this morning, the " +
-                                "same attribution a WHOOP export uses, so logged and imported days " +
-                                "line up."
+                        editing -> "Edit questions and categories. Existing answers are preserved."
+                        dayOffset == -1L -> "Log today's habits for tomorrow's recovery."
+                        else -> "Log habits leading into the selected morning."
                     },
                     style = AlkeType.footnote,
                     color = Palette.textTertiary,
                 )
                 // Grouped, collapsible blocks in the fixed display order. Empty groups hide outside edit.
                 JournalGroup.displayOrder.forEach { group ->
-                    val groupItems = items.filter { it.group == group }
+                    val groupItems = items.filter {
+                        val effectiveGroup = if (it.group == JournalGroup.Supplements &&
+                            normJournalKey(it.display) == normJournalKey("Did you work late?")) JournalGroup.Lifestyle else it.group
+                        effectiveGroup == group
+                    }
                         .sortedWith(compareBy({ it.sortIndex }, { it.display }))
                     if (groupItems.isNotEmpty() || editing) {
                         JournalGroupBlock(
@@ -289,10 +283,12 @@ fun JournalLogCard(
                         )
                     }
                 }
-                JournalDivider()
-                JournalAddRow(onAddCustom = onAddCustom)
-            }
+                if (editing) {
+                    JournalDivider()
+                    JournalAddRow(onAddCustom = onAddCustom)
+                }
         }
+    }
     }
 
     renaming?.let { item ->
@@ -341,7 +337,7 @@ private fun JournalGroupBlock(
                 ) {
                     Text(
                         item.display,   // display = rename ?? canonical; data, not a UI literal
-                        style = AlkeType.body,
+                        style = AlkeType.subhead,
                         color = if (item.hidden) Palette.textTertiary else Palette.textPrimary,
                         modifier = Modifier.weight(1f),
                     )
@@ -361,12 +357,21 @@ private fun JournalGroupBlock(
                             onClear = { onClear(item.canonical) },
                         )
                         else -> {
-                            JournalChip("Yes", selected = answers[item.canonical] == true) {
-                                if (answers[item.canonical] == true) onClear(item.canonical) else onAnswer(item.canonical, true)
-                            }
-                            Spacer(Modifier.width(6.dp))
-                            JournalChip("No", selected = answers[item.canonical] == false) {
-                                if (answers[item.canonical] == false) onClear(item.canonical) else onAnswer(item.canonical, false)
+                            val shape = RoundedCornerShape(12.dp)
+                            Row(modifier = Modifier.clip(shape).background(Palette.surfaceInset)
+                                .border(1.dp, Palette.hairline, shape)) {
+                                listOf(true, false).forEach { yes ->
+                                    val selected = answers[item.canonical] == yes
+                                    Box(modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) Palette.accent else Palette.surfaceInset)
+                                        .clickable {
+                                            if (selected) onClear(item.canonical) else onAnswer(item.canonical, yes)
+                                        }.padding(horizontal = 13.dp, vertical = 13.dp),
+                                        contentAlignment = Alignment.Center) {
+                                        Text(if (yes) "Yes" else "No", style = AlkeType.caption,
+                                            color = if (selected) Palette.surfaceBase else Palette.textSecondary)
+                                    }
+                                }
                             }
                         }
                     }

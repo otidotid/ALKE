@@ -75,14 +75,12 @@ private const val MIND_FOOTNOTE =
  */
 @Composable
 fun MindSection(vm: AppViewModel, onChanged: () -> Unit = {}) {
-    val days by vm.recentDays.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val store = remember { MoodStore(vm.repo) }
 
     var moodSeries by remember { mutableStateOf<List<Pair<String, Double>>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
     var moodSeq by remember { mutableStateOf(0) }
-    var editing by remember { mutableStateOf(false) }
 
     val todayKey = remember { MoodStore.todayKey() }
     LaunchedEffect(moodSeq) {
@@ -91,104 +89,32 @@ fun MindSection(vm: AppViewModel, onChanged: () -> Unit = {}) {
     }
     val todayMood = moodSeries.lastOrNull { it.first == todayKey }?.second
 
-    // One row per day by the storage PK, so size == distinct check-in days.
-    val checkInDays = moodSeries.size
-    val lines = remember(days, moodSeries) {
-        if (moodSeries.size >= MIND_GATE_DAYS) buildMindCorrelations(days, moodSeries)
-        else emptyList()
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
-        SectionHeader("Mood Check-In", overline = "How you feel and how metrics move")
-
-        AlkeCard {
-            Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
-                if (!loaded) {
-                    Text(
-                        uiString(R.string.l10n_mind_section_reading_your_check_ins_71a100a9),
-                        style = AlkeType.subhead,
-                        color = Palette.textTertiary,
-                    )
-                } else if (todayMood == null || editing) {
-                    // --- Open check-in: the 5-face scale -----------------------
-                    Text(
-                        uiString(R.string.l10n_mind_section_how_are_you_feeling_today_5667deff),
-                        style = AlkeType.headline,
-                        color = Palette.textPrimary,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        MOOD_FACES.forEach { face ->
-                            MoodFaceButton(
-                                face = face,
-                                selected = todayMood == face.value,
-                                onClick = {
-                                    editing = false
-                                    scope.launch {
-                                        store.setMood(todayKey, face.value)
-                                        moodSeq++
-                                        onChanged()
-                                    }
-                                },
-                            )
-                        }
-                    }
-                    Text(
-                        uiString(R.string.l10n_mind_section_one_check_in_per_day_picking_b103f22e),
-                        style = AlkeType.footnote,
-                        color = Palette.textTertiary,
-                    )
-                } else {
-                    // --- Collapsed: today's face + Edit ------------------------
-                    val face = MOOD_FACES.minByOrNull { abs(it.value - todayMood) } ?: MOOD_FACES[2]
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(face.emoji, style = AlkeType.number(26f))
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(face.word, style = AlkeType.headline, color = Palette.textPrimary)
-                            Text(uiString(R.string.l10n_mind_section_logged_today_0071a46c), style = AlkeType.caption, color = Palette.textTertiary)
-                        }
-                        MoodChip("Edit") { editing = true }
-                    }
-                }
-
-                // --- Mood ↔ body correlations (≥7-day gate) --------------------
-                if (loaded) {
-                    HorizontalDivider(color = Palette.hairline)
-                    if (checkInDays < MIND_GATE_DAYS) {
-                        val left = MIND_GATE_DAYS - checkInDays
-                        Text(
-                            uiString(
-                                R.string.l10n_mind_section_mood_correlations_unlock_after_mind_gate_f0c62abe,
-                                MIND_GATE_DAYS,
-                                uiPlural(R.plurals.trends_n_days, left, left),
-                            ),
-                            style = AlkeType.footnote,
-                            color = Palette.textTertiary,
-                        )
-                    } else if (lines.isEmpty()) {
-                        Text(
-                            uiString(R.string.l10n_mind_section_not_enough_overlapping_history_to_correlate_d36b91f9),
-                            style = AlkeType.footnote,
-                            color = Palette.textTertiary,
-                        )
-                    } else {
-                        lines.forEachIndexed { idx, line ->
-                            MindCorrelationRow(line)
-                            if (idx < lines.size - 1) HorizontalDivider(color = Palette.hairline)
+    AlkeCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Mood Check-in", style = AlkeType.headline, color = Palette.textPrimary,
+                    modifier = Modifier.weight(1f))
+                Text("Today", style = AlkeType.caption, color = Palette.textSecondary)
+            }
+            Text("How are you feeling today?", style = AlkeType.subhead, color = Palette.textSecondary)
+            if (loaded) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    MOOD_FACES.forEach { face ->
+                        MoodFaceButton(face, todayMood == face.value, Modifier.weight(1f)) {
+                            scope.launch {
+                                store.setMood(todayKey, face.value)
+                                moodSeq++
+                                onChanged()
+                            }
                         }
                     }
                 }
+                Text(MOOD_FACES.firstOrNull { it.value == todayMood }?.let { "Logged today · ${it.word}" }
+                    ?: "Choose how you feel", style = AlkeType.caption, color = Palette.textSecondary)
+            } else {
+                Text("Loading check-in…", style = AlkeType.caption, color = Palette.textTertiary)
             }
         }
-
-        Text(MIND_FOOTNOTE, style = AlkeType.footnote, color = Palette.textTertiary)
     }
 }
 
@@ -197,23 +123,22 @@ fun MindSection(vm: AppViewModel, onChanged: () -> Unit = {}) {
 /** One tappable face. Neutral styling: an inset pill whose border firms up when selected —
  *  no good/bad tinting anywhere on the scale. */
 @Composable
-private fun MoodFaceButton(face: MoodFace, selected: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(50)
-    val desc = "${face.word}, mood ${face.value.toInt()} of 5"
-    Box(
-        modifier = Modifier
+private fun MoodFaceButton(face: MoodFace, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = modifier
             .clip(shape)
             .background(Palette.surfaceInset)
-            .border(1.dp, if (selected) Palette.hairlineStrong else Palette.hairline, shape)
+            .border(1.dp, if (selected) Palette.accent else Palette.hairline, shape)
             .clickable(onClick = onClick)
-            .semantics { contentDescription = desc },
-        contentAlignment = Alignment.Center,
+            .semantics { contentDescription = "${face.word}, mood ${face.value.toInt()} of 5" }
+            .padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(
-            face.emoji,
-            style = AlkeType.number(22f),
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-        )
+        Text(face.emoji, style = AlkeType.number(22f))
+        Text(face.word, style = AlkeType.caption,
+            color = if (selected) Palette.accent else Palette.textSecondary, maxLines = 1)
     }
 }
 

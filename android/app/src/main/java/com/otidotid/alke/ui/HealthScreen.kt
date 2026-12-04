@@ -484,6 +484,7 @@ internal fun InsightSkinTemperatureDetails(vm: AppViewModel) {
         onLogPeriod = { vm.logPeriodStart() },
         onOpenCycleTracker = { showCycleTracker = true },
         onTurnOffCycle = { vm.setCycleTrackingEnabled(false) },
+        showHeader = false,
     )
     if (showCycleTracker) {
         v5Signals?.cycle?.let { cycle ->
@@ -510,9 +511,10 @@ private fun SkinTempSuiteSection(
     onOpenCycleTracker: () -> Unit,
     // #801: symmetric off-control, surfaced on the live card.
     onTurnOffCycle: () -> Unit,
+    showHeader: Boolean = true,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
-        SectionHeader("Skin Temperature", overline = "From your nightly readings")
+        if (showHeader) SectionHeader("Skin Temperature", overline = "From your nightly readings")
 
         // Illness heads-up first when it has something to say (it's the most time-sensitive card).
         signals?.illness?.let { illness ->
@@ -540,11 +542,12 @@ private fun SkinTempSuiteSection(
         // Body clock: only when the engine produced an estimate (no faked card while the input pipe is empty).
         signals?.bodyClock?.let { BodyClockCard(estimate = it) }
 
-        Text(
-            uiString(R.string.l10n_health_screen_cycle_phase_body_clock_and_illness_59e2d9a4),
-            style = AlkeType.footnote,
-            color = Palette.textTertiary,
-        )
+        if (showHeader) {
+            Text(uiString(R.string.l10n_health_screen_cycle_phase_body_clock_and_illness_59e2d9a4),
+                style = AlkeType.footnote, color = Palette.textTertiary)
+        } else if (signals?.bodyClock != null || signals?.illness?.level?.let { it != IllnessSignalEngine.Level.QUIET } == true || cycleEnabled) {
+            Text("Nightly estimates, not a diagnosis.", style = AlkeType.caption, color = Palette.textTertiary)
+        }
     }
 }
 

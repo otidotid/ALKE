@@ -186,6 +186,7 @@ class MainActivity : ComponentActivity() {
         // enabled. The Activity never reads health rows, credentials, or performs network I/O.
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching { SelfHostedPushScheduler.enqueueLaunchCatchUp(applicationContext) }
+            runCatching { com.otidotid.alke.websync.WebSync.restoreScheduling(applicationContext) }
         }
 
         // Load the Light/Dark/System + chart-colour preferences before first composition so the theme

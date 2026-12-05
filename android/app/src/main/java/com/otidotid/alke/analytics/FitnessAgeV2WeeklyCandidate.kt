@@ -32,6 +32,8 @@ internal object FitnessAgeV2WeeklyCandidate {
         strengthGuidelineMet: Boolean? = null,
         metabolic: FitnessAgeV2Candidate.MetabolicEvidence = FitnessAgeV2Candidate.MetabolicEvidence(),
         metabolicAiDelta: Double? = null,
+        v4Profile: UserProfile? = null,
+        v4Lean: FitnessAgeV4Evidence.Lean? = null,
     ): FitnessAgeV2Candidate.Result? {
         val anchor = runCatching { LocalDate.parse(saturday) }.getOrNull() ?: return null
         if (anchor.dayOfWeek != java.time.DayOfWeek.SATURDAY) return null
@@ -70,11 +72,38 @@ internal object FitnessAgeV2WeeklyCandidate {
         if (evidence.sleepDays < 28 || evidence.hrvDays < 28) return null
         val base = compare(saturday, age, sex, daily, vo2.distinctBy { it.day }, currentVo2,
             aerobicGuidelineMet, strength, metabolic) ?: return null
-        val candidate = FitnessAgeV3Candidate.calculate(age, sex, base, dose, metabolicAiDelta) ?: return null
+        val v3 = FitnessAgeV3Candidate.calculate(age, sex, base, dose, metabolicAiDelta) ?: return null
+        // V4 is read-only. Existing canonical session/HR reads, with a fixed session
+        // and sample budget. Do not infer missing zones from average HR or imported splits.
+        val candidate = if (v4Profile != null) {
+            val timing = optionalEvidence {
+                FitnessAgeV4Evidence.timing(repo.allSleepSessionsUnion(importedDeviceId, days=92),anchor,zone)
+            }
+            val activity = v4Profile.fitnessAgeHrModel?.let { model ->
+                optionalEvidence {
+                    val selected = FitnessAgeV4Evidence.nonoverlapping(workouts)
+                        .filter { it.startTs >= bounds.start && it.endTs <= anchor.atStartOfDay(zone).toEpochSecond() }
+                        .takeLast(FitnessAgeV4Evidence.MAX_ACTIVITY_SESSIONS)
+                    val sessions = ArrayList<FitnessAgeV4Evidence.Session>()
+                    for (row in selected) {
+                        if (row.endTs-row.startTs !in 60L..8L*3600L) continue
+                        val samples = repo.hrSamplesUnion(importedDeviceId,row.startTs,row.endTs,
+                            FitnessAgeV4Evidence.MAX_HR_SAMPLES)
+                        FitnessAgeV4Evidence.session(row,samples,model,zone)?.let { sessions.add(it) }
+                    }
+                    FitnessAgeV4Evidence.activity(sessions,anchor)
+                }
+            }
+            FitnessAgeV4Candidate.calculate(age,v3,evidence,timing,v4Lean,activity)
+        } else v3
         val previous = repo.latestMetricComputedUnion(importedDeviceId, "fitness_age")
         val previousTrace = previous?.let { repo.scoreInputDetails(it.deviceId, it.day, it.key) }
         return candidate.takeIf { retainsMeasuredFactors(previousTrace, it) }
     }
+
+    private suspend fun <T> optionalEvidence(block: suspend () -> T): T? = try { block() }
+        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { null }
 
     /** A lost factor is unknown, not evidence of either ageing or improvement. */
     internal fun retainsMeasuredFactors(
@@ -83,12 +112,20 @@ internal object FitnessAgeV2WeeklyCandidate {
         if (!FitnessAgeV3Candidate.longitudinal(previous?.algorithmVersion)) return true
         val recorded = previous?.observedInputs.orEmpty()
             .substringAfter("product adjustments=", "").substringBefore(";")
-        val known = Regex("(sleep_policy|hrv_policy|steps_policy|strength_policy|metabolic_policy)=")
+        val known = Regex("(sleep_policy|hrv_policy|steps_policy|strength_policy|metabolic_policy|lean_policy)=")
             .findAll(recorded).map { it.groupValues[1] }.toSet()
         // Revoking an AI estimate is an explicit model-input change, not missing data.
-        val required = if (previous?.algorithmVersion == FitnessAgeV3Candidate.AI_VERSION &&
-            !candidate.metabolicAi) known - "metabolic_policy" else known
-        return candidate.adjustments.map { it.key }.toSet().containsAll(required)
+        val previousAi = previous?.algorithmVersion in setOf(FitnessAgeV3Candidate.AI_VERSION,FitnessAgeV4Candidate.AI_VERSION)
+        val required = when {
+            previousAi && !candidate.metabolicAi -> known - "metabolic_policy"
+            candidate.metabolicAi -> known - "lean_policy"
+            else -> known
+        }
+        if (!candidate.adjustments.map { it.key }.toSet().containsAll(required)) return false
+        if (!FitnessAgeV4Candidate.isV4(previous?.algorithmVersion)) return true
+        val priorV4 = previous?.observedInputs.orEmpty().substringAfter("v4 scored=", "")
+            .substringBefore(";").split(",").filter { it.isNotBlank() }.toSet()
+        return candidate.v4Scored.containsAll(if (candidate.metabolicAi) priorV4-"lean" else priorV4)
     }
 
     /** Fail closed on insufficient evidence: keep prior headline and its factors.
@@ -169,7 +206,7 @@ internal object FitnessAgeV2WeeklyCandidate {
             it.key == headline.key && it.day == headline.day && it.deviceId == headline.deviceId
         } ?: return rows to provenance
         val window = FitnessAgeV2Research.window(anchor)
-        val v3 = FitnessAgeV3Candidate.isV3(result.algorithmVersion)
+        val v3 = FitnessAgeV3Candidate.isV3(result.algorithmVersion) || FitnessAgeV4Candidate.isV4(result.algorithmVersion)
         val summary = "ALKE multifactor wellness estimate; product heuristic, not a clinically validated combined age; " +
             "90-day window=${window.from} through ${window.through}; " +
             "estimated VO2 median=${result.vo2Median}; FRIEND reference=${result.referenceVo2}; " +
@@ -180,6 +217,7 @@ internal object FitnessAgeV2WeeklyCandidate {
             "contrasts (not additive)=" + result.contrasts.joinToString { "${it.key}=${it.years}" } +
             "; product adjustments=" + result.adjustments.joinToString { "${it.key}=${it.years}" } +
             "; bounded adjustment=${result.adjustmentTotal}; secondary coefficients are ALKE policy, not clinical calibration" +
+            (result.v4Evidence?.let { "; " + it } ?: "") +
             (if (result.metabolicAi) "; " + trace.observedInputs.orEmpty() else "")
         return rows.map {
             if (it == headline) it.copy(value = result.estimatedAge)

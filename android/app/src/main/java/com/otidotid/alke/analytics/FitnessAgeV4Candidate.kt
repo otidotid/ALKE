@@ -63,6 +63,7 @@ internal object FitnessAgeV4Candidate {
             append("v4 observed aerobic days=${activity?.days}; v4 equivalent min/week lower bound=$observed; ")
             append("v4 previous steps offset=$priorSteps; v4 aerobic candidate offset=$exercise; ")
             append("v4 activity summary=${activity?.summary().orEmpty()}; ")
+            append("v4 zone model=${activity?.zoneModel}; ")
         }
         return v3.copy(estimatedAge=result,sensitivityLow=result,sensitivityHigh=result,
             adjustments=parts.map { FitnessAgeV2Candidate.Contrast(it.key,it.value) },

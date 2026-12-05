@@ -117,7 +117,7 @@ class MetabolicReviewService(
         return if (trace?.algorithmVersion in setOf(
             com.otidotid.alke.analytics.MetabolicFitnessAge.ALGORITHM_VERSION,
             com.otidotid.alke.analytics.AlkeWeightedFitnessAge.AI_ALGORITHM_VERSION,
-            com.otidotid.alke.analytics.FitnessAgeV3Candidate.AI_VERSION))
+            com.otidotid.alke.analytics.FitnessAgeV3Candidate.AI_VERSION, com.otidotid.alke.analytics.FitnessAgeV4Candidate.AI_VERSION))
             Outcome("$reason A previously saved AI estimate remains in use; no new estimate was activated.", true)
         else Outcome("$reason Fitness Age was recalculated from current local inputs.", true)
     }
@@ -133,13 +133,13 @@ class MetabolicReviewService(
         return if (trace?.algorithmVersion in setOf(
             com.otidotid.alke.analytics.MetabolicFitnessAge.ALGORITHM_VERSION,
             com.otidotid.alke.analytics.AlkeWeightedFitnessAge.AI_ALGORITHM_VERSION,
-            com.otidotid.alke.analytics.FitnessAgeV3Candidate.AI_VERSION) &&
+            com.otidotid.alke.analytics.FitnessAgeV3Candidate.AI_VERSION, com.otidotid.alke.analytics.FitnessAgeV4Candidate.AI_VERSION) &&
             trace?.observedInputs?.contains("request=$requestId;") == true)
             Outcome("Fitness Age updated using the saved AI metabolic estimate and ALKE's weighted metabolic component.", true)
         else if (trace?.algorithmVersion in setOf(
             com.otidotid.alke.analytics.FitnessAgeEngine.ALGORITHM_VERSION,
             com.otidotid.alke.analytics.AlkeWeightedFitnessAge.ALGORITHM_VERSION,
-            com.otidotid.alke.analytics.FitnessAgeV3Candidate.VERSION))
+            com.otidotid.alke.analytics.FitnessAgeV3Candidate.VERSION, com.otidotid.alke.analytics.FitnessAgeV4Candidate.VERSION))
             Outcome("The estimate no longer matches the current inputs. Fitness Age was recalculated from current local inputs.", true)
         else Outcome("Fitness Age was saved, but it did not use this review’s estimate.", true)
     }

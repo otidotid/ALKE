@@ -43,6 +43,6 @@ internal object FitnessAgeV3Candidate {
     }
 
     fun isV3(version: String?): Boolean = version == VERSION || version == AI_VERSION
-    fun longitudinal(version: String?): Boolean = isV3(version) ||
+    fun longitudinal(version: String?): Boolean = isV3(version) || FitnessAgeV4Candidate.isV4(version) ||
         version?.startsWith("fitness-age-v2-") == true
 }

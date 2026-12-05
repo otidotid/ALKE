@@ -1645,6 +1645,15 @@ fun AlkeProgressExperience(
         }.getOrDefault(emptyList())
     }
     val agePace = remember(ageHistory) { FitnessAgePaceEngine.calculate(ageHistory) }
+    val v4Snapshot by produceState<com.otidotid.alke.analytics.FitnessAgeV4Snapshot?>(
+        initialValue = null, key1 = fitnessAgeReading, key2 = days,
+    ) {
+        val score = fitnessAgeReading
+        value = if (score == null) null else runCatching {
+            com.otidotid.alke.analytics.FitnessAgeV4Snapshot.from(
+                vm.repo.scoreInputDetails(score.third, score.second, "fitness_age"), score.third, score.second)
+        }.getOrNull()
+    }
     // Show exactly the metabolic factor associated with this stored weekly score.
     // The existing provenance gate filters out stale AI or unrelated lab samples.
     val metabolicFactor by produceState<Pair<Double, Boolean>?>(
@@ -1666,7 +1675,7 @@ fun AlkeProgressExperience(
                         score.third, score.second, scoreTrace, candidate, factorTrace,
                     )
                     valid?.value?.takeIf { it.isFinite() }?.let {
-                        it to hasAiMetabolicProvenance(scoreTrace, score.third, score.second)
+                        it to (hasAiMetabolicProvenance(scoreTrace, score.third, score.second) || scoreTrace?.algorithmVersion == com.otidotid.alke.analytics.FitnessAgeV4Candidate.AI_VERSION)
                     }
                 }
             }.getOrNull()
@@ -1743,6 +1752,29 @@ fun AlkeProgressExperience(
                 fraction = null,
                 tint = A.gold, onClick = onFitnessAge,
             )
+        }
+        v4Snapshot?.let { v4 ->
+            AlkePanel(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("FITNESS AGE V4", color = A.cyan, letterSpacing = 1.4.sp, fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold)
+                    Text("Sleep regularity", color = A.white, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(if (v4.timingNights != null && v4.onsetShift != null && v4.wakeShift != null)
+                        "${v4.timingNights.roundToInt()} nights · Bedtime shift ${v4.onsetShift.roundToInt()} min · Wake shift ${v4.wakeShift.roundToInt()} min"
+                        else "Timing baseline not yet available", color = A.muted, fontSize = 12.sp)
+                    Text("Fat-free mass", color = A.white, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(if (v4.ffmi != null && v4.fatFreeKg != null)
+                        String.format(Locale.US, "%.1f kg · FFMI %.1f kg/m²", v4.fatFreeKg, v4.ffmi) +
+                            if (v4.leanScored) " · Local body composition policy" else " · Context only"
+                        else "Awaiting same-date body measurements", color = A.muted, fontSize = 12.sp)
+                    Text("Activity quality", color = A.white, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(v4.equivalentMinutes?.let {
+                        "${it.roundToInt()} moderate-equivalent min/week · Observed lower bound · " +
+                            if (v4.activityScored) "Movement proxy" else "Context only"
+                    } ?: "Awaiting measured HR exposure", color = A.muted, fontSize = 12.sp)
+                    Text("90-day window · Score date ${v4.day} · Wellness estimate", color = A.muted, fontSize = 11.sp)
+                }
+            }
         }
         Text(
             "Metabolic contributes to Fitness Age only when eligible weekly inputs are available.",
@@ -2191,9 +2223,9 @@ internal fun AlkeMeGroupExperience(
                 MeGroup.DATA -> {
                     MeNavigationRow("Data Sources", "Health Connect and file imports", Icons.Filled.Storage) { onNavigate(Destination.DataSources) }
                     MeNavigationRow("Backup & Restore", "Google Drive or local folder", Icons.Filled.CloudSync) { onNavigate(Destination.BackupSync) }
+                    MeNavigationRow("Web Sync", "Private health analytics", Icons.Filled.CloudSync) { onDetail(MeSettingsPage.WEB_SYNC) }
                     MeNavigationRow("Fused Record", "Review merged records", Icons.Filled.Insights) { onNavigate(Destination.FusedRecord) }
                     MeNavigationRow("Data Provenance", "How readings are sourced", AlkeIcons.Pulse) { onDetail(MeSettingsPage.PROVENANCE) }
-                    MeNavigationRow("Self-hosted Sync", "Optional server export", Icons.Filled.Storage) { onNavigate(Destination.SelfHostedPush) }
                 }
                 MeGroup.HEALTH -> {
                     MeNavigationRow("Heart Rate & Effort", "Max HR, zones and effort calculation", AlkeIcons.Pulse) { onDetail(MeSettingsPage.HEART) }

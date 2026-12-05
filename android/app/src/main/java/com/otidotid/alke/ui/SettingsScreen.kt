@@ -2051,22 +2051,6 @@ SettingsFormRow(label = uiString(R.string.units_exercise_distance_pace)) {
             },
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(Metrics.screenRowSpacing)) {
-                if (page == MeSettingsPage.ALL) {
-                SettingsCard(
-                    collapsible = true,
-                    icon = Icons.Filled.CloudSync,
-                    title = uiString(R.string.nav_self_hosted_push),
-                    blurb = uiString(R.string.push_settings_row_detail),
-                ) {
-                    AlkeButton(
-                        text = uiString(R.string.nav_self_hosted_push),
-                        leadingIcon = Icons.Filled.CloudSync,
-                        kind = AlkeButtonKind.Secondary,
-                        fullWidth = true,
-                        onClick = onOpenSelfHostedPush,
-                    )
-                }
-                }
                 // --- Experimental · WHOOP 5 / MG --- (hidden when the user is confidently on a 4.0, #22)
                 // Developer-only 5/MG controls now live in Test Centre. Keep the implementation below during
                 // the compatibility transition, but never render a second copy in everyday Settings.

@@ -2953,16 +2953,23 @@ object IntelligenceEngine {
         val candidate = if (currentVo2 != null) FitnessAgeV2WeeklyCandidate.read(
             repo, importedDeviceId, saturday, profile.age, profile.sex, currentVo2, gateDays,
             metabolic = fitnessAgeV2MetabolicEvidence(labs, saturday),
+            metabolicAiDelta = labs.metabolicEstimate?.deltaYears,
         ) else null
         val provenance = weeklyScoreProvenance(
             labs, rows, computedId, gateDays, profile, paceApplied = paceApplied,
         )
-        val publication = FitnessAgeV2WeeklyCandidate.publicationOrHold(rows, provenance, saturday, candidate)
+        // Explicit initial/legacy readiness path, not a downgrade from V2/V3.
+        val previous = repo.latestMetricComputedUnion(importedDeviceId, "fitness_age")
+        val previousTrace = previous?.let { repo.scoreInputDetails(it.deviceId, it.day, it.key) }
+        val initialLegacy = previous == null || previousTrace?.algorithmVersion in setOf(
+            FitnessAgeEngine.ALGORITHM_VERSION, AlkeWeightedFitnessAge.ALGORITHM_VERSION,
+            AlkeWeightedFitnessAge.AI_ALGORITHM_VERSION, MetabolicFitnessAge.ALGORITHM_VERSION)
+        val publication = FitnessAgeV2WeeklyCandidate.publicationOrHold(
+            rows, provenance, saturday, candidate, allowInitialLegacy = initialLegacy)
         if (publication.first.isNotEmpty()) {
             repo.upsertMetricSeriesWithProvenance(publication.first, publication.second)
         }
-        return publication.second.any { it.day == saturday && it.key == "fitness_age" &&
-            it.algorithmVersion == FitnessAgeV2Candidate.VERSION }
+        return publication.second.any { it.day == saturday && it.key == "fitness_age" }
     }
 
     /**

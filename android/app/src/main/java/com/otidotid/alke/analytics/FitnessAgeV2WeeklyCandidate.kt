@@ -5,6 +5,7 @@ import com.otidotid.alke.data.MetricSeriesRow
 import com.otidotid.alke.data.WhoopRepository
 import com.otidotid.alke.data.ScoreInputProvenanceRow
 import java.time.LocalDate
+import com.otidotid.alke.ui.WorkoutEditing
 
 /**
  * Read-only weekly adapter. Inputs are the existing canonical merged daily
@@ -55,9 +56,13 @@ internal object FitnessAgeV2WeeklyCandidate {
         // even a truncated result can establish a positive lower bound.
         val zone = java.time.ZoneId.systemDefault()
         val bounds = FitnessAgeV2Evidence.bounds(anchor, zone)
-        val workouts = repo.workoutsForPaceCalibration(bounds.start,
+        val raw = repo.workoutsForPaceCalibration(bounds.start,
             anchor.atStartOfDay(zone).toEpochSecond() - 1, limit = 1000)
-        val dose = FitnessAgeV3Evidence.dose(workouts, anchor.minusDays(89), anchor.minusDays(1), zone)
+        val workouts = WorkoutEditing.dedupCrossSource(
+            WorkoutEditing.filterDismissed(raw, repo.dismissedDetectedUnion(importedDeviceId)))
+        val dose = if (raw.size < 1000)
+            FitnessAgeV3Evidence.dose(workouts, anchor.minusDays(89), anchor.minusDays(1), zone)
+            else FitnessAgeV3Evidence.Dose(null, null, null, null)
         val strength = strengthGuidelineMet ?:
             FitnessAgeV2Evidence.strengthGuidelineEvidence(workouts, anchor, zone)
         val evidence = FitnessAgeV2Evidence.daily(daily, anchor)
@@ -66,8 +71,7 @@ internal object FitnessAgeV2WeeklyCandidate {
         val base = compare(saturday, age, sex, daily, vo2.distinctBy { it.day }, currentVo2,
             aerobicGuidelineMet, strength, metabolic) ?: return null
         val candidate = FitnessAgeV3Candidate.calculate(age, sex, base, dose, metabolicAiDelta) ?: return null
-        val previous = repo.metricSeriesComputedUnion(importedDeviceId, "fitness_age", from, saturday)
-            .maxByOrNull { it.day }
+        val previous = repo.latestMetricComputedUnion(importedDeviceId, "fitness_age")
         val previousTrace = previous?.let { repo.scoreInputDetails(it.deviceId, it.day, it.key) }
         return candidate.takeIf { retainsMeasuredFactors(previousTrace, it) }
     }

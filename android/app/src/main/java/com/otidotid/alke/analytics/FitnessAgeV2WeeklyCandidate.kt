@@ -91,7 +91,7 @@ internal object FitnessAgeV2WeeklyCandidate {
                             FitnessAgeV4Evidence.MAX_HR_SAMPLES)
                         FitnessAgeV4Evidence.session(row,samples,model,zone)?.let { sessions.add(it) }
                     }
-                    FitnessAgeV4Evidence.activity(sessions,anchor)
+                    FitnessAgeV4Evidence.activity(sessions,anchor).copy(zoneModel = "${model.method} bpm lower=${model.lower.joinToString("/")}, HRmax=${model.maxHr}, RHR=${model.restingHr}, confidence=${model.confidence}")
                 }
             }
             FitnessAgeV4Candidate.calculate(age,v3,evidence,timing,v4Lean,activity)

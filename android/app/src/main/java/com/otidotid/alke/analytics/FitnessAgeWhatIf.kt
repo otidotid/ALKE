@@ -46,7 +46,7 @@ internal object FitnessAgeWhatIf {
         val v4 = FitnessAgeV4Candidate.isV4(trace.algorithmVersion)
         // Reducing run time can alter the measured movement substitution; do not claim
         // a precise scenario unless that input is fixed by the recorded method.
-        if (v4 && evidence.substringAfter("v4 scored=", "").substringBefore(";").split(",").contains("activity")) return null
+        if (v4 && FitnessAgeV4Snapshot.from(trace,trace.deviceId,trace.day)?.activityScored != false) return null
         val v3 = FitnessAgeV3Candidate.isV3(trace.algorithmVersion) || v4
         val minAdjustment = if (v3) -5.0 else -4.0
         if (bounded !in minAdjustment..4.0) return null

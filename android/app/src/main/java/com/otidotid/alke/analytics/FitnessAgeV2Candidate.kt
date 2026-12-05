@@ -41,6 +41,8 @@ internal object FitnessAgeV2Candidate {
         val cardioReferenceAge: Double? = null,
         val cardioBoundary: Boolean = false,
         val metabolicAi: Boolean = false,
+        val v4Evidence: String? = null,
+        val v4Scored: Set<String> = emptySet(),
     )
 
     /** Linear interpolation across decade midpoints is an ALKE policy, not a FRIEND formula. */

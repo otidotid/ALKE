@@ -2954,6 +2954,9 @@ object IntelligenceEngine {
             repo, importedDeviceId, saturday, profile.age, profile.sex, currentVo2, gateDays,
             metabolic = fitnessAgeV2MetabolicEvidence(labs, saturday),
             metabolicAiDelta = labs.metabolicEstimate?.deltaYears,
+            v4Profile = profile,
+            v4Lean = FitnessAgeV4Evidence.lean(labs.body["weight"],labs.body["height"],labs.body["body_fat"],
+                profile.sex,java.time.LocalDate.parse(saturday)),
         ) else null
         val provenance = weeklyScoreProvenance(
             labs, rows, computedId, gateDays, profile, paceApplied = paceApplied,

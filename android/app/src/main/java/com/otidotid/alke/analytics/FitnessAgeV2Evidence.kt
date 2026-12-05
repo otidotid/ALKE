@@ -90,7 +90,7 @@ internal object FitnessAgeV2Evidence {
     }
 
     private val strengthNames = setOf("strength", "strength training", "weightlifting",
-        "weight lifting", "powerlifting", "resistance training", "bodyweight training",
+        "weight lifting", "weight training", "traditional strength training", "functional strength training", "powerlifting", "resistance training", "bodyweight training",
         "calisthenics")
 
     /**
@@ -101,7 +101,7 @@ internal object FitnessAgeV2Evidence {
     fun strengthDays(workouts: List<WorkoutRow>, anchor: LocalDate, zone: ZoneId): Int {
         val bounds = bounds(anchor, zone)
         val qualifying = workouts.filter {
-            it.sport.trim().lowercase(Locale.ROOT) in strengthNames &&
+            com.otidotid.alke.ui.WorkoutEditing.displaySport(it.sport).trim().lowercase(Locale.ROOT) in strengthNames &&
                 it.startTs >= bounds.start && it.endTs <= bounds.end && it.endTs > it.startTs
         }
         return union(qualifying.map { Span(it.startTs, it.endTs) }, bounds)
@@ -116,7 +116,7 @@ internal object FitnessAgeV2Evidence {
 
     /** Only explicit, verified labels; no assumption based on HR or generic HIIT. */
     fun strengthSeconds(workouts: List<WorkoutRow>, bounds: Span): Long? {
-        val qualifying = workouts.filter { it.sport.trim().lowercase(Locale.ROOT) in strengthNames }
+        val qualifying = workouts.filter { com.otidotid.alke.ui.WorkoutEditing.displaySport(it.sport).trim().lowercase(Locale.ROOT) in strengthNames }
         val spans = union(qualifying.map { Span(it.startTs, it.endTs) }, bounds)
         if (spans.isEmpty()) return null // no log is not proof of zero strength exercise
         return spans.sumOf { it.end - it.start }

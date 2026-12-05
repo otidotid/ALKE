@@ -126,7 +126,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.otidotid.alke.push.SelfHostedPushScreen
 
 // MARK: - Navigation model
 //
@@ -207,7 +206,7 @@ internal enum class Destination(
     Settings("settings", R.string.nav_settings, Icons.Filled.Settings),
     MeGroupPage("me_group/{group}", R.string.nav_settings, Icons.Filled.Settings),
     MeDetailPage("me_detail/{page}", R.string.nav_settings, Icons.Filled.Settings),
-    // Experimental and intentionally absent from More: reachable only through Settings > Advanced.
+    // Retired route retained solely for restored navigation state; opens Web Sync instead.
     SelfHostedPush("self_hosted_push", R.string.nav_self_hosted_push, Icons.Filled.CloudSync),
     // Nested Settings destination shared by the Settings row and a blank WHOOP 4.0 Steps tile (#1515).
     // Deliberately absent from [drawerGroups]: it is contextual, not another top-level More item.
@@ -1081,7 +1080,7 @@ fun AppRoot(
                     }
                 }
                 composable(Destination.SelfHostedPush.route) {
-                    MeDetailStyle(onBack = { nav.popBackStack() }) { SelfHostedPushScreen() }
+                    MeDetailStyle(onBack = { nav.popBackStack() }) { WebSyncScreen() }
                 }
                 composable(Destination.TestCentre.route) {
                     MeDetailStyle(onBack = { nav.popBackStack() }) {
@@ -1138,7 +1137,6 @@ fun AppRoot(
                                     vm = viewModel,
                                     onOpenTestCentre = { nav.navigate(Destination.TestCentre.route) },
                                     onOpenBackupSync = { nav.navigate(Destination.BackupSync.route) },
-                                    onOpenSelfHostedPush = { nav.navigate(Destination.SelfHostedPush.route) },
                                     page = page,
                                 )
                             }

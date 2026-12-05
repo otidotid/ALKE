@@ -18,7 +18,7 @@ internal object FitnessAgeV3Candidate {
     fun calculate(age: Double, sex: String, base: FitnessAgeV2Candidate.Result,
         dose: FitnessAgeV3Evidence.Dose, metabolicAiDelta: Double? = null): FitnessAgeV2Candidate.Result? {
         val cardio = FitnessAgeV3Evidence.cardioReference(base.vo2Median, sex) ?: return null
-        if (!age.isFinite() || age !in 20.0..<90.0) return null
+        if (!age.isFinite() || age < 20.0 || age >= 90.0) return null
         val core = AlkeWeightedFitnessAge.CORE_WEIGHT * (cardio.ageMidpoint - age)
         val strength = FitnessAgeV3DoseResponse.strengthCredit(dose.strengthMinutesPerWeek)
             ?.let { -STRENGTH_BUDGET_YEARS * it }

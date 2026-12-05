@@ -54,6 +54,7 @@ data class UserProfile(
     val waistCm: Double = 0.0,
     val effectiveMaxHr: Double? = null,
     val effectiveMaxHrSource: String? = null,
+    val fitnessAgeHrModel: AdaptivePhysiologicalHr.Model? = null,
 ) {
     /**
      * Every stored field, for a cache key that must change when the profile does (the per-cycle load cache,
@@ -64,7 +65,8 @@ data class UserProfile(
     val cacheKey: String
         get() = "w=${weightKg.toRawBits()},h=${heightCm.toRawBits()},a=${age.toRawBits()},s=$sex," +
             "t=${stepTicksPerStep.toRawBits()},waist=${waistCm.toRawBits()}" +
-            (effectiveMaxHr?.let { ",hrmax=${it.toRawBits()},hrsource=$effectiveMaxHrSource" } ?: "")
+            (effectiveMaxHr?.let { ",hrmax=${it.toRawBits()},hrsource=$effectiveMaxHrSource" } ?: "") +
+            (fitnessAgeHrModel?.let { ",faHr=${it.method}:${it.maxHr}:${it.restingHr}:${it.lower.joinToString("/")}" } ?: "")
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -28,7 +28,8 @@ internal object FitnessAgeWhatIf {
         reduction: Double = 0.15,
     ): Scenario? {
         if (!chronologicalAge.isFinite() || chronologicalAge <= 0 ||
-            !publishedAge.isFinite() || trace?.algorithmVersion != FitnessAgeV2Candidate.VERSION ||
+            !publishedAge.isFinite() || trace == null ||
+            !FitnessAgeV3Candidate.longitudinal(trace.algorithmVersion) ||
             trace.key != "fitness_age" || !dose.prioritizeRecovery ||
             !reduction.isFinite() || reduction !in 0.05..0.25) return null
         val run = dose.runningMinutesPerWeek ?: return null
@@ -42,20 +43,40 @@ internal object FitnessAgeWhatIf {
             ?.takeIf { it.isFinite() }
         val primary = numeric("contrasts (not additive)=crf=") ?: return null
         val bounded = numeric("bounded adjustment=") ?: return null
-        if (bounded !in -4.0..4.0) return null
+        val v3 = FitnessAgeV3Candidate.isV3(trace.algorithmVersion)
+        if (bounded !in (if (v3) -5.0 else -4.0)..4.0) return null
         // Require the strength category to actually have been scored. If logs
         // are incomplete, a held score or an unknown strength input cannot be
         // presented as a no-sacrifice simulation.
         val offsets = evidence.substringAfter("product adjustments=", "").substringBefore(";")
-        if (!Regex("(?:^|,\\s*)strength_policy=-0\\.5(?:,|$)").containsMatchIn(offsets)) return null
+        val scoredStrength = if (v3) {
+            val minutes = numeric("strength minutes/week=") ?: return null
+            val expected = FitnessAgeV3DoseResponse.strengthCredit(minutes)
+                ?.let { -it * FitnessAgeV3Candidate.STRENGTH_BUDGET_YEARS } ?: return null
+            val recorded = offsets.split(",").map { it.trim() }
+                .firstOrNull { it.startsWith("strength_policy=") }
+                ?.substringAfter("=")?.toDoubleOrNull() ?: return null
+            if (kotlin.math.abs(recorded - expected) > 1e-9) return null
+            minutes
+        } else {
+            if (!Regex("(?:^|,\\s*)strength_policy=-0\\.5(?:,|$)").containsMatchIn(offsets)) return null
+            null
+        }
         val replay = (chronologicalAge + primary + bounded).coerceIn(20.0, 80.0)
         if (kotlin.math.abs(replay - publishedAge) > 0.01) return null
         val afterRun = run * (1.0 - reduction)
         val afterStrength = strength * (1.0 - reduction)
         if (afterRun < 150.0 || afterStrength < 120.0) return null
-        // V2 does not score minutes directly; unchanged frequency and all
-        // measured inputs => same result. This is an algebraic scenario only.
-        return Scenario(replay, replay, run, afterRun, strength, afterStrength,
+        // V3: a sustained proportional reduction over the full score window
+        // reduces strength credit; all other physiology/score inputs are fixed.
+        val delta = scoredStrength?.let {
+            val comparison = FitnessAgeV3DoseResponse.compareStrength(it, it * (1.0 - reduction))
+                ?: return null
+            FitnessAgeV3DoseResponse.candidateYearDelta(comparison,
+                FitnessAgeV3Candidate.STRENGTH_BUDGET_YEARS) ?: return null
+        } ?: 0.0
+        val projected = (chronologicalAge + primary + bounded + delta).coerceIn(20.0, 80.0)
+        return Scenario(replay, projected, run, afterRun, strength, afterStrength,
             run + strength - afterRun - afterStrength)
     }
 }

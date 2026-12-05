@@ -16,12 +16,12 @@ import java.util.Locale
  */
 internal object FitnessAgeV3Evidence {
     private val strengthNames = setOf("strength", "strength training", "weightlifting",
-        "weight lifting", "powerlifting", "resistance training", "bodyweight training", "calisthenics")
+        "weight lifting", "weight training", "traditional strength training", "functional strength training", "powerlifting", "resistance training", "bodyweight training", "calisthenics")
     private val runningNames = setOf("run", "running", "outdoor running", "indoor running",
         "treadmill", "treadmill run", "treadmill running", "trail running", "track running", "jogging")
     private val aerobicNames = runningNames + setOf("cycling", "biking", "bike", "swimming",
         "rowing", "elliptical", "walking", "hiking", "stationary bike")
-    private fun label(row: WorkoutRow) = row.sport.trim().lowercase(Locale.ROOT)
+    private fun label(row: WorkoutRow) = com.otidotid.alke.ui.WorkoutEditing.displaySport(row.sport).trim().lowercase(Locale.ROOT)
 
     data class Dose(
         val aerobicMinutesPerWeek: Double?,

@@ -29,7 +29,7 @@ internal object FitnessAgeWhatIf {
     ): Scenario? {
         if (!chronologicalAge.isFinite() || chronologicalAge <= 0 ||
             !publishedAge.isFinite() || trace == null ||
-            !FitnessAgeV3Candidate.longitudinal(trace.algorithmVersion) ||
+            (trace.algorithmVersion != FitnessAgeV2Candidate.VERSION && !FitnessAgeV3Candidate.isV3(trace.algorithmVersion)) ||
             trace.key != "fitness_age" || !dose.prioritizeRecovery ||
             !reduction.isFinite() || reduction !in 0.05..0.25) return null
         val run = dose.runningMinutesPerWeek ?: return null
@@ -44,7 +44,8 @@ internal object FitnessAgeWhatIf {
         val primary = numeric("contrasts (not additive)=crf=") ?: return null
         val bounded = numeric("bounded adjustment=") ?: return null
         val v3 = FitnessAgeV3Candidate.isV3(trace.algorithmVersion)
-        if (bounded !in (if (v3) -5.0 else -4.0)..4.0) return null
+        val minAdjustment = if (v3) -5.0 else -4.0
+        if (bounded !in minAdjustment..4.0) return null
         // Require the strength category to actually have been scored. If logs
         // are incomplete, a held score or an unknown strength input cannot be
         // presented as a no-sacrifice simulation.

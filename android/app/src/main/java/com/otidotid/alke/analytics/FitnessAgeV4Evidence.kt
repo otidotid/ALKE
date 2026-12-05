@@ -129,12 +129,13 @@ internal object FitnessAgeV4Evidence {
         } }
     }
 
-    data class Activity(val sessions: List<Session>,val days: Int,val equivalentMinutesPerWeekLowerBound: Double?) {
+    data class Activity(val sessions: List<Session>,val days: Int,val equivalentMinutesPerWeekLowerBound: Double?,
+                        val zoneModel: String? = null) {
         fun summary(): String = sessions.groupBy { it.kind }.entries.sortedBy { it.key.name }.joinToString(" | ") { (k,v) ->
             val z=(0..5).map { i -> v.sumOf { it.zones[i] }/60.0 }
             val kcals=v.mapNotNull { it.energyKcal }
             val distances=v.mapNotNull { it.distanceM }
-            "${k.name}: sessions=${v.size}, measured zone minutes Z0-Z5=${z.joinToString("/")}, " +
+            "${k.name}: sessions=${v.size}, duration min=${v.sumOf { it.elapsed }/60.0}, measured zone minutes Z0-Z5=${z.joinToString("/")}, " +
                 "recorded kcal=${kcals.takeIf { it.isNotEmpty() }?.sum()}, kcal sessions=${kcals.size}, " +
                 "recorded distance m=${distances.takeIf { it.isNotEmpty() }?.sum()}, distance sessions=${distances.size}"
         }

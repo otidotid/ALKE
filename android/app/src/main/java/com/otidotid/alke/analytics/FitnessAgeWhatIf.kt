@@ -29,7 +29,7 @@ internal object FitnessAgeWhatIf {
     ): Scenario? {
         if (!chronologicalAge.isFinite() || chronologicalAge <= 0 ||
             !publishedAge.isFinite() || trace == null ||
-            (trace.algorithmVersion != FitnessAgeV2Candidate.VERSION && !FitnessAgeV3Candidate.isV3(trace.algorithmVersion)) ||
+            (trace.algorithmVersion != FitnessAgeV2Candidate.VERSION && !FitnessAgeV3Candidate.isV3(trace.algorithmVersion) && !FitnessAgeV4Candidate.isV4(trace.algorithmVersion)) ||
             trace.key != "fitness_age" || !dose.prioritizeRecovery ||
             !reduction.isFinite() || reduction !in 0.05..0.25) return null
         val run = dose.runningMinutesPerWeek ?: return null
@@ -43,7 +43,11 @@ internal object FitnessAgeWhatIf {
             ?.takeIf { it.isFinite() }
         val primary = numeric("contrasts (not additive)=crf=") ?: return null
         val bounded = numeric("bounded adjustment=") ?: return null
-        val v3 = FitnessAgeV3Candidate.isV3(trace.algorithmVersion)
+        val v4 = FitnessAgeV4Candidate.isV4(trace.algorithmVersion)
+        // Reducing run time can alter the measured movement substitution; do not claim
+        // a precise scenario unless that input is fixed by the recorded method.
+        if (v4 && evidence.substringAfter("v4 scored=", "").substringBefore(";").split(",").contains("activity")) return null
+        val v3 = FitnessAgeV3Candidate.isV3(trace.algorithmVersion) || v4
         val minAdjustment = if (v3) -5.0 else -4.0
         if (bounded !in minAdjustment..4.0) return null
         // Require the strength category to actually have been scored. If logs

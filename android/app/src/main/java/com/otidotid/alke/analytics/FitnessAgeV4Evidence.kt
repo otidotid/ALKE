@@ -22,7 +22,7 @@ internal object FitnessAgeV4Evidence {
     private const val MIN_ADJACENT_PAIRS = 10
     private const val TIMING_SCALE_MINUTES = 180.0
     private const val MIN_ACTIVITY_DAYS = 7
-    const val MAX_ACTIVITY_SESSIONS = 60
+    const val MAX_ACTIVITY_SESSIONS = 250
     const val MAX_HR_SAMPLES = 20000
 
     data class Timing(val nights: Int, val pairs: Int, val onsetShiftMinutes: Double,

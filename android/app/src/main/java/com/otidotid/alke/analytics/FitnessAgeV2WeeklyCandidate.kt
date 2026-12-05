@@ -30,6 +30,7 @@ internal object FitnessAgeV2WeeklyCandidate {
         aerobicGuidelineMet: Boolean? = null,
         strengthGuidelineMet: Boolean? = null,
         metabolic: FitnessAgeV2Candidate.MetabolicEvidence = FitnessAgeV2Candidate.MetabolicEvidence(),
+        metabolicAiDelta: Double? = null,
     ): FitnessAgeV2Candidate.Result? {
         val anchor = runCatching { LocalDate.parse(saturday) }.getOrNull() ?: return null
         if (anchor.dayOfWeek != java.time.DayOfWeek.SATURDAY) return null
@@ -54,16 +55,17 @@ internal object FitnessAgeV2WeeklyCandidate {
         // even a truncated result can establish a positive lower bound.
         val zone = java.time.ZoneId.systemDefault()
         val bounds = FitnessAgeV2Evidence.bounds(anchor, zone)
-        val workouts = if (strengthGuidelineMet == null)
-            repo.workoutsForPaceCalibration(bounds.start, bounds.end - 1, limit = 1000)
-            else emptyList()
+        val workouts = repo.workoutsForPaceCalibration(bounds.start,
+            anchor.atStartOfDay(zone).toEpochSecond() - 1, limit = 1000)
+        val dose = FitnessAgeV3Evidence.dose(workouts, anchor.minusDays(89), anchor.minusDays(1), zone)
         val strength = strengthGuidelineMet ?:
             FitnessAgeV2Evidence.strengthGuidelineEvidence(workouts, anchor, zone)
         val evidence = FitnessAgeV2Evidence.daily(daily, anchor)
         // Do not replace a longitudinal headline with a cardio-only estimate.
         if (evidence.sleepDays < 28 || evidence.hrvDays < 28) return null
-        val candidate = compare(saturday, age, sex, daily, vo2.distinctBy { it.day }, currentVo2,
+        val base = compare(saturday, age, sex, daily, vo2.distinctBy { it.day }, currentVo2,
             aerobicGuidelineMet, strength, metabolic) ?: return null
+        val candidate = FitnessAgeV3Candidate.calculate(age, sex, base, dose, metabolicAiDelta) ?: return null
         val previous = repo.metricSeriesComputedUnion(importedDeviceId, "fitness_age", from, saturday)
             .maxByOrNull { it.day }
         val previousTrace = previous?.let { repo.scoreInputDetails(it.deviceId, it.day, it.key) }
@@ -74,12 +76,15 @@ internal object FitnessAgeV2WeeklyCandidate {
     internal fun retainsMeasuredFactors(
         previous: ScoreInputProvenanceRow?, candidate: FitnessAgeV2Candidate.Result,
     ): Boolean {
-        if (previous?.algorithmVersion?.startsWith("fitness-age-v2-") != true) return true
-        val recorded = previous.observedInputs.orEmpty()
+        if (!FitnessAgeV3Candidate.longitudinal(previous?.algorithmVersion)) return true
+        val recorded = previous?.observedInputs.orEmpty()
             .substringAfter("product adjustments=", "").substringBefore(";")
         val known = Regex("(sleep_policy|hrv_policy|steps_policy|strength_policy|metabolic_policy)=")
             .findAll(recorded).map { it.groupValues[1] }.toSet()
-        return candidate.adjustments.map { it.key }.toSet().containsAll(known)
+        // Revoking an AI estimate is an explicit model-input change, not missing data.
+        val required = if (previous?.algorithmVersion == FitnessAgeV3Candidate.AI_VERSION &&
+            !candidate.metabolicAi) known - "metabolic_policy" else known
+        return candidate.adjustments.map { it.key }.toSet().containsAll(required)
     }
 
     /** Fail closed on insufficient evidence: keep prior headline and its factors.
@@ -90,11 +95,13 @@ internal object FitnessAgeV2WeeklyCandidate {
         provenance: List<ScoreInputProvenanceRow>,
         saturday: String,
         result: FitnessAgeV2Candidate.Result?,
+        allowInitialLegacy: Boolean = false,
     ): Pair<List<MetricSeriesRow>, List<ScoreInputProvenanceRow>> {
+        if (result == null && allowInitialLegacy) return rows to provenance
         val output = publication(rows, provenance, saturday, result)
         val publishedV2 = output.second.any {
             it.day == saturday && it.key == "fitness_age" &&
-                it.algorithmVersion == FitnessAgeV2Candidate.VERSION
+                it.algorithmVersion == result?.algorithmVersion
         }
         if (result != null && publishedV2) return output
         fun held(day: String, key: String) = day == saturday &&
@@ -158,19 +165,28 @@ internal object FitnessAgeV2WeeklyCandidate {
             it.key == headline.key && it.day == headline.day && it.deviceId == headline.deviceId
         } ?: return rows to provenance
         val window = FitnessAgeV2Research.window(anchor)
+        val v3 = FitnessAgeV3Candidate.isV3(result.algorithmVersion)
         val summary = "ALKE multifactor wellness estimate; product heuristic, not a clinically validated combined age; " +
             "90-day window=${window.from} through ${window.through}; " +
             "estimated VO2 median=${result.vo2Median}; FRIEND reference=${result.referenceVo2}; " +
             "VO2 weeks=${result.vo2Weeks}; observed daily rows=${result.observedDays}; " +
             "historical VO2 estimator provenance required; all VO2 values are estimates, not CPET; " +
-            "illustrative age slope=${FitnessAgeV2Research.EXAMPLE_LOG_HAZARD_PER_YEAR}; " +
-            "sensitivity scenarios=${result.sensitivityLow} to ${result.sensitivityHigh}; " +
+            (if (v3) "cardio median-equivalent midpoint=${result.cardioReferenceAge}; reference boundary=${result.cardioBoundary}; cardio weight=${AlkeWeightedFitnessAge.CORE_WEIGHT}; strength minutes/week=${result.strengthMinutes}; strength budget years=${FitnessAgeV3Candidate.STRENGTH_BUDGET_YEARS}; "
+             else "illustrative age slope=${FitnessAgeV2Research.EXAMPLE_LOG_HAZARD_PER_YEAR}; sensitivity scenarios=${result.sensitivityLow} to ${result.sensitivityHigh}; ") +
             "contrasts (not additive)=" + result.contrasts.joinToString { "${it.key}=${it.years}" } +
             "; product adjustments=" + result.adjustments.joinToString { "${it.key}=${it.years}" } +
-            "; bounded adjustment=${result.adjustmentTotal}; secondary coefficients are ALKE policy, not clinical calibration"
-        return rows.map { if (it == headline) it.copy(value = result.estimatedAge) else it } to
-            provenance.map { if (it == trace) it.copy(
-                algorithmVersion = FitnessAgeV2Candidate.VERSION, observedInputs = summary,
-            ) else it }
+            "; bounded adjustment=${result.adjustmentTotal}; secondary coefficients are ALKE policy, not clinical calibration" +
+            (if (result.metabolicAi) "; " + trace.observedInputs.orEmpty() else "")
+        return rows.map {
+            if (it == headline) it.copy(value = result.estimatedAge)
+            else if (v3 && it.day == saturday && it.deviceId == headline.deviceId &&
+                it.key == "fitness_age_confidence") it.copy(value = 1.0)
+            else it
+        } to provenance.map {
+            if (it == trace) it.copy(algorithmVersion = result.algorithmVersion, observedInputs = summary)
+            else if (result.metabolicAi && it.day == saturday && it.deviceId == headline.deviceId &&
+                it.key == "fitness_factor_metabolic_delta") it.copy(observedInputs = summary)
+            else it
+        }
     }
 }

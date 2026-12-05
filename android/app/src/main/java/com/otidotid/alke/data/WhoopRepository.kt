@@ -2332,6 +2332,22 @@ class WhoopRepository(
      * is byte-identical there. Active id wins per day inside each bucket ([unionByDay]); imports still win
      * over computed across buckets ([mergeDaily]).
      */
+    /** Fitness Age alone may read the same owner's pre-rebrand computed history.
+     *  Current rows win, legacy aliases only fill gaps; no migration or writes.
+     *  Never include an unrelated strap namespace. Bound all legacy reads to the requested window.
+     */
+    internal fun fitnessAgeLegacyIds(deviceId: String): List<String> =
+        importedSourceIds(deviceId).map { "$it-noop" }.distinct()
+
+    internal suspend fun fitnessAgeDailyHistory(
+        deviceId: String, from: String, through: String, fresh: List<DailyMetric>,
+    ): List<DailyMetric> {
+        val current = daysMerged(deviceId).filter { it.day in from..through }
+        val legacy = fitnessAgeLegacyIds(deviceId).map { dao.dailyMetricsRange(it, from, through) }
+        return unionByDay(listOf(fresh.filter { it.day in from..through }, current) + legacy)
+            .sortedBy { it.day }
+    }
+
     suspend fun daysMerged(deviceId: String): List<DailyMetric> {
         val imported = unionByDay(importedSourceIds(deviceId).map { dao.days(it) })
         val computed = unionByDay(computedSourceIds(deviceId).map { dao.days(it) })

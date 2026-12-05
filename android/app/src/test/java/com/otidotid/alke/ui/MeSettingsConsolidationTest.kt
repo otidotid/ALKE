@@ -57,8 +57,28 @@ class MeSettingsConsolidationTest {
         assertFalse(dock.contains("Destination.Settings,"))
         assertFalse(dock.contains("Destination.MeDetailPage,"))
         assertTrue(nav.contains("page = page,"))
-        assertTrue(nav.contains("onOpenSelfHostedPush ="))
+        // Legacy route remains restorable, but the retired export must not reopen.
+        assertFalse(nav.contains("onOpenSelfHostedPush ="))
+        val retiredRoute = nav.substringAfter("composable(Destination.SelfHostedPush.route)")
+            .substringBefore("composable(Destination.TestCentre.route)")
+        assertTrue(retiredRoute.contains("WebSyncScreen()"))
+        assertFalse(retiredRoute.contains("SelfHostedPushScreen()"))
         assertTrue(nav.contains("GoogleAccountCard(accountOnly = true"))
         assertTrue(nav.contains("BackupSyncScreen(onOpenAccount ="))
     }
+    @Test fun retiredSelfHostedExportCannotBeOpenedOrScheduled() {
+        val me = source("src/main/java/com/otidotid/alke/ui/AlkeExperience.kt")
+        val settings = source("src/main/java/com/otidotid/alke/ui/SettingsScreen.kt")
+        val activity = source("src/main/java/com/otidotid/alke/ui/MainActivity.kt")
+        val scheduler = source("src/main/java/com/otidotid/alke/push/SelfHostedPushScheduler.kt")
+        val worker = source("src/main/java/com/otidotid/alke/push/SelfHostedPushWorker.kt")
+        assertFalse(me.contains("MeNavigationRow(\"Self-hosted Sync\""))
+        assertFalse(settings.contains("title = uiString(R.string.nav_self_hosted_push)"))
+        assertTrue(me.contains("MeNavigationRow(\"Web Sync\""))
+        assertTrue(activity.contains("SelfHostedPushScheduler.cancel(applicationContext)"))
+        assertTrue(activity.contains("WebSync.restoreScheduling(applicationContext)"))
+        assertTrue(scheduler.contains("internal val retired: Boolean get() = true"))
+        assertTrue(worker.contains("if (SelfHostedPushScheduler.retired) return Result.success()"))
+    }
+
 }

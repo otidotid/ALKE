@@ -70,6 +70,9 @@ class SelfHostedPushWorker(
     private enum class Status { NONE, SUCCESS, CONTINUING, RETRYING, FAILED }
 
     override suspend fun doWork(): Result {
+        // An old WorkManager request may run before MainActivity after an update.
+        // Retired export must never reach credential lookup, Room or HTTP.
+        if (SelfHostedPushScheduler.retired) return Result.success()
         val settings = SelfHostedPushSettings.from(applicationContext)
         // A stale request after disable exits before lease writes, network checks, Keystore, Room, or HTTP.
         val requestId = id.toString()

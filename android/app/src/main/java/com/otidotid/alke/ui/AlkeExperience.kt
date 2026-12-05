@@ -2194,7 +2194,6 @@ internal fun AlkeMeGroupExperience(
                     MeNavigationRow("Web Sync", "Private health analytics", Icons.Filled.CloudSync) { onDetail(MeSettingsPage.WEB_SYNC) }
                     MeNavigationRow("Fused Record", "Review merged records", Icons.Filled.Insights) { onNavigate(Destination.FusedRecord) }
                     MeNavigationRow("Data Provenance", "How readings are sourced", AlkeIcons.Pulse) { onDetail(MeSettingsPage.PROVENANCE) }
-                    MeNavigationRow("Self-hosted Sync", "Optional server export", Icons.Filled.Storage) { onNavigate(Destination.SelfHostedPush) }
                 }
                 MeGroup.HEALTH -> {
                     MeNavigationRow("Heart Rate & Effort", "Max HR, zones and effort calculation", AlkeIcons.Pulse) { onDetail(MeSettingsPage.HEART) }

@@ -213,25 +213,19 @@ private fun AlkeHeader(
     var showSyncHub by remember { mutableStateOf(false) }
     // Header belongs to the parent Scaffold (outside NavHost): live sync motion never
     // restarts when switching modules. Never pause an active sync merely for navigation.
-    val syncValues = if (syncing) {
-        // Keep this transition active for the entire true sync lifecycle; it is
-        // owned by the global header, never by a module that navigation can dispose.
+    val reduceMotion = rememberReduceMotion()
+    val syncPulse = if (syncing && !reduceMotion) {
+        // Only the mark's glow breathes, for the entire true sync lifecycle.
         val syncMotion = rememberInfiniteTransition(label = "alke-global-sync")
-        val spin by syncMotion.animateFloat(
-            initialValue = 0f, targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing)),
-            label = "sync-rotation",
-        )
-        val pulse by syncMotion.animateFloat(
+        syncMotion.animateFloat(
             initialValue = 0f, targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse),
+            animationSpec = infiniteRepeatable(
+                tween(1050, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
             label = "sync-aurora-pulse",
         )
-        spin to pulse
-    } else 0f to 0f
-    val spin = syncValues.first
-    val syncPulse = syncValues.second
+    } else null
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -247,40 +241,22 @@ private fun AlkeHeader(
         ) {
             Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
                 if (syncing) {
-                    // Preserve the original live syncing animation around the NEW mark.
-                    // It is hosted above NavHost, so changing screens cannot restart it.
-                    Canvas(Modifier.fillMaxSize().graphicsLayer { rotationZ = spin }) {
-                        val ring = 3.7.dp.toPx()
-                        val inset = ring / 2f + 3.dp.toPx()
-                        val ringSize = Size(size.width - inset * 2f, size.height - inset * 2f)
-                        val top = Offset(inset, inset)
-                        drawCircle(
-                            A.cyan.copy(alpha = 0.10f + 0.14f * syncPulse),
-                            radius = size.minDimension * 0.48f,
-                        )
-                        drawArc(
-                            brush = Brush.sweepGradient(listOf(A.cyan, A.gold, A.white, A.cyan)),
-                            startAngle = 0f, sweepAngle = 215f, useCenter = false,
-                            topLeft = top, size = ringSize,
-                            style = Stroke(width = ring, cap = StrokeCap.Round),
-                        )
-                        drawArc(
-                            color = A.gold.copy(alpha = 0.66f + 0.34f * syncPulse),
-                            startAngle = 250f, sweepAngle = 42f, useCenter = false,
-                            topLeft = top, size = ringSize,
-                            style = Stroke(width = ring, cap = StrokeCap.Round),
-                        )
-                    }
+                    // Feathered cyan glow follows the canonical A strokes, not a ring.
+                    // Read the pulse in the layer to avoid recomposing the whole header.
+                    Icon(
+                        painter = painterResource(R.drawable.alke_header_sync_glow),
+                        contentDescription = null,
+                        tint = Color.Unspecified,
+                        modifier = Modifier.size(39.dp).graphicsLayer {
+                            alpha = 0.45f + 0.55f * (syncPulse?.value ?: 0.7f)
+                        },
+                    )
                 }
                 Icon(
                     painter = painterResource(R.drawable.alke_header_minimal_mark),
                     contentDescription = null,
                     tint = Color.Unspecified,
-                    modifier = Modifier.size(39.dp).graphicsLayer {
-                        val scale = if (syncing) 1f + syncPulse * 0.07f else 1f
-                        scaleX = scale
-                        scaleY = scale
-                    },
+                    modifier = Modifier.size(39.dp),
                 )
                 if (hasSyncError || unreadCount > 0) {
                     Box(

@@ -182,10 +182,11 @@ class MainActivity : ComponentActivity() {
             runCatching { BackupSync.catchUpIfDue(applicationContext) }
         }
 
-        // Experimental self-hosted push: launch only queues a catch-up when fully configured and
-        // enabled. The Activity never reads health rows, credentials, or performs network I/O.
+        // Retire the old self-hosted export, including already queued work.
+        // ALKE Web Sync is the independent supported dashboard path.
         lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { SelfHostedPushScheduler.enqueueLaunchCatchUp(applicationContext) }
+            runCatching { SelfHostedPushScheduler.cancel(applicationContext) }
+            runCatching { com.otidotid.alke.websync.WebSync.restoreScheduling(applicationContext) }
         }
 
         // Load the Light/Dark/System + chart-colour preferences before first composition so the theme

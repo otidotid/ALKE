@@ -36,7 +36,8 @@ class PremiumV625DesignLockTest {
         // HrEventVisuals remains unchanged; WorkoutsScreen and TodayScreen are pinned to the reviewed v679 HR-only revision.
         // v629: owner-approved post-sync cloud activity evidence and classification update.
         // Pin the reviewed Worker blob independently of approved UI revisions.
-        assertEquals("5a34dda12c4220283c026b8b46176d78081c634b",gitBlob(File(root(),"cloud-coach/worker.js")))
+        // v686 owner-approved Coach-only time/evidence transport; other pinned surfaces unchanged.
+        assertEquals("9d47111d421ff2a2811b8b986980e517b9e6d0cf",gitBlob(File(root(),"cloud-coach/worker.js")))
     }
     @Test fun consolidatedRoutesAndExistingPinIds() {
         val nav=ui("AppRoot.kt")
@@ -51,9 +52,11 @@ class PremiumV625DesignLockTest {
         val experience=ui("AlkeExperience.kt")
         assertTrue(experience.contains("history = ageHistory.takeLast(12).map { it.fitnessAge }"))
         val insight=ui("InsightsScreen.kt")
-        val keys=listOf("ConsolidatedInsightSignals(insightDay)","Text(\"Daily Journal\"","Text(\"Personal Analytics\"","ConsolidatedInsightAiSummary(aiSummary")
+        val keys=listOf("ConsolidatedInsightSignals(insightDay)","Text(\"Daily Journal\"","PremiumJournalTile(\"Journal\"","PremiumJournalTile(\"Mood\"","PremiumJournalTile(\"Caffeine\"","PremiumJournalTile(\"Calories\"","ConsolidatedInsightAiSummary(aiSummary")
         val indexes=keys.map { insight.indexOf(it) }
         assertTrue(indexes.all { it>=0 } && indexes.zipWithNext().all { it.first<it.second })
+        assertFalse(insight.contains("Text(\"Personal Analytics\""))
+        assertTrue(insight.contains("relationships = relationshipsEvidence"))
         val sleep=ui("SleepScreen.kt")
         assertTrue(sleep.contains("Sleep Details"))
         assertTrue(sleep.contains("TOTAL DAILY SLEEP"))

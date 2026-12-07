@@ -153,3 +153,40 @@ test('v629 native gait corroboration, missing data, and no generic exertion auto
   const invalid=await worker.fetch(req('MEDIUM',bins,[],Array.from({length:30},()=>[20,20,30])),env);
   assert.equal(invalid.status,400);
 });
+
+
+test('v686 coach clock and measured zone validation', async () => {
+  const { coachClockContext, coachZoneEvidence } = await import('./worker.js');
+  assert.match(coachClockContext({localDateTime:'2026-12-07T21:37:00+07:00',timeZone:'Asia/Jakarta'}), /21:37/);
+  assert.match(coachClockContext({localHour:21}), /hour: 21/);
+  assert.match(coachClockContext({localHour:99}), /not supplied/);
+  assert.equal(coachZoneEvidence({schemaVersion:'alke-hr-zones-v1',maxHr:190,lowerBpm:[90,100,110,120,130,140]}),'');
+  const evidence={schemaVersion:'alke-hr-zones-v1',maxHr:190,lowerBpm:[90,110,130,150,170],
+    windows:[{period:'LAST_7_COMPLETE_DAYS',source:'MEASURED_HR_REBINNED',startTs:1760000000,endTs:1760604800,
+      eligibleSeconds:1000,observedSeconds:600,zoneSeconds:[0,100,200,200,100,0]}]};
+  assert.match(coachZoneEvidence(evidence), /observed HR seconds 600/);
+  evidence.windows[0].observedSeconds=601;
+  assert.doesNotMatch(coachZoneEvidence(evidence), /observed HR seconds/);
+});
+test('v686 late recap sends actual time and selected HR evidence to Groq', async t => {
+  const original=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=original;});
+  let captured="";
+  globalThis.fetch=async(url,opts)=>{
+    const body=JSON.parse(opts.body);
+    captured=body.messages.map(m=>m.content).join("\n");
+    return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:'Your day is almost complete; reflect on recovery and plan tomorrow.'}}],usage:{total_tokens:120}}),{status:200});
+  };
+  const body={userId:'test-user-v686',conversationId:'test-v686',question:'recap today',
+    localHour:21,localDateTime:'2026-12-07T21:37:00+07:00',timeZone:'Asia/Jakarta',personalDataConsent:true,
+    baseHealthContext:'Daily recovery 80',healthContext:'legacy',requestedContext:'HR 2026-12-07 19:00 avg 87 bpm',
+    recentMessages:[]};
+  const response=await worker.fetch(new Request('https://example.test/v1/coach/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}),{GROQ_API_KEY:'mock-test-only',DISABLE_EXTERNAL_REFERENCES:'true'});
+  assert.equal(response.status,200,await response.clone().text());
+  assert.match(captured,/21:37:00\+07:00/);
+  assert.match(captured,/HR 2026-12-07 19:00 avg 87 bpm/);
+  assert.match(captured,/retrospective recap/i);
+  body.personalDataConsent=false;
+  await worker.fetch(new Request('https://example.test/v1/coach/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}),{GROQ_API_KEY:'mock-test-only',DISABLE_EXTERNAL_REFERENCES:'true'});
+  assert.doesNotMatch(captured,/HR 2026-12-07 19:00 avg 87 bpm/);
+});

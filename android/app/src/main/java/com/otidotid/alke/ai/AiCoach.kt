@@ -114,8 +114,18 @@ class AiCoach(
             runCatching { buildTodayNutritionContext(ctx) }.getOrNull()
         } else null
 
+        val localNow = java.time.ZonedDateTime.now()
+        val retrievalDays = if (consent) runCatching { repo.daysMerged(activeStrapId()) }.getOrDefault(emptyList()) else emptyList()
+        val requestedContext = if (consent) {
+            val requestedQuestion = history.last().text
+            try {
+                CoachDataContext.build(ctx, repo, activeStrapId(), retrievalDays, requestedQuestion,
+                    includeSignals && AlkePrefs.coachSignals(ctx), { from, to -> visibleWorkoutRows(from, to) }, localNow)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { "Requested local evidence unavailable; this does not prove the wearable failed to record." }
+        } else ""
         val healthContext = if (consent) {
-            val days = runCatching { repo.daysMerged(activeStrapId()) }.getOrDefault(emptyList())
+            val days = retrievalDays
             val stress = runCatching { stressLineToday() }.getOrNull()
             val signals = if (includeSignals) runCatching { buildSignalsContext() }.getOrNull() else null
             val workouts = runCatching { recentWorkoutsBlock(ctx) }.getOrNull()
@@ -136,8 +146,11 @@ class AiCoach(
             conversationId = conversationId,
             question = history.last().text,
             recentMessages = history.dropLast(1),
-            healthContext = healthContext,
+            healthContext = if (consent && AiKeyStore.readConsent(ctx)) healthContext else NO_CONSENT_NOTE,
             systemPrompt = resolveSystemPrompt(ctx),
+            requestedContext = if (consent && AiKeyStore.readConsent(ctx) &&
+                (!includeSignals || AlkePrefs.coachSignals(ctx))) requestedContext else "",
+            personalDataConsent = consent && AiKeyStore.readConsent(ctx),
         )
         if (labPlan != null) {
             val findings = LabInterpretationBatcher.run(labPlan, ::labConsentNow,

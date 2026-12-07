@@ -36,7 +36,8 @@ class PremiumV625DesignLockTest {
         // HrEventVisuals remains unchanged; WorkoutsScreen and TodayScreen are pinned to the reviewed v679 HR-only revision.
         // v629: owner-approved post-sync cloud activity evidence and classification update.
         // Pin the reviewed Worker blob independently of approved UI revisions.
-        assertEquals("5a34dda12c4220283c026b8b46176d78081c634b",gitBlob(File(root(),"cloud-coach/worker.js")))
+        // v686 owner-approved Coach-only time/evidence transport; other pinned surfaces unchanged.
+        assertEquals("251cb33afdcde4b5cd5f4bcb424ea419fd3fe14c",gitBlob(File(root(),"cloud-coach/worker.js")))
     }
     @Test fun consolidatedRoutesAndExistingPinIds() {
         val nav=ui("AppRoot.kt")

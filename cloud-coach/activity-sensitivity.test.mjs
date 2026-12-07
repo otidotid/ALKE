@@ -174,8 +174,9 @@ test('v686 late recap sends actual time and selected HR evidence to Groq', async
   let captured="";
   globalThis.fetch=async(url,opts)=>{
     const body=JSON.parse(opts.body);
-    captured=body.messages.map(m=>m.content).join("\n");
-    return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:'Your day is almost complete; reflect on recovery and plan tomorrow.'}}],usage:{total_tokens:120}}),{status:200});
+    assert.match(String(url), /\/responses$/);
+    captured=JSON.stringify(body.input);
+    return new Response(JSON.stringify({status:'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'Your day is almost complete; reflect on recovery and plan tomorrow.'}]}]}),{status:200});
   };
   const body={userId:'test-user-v686',conversationId:'test-v686',question:'recap today',
     localHour:21,localDateTime:'2026-12-07T21:37:00+07:00',timeZone:'Asia/Jakarta',personalDataConsent:true,

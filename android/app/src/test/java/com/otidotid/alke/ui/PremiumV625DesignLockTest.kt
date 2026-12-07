@@ -37,7 +37,7 @@ class PremiumV625DesignLockTest {
         // v629: owner-approved post-sync cloud activity evidence and classification update.
         // Pin the reviewed Worker blob independently of approved UI revisions.
         // v686 owner-approved Coach-only time/evidence transport; other pinned surfaces unchanged.
-        assertEquals("251cb33afdcde4b5cd5f4bcb424ea419fd3fe14c",gitBlob(File(root(),"cloud-coach/worker.js")))
+        assertEquals("9d47111d421ff2a2811b8b986980e517b9e6d0cf",gitBlob(File(root(),"cloud-coach/worker.js")))
     }
     @Test fun consolidatedRoutesAndExistingPinIds() {
         val nav=ui("AppRoot.kt")

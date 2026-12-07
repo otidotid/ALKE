@@ -191,7 +191,8 @@ class CloudCoachClient(
         // The old Worker also receives a bounded priority prefix; the new Worker reads the separate envelope.
         val baseContext = if (personalDataConsent == false || (personalDataConsent == true && !dataAllowed))
             AiCoach.NO_CONSENT_NOTE else healthContext
-        val legacyContext = listOf(clockLine, priorityEvidence, baseContext).filter { it.isNotBlank() }.joinToString("\n\n")
+        val legacyContext = if (isolatedContext || personalDataConsent == null) baseContext
+            else listOf(clockLine, priorityEvidence, baseContext).filter { it.isNotBlank() }.joinToString("\n\n")
         val payload = JSONObject()
             .put("userId", if (isolatedContext) "insights-${UUID.randomUUID()}" else CloudCoachIdentity.id(context))
             .put("conversationId", id)
@@ -231,6 +232,14 @@ class CloudCoachClient(
                 if (isAgingCoach) payload.put("personalDataConsent", true)
                 if (payload.toString().toByteArray(Charsets.UTF_8).size > 128 * 1024) payload.remove("hrZoneContext")
             }
+        }
+        // Recheck after any suspendable local zone queries, immediately before egress.
+        if (personalDataConsent == true && !AiKeyStore.readConsent(context)) {
+            payload.put("personalDataConsent", false)
+            payload.put("healthContext", AiCoach.NO_CONSENT_NOTE)
+            payload.put("baseHealthContext", AiCoach.NO_CONSENT_NOTE)
+            payload.put("requestedContext", "")
+            payload.remove("hrZoneContext")
         }
         val request = Request.Builder()
             .url("$baseUrl/v1/coach/chat")

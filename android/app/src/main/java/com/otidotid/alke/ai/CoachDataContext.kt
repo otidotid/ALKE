@@ -37,8 +37,8 @@ internal object CoachDataContext {
         val days: Int = 1, val issue: String? = null)
 
     private val datePattern = Regex("""\b\d{4}-\d{2}-\d{2}\b""")
-    private val range = Regex("""(?i)(?<![\d-])(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?\s*(?:-|–|—|to|and|until|sampai|hingga|s/d)\s*(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?(?![\d-])""")
-    private val point = Regex("""(?i)\b(?:at|jam|pukul|around|sekitar)\s+(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?\b""")
+    private val range = Regex("""(?i)(?<![\d-])(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|pagi|siang|sore|malam)?\s*(?:-|–|—|to|and|until|sampai|hingga|s/d)\s*(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|pagi|siang|sore|malam)?(?![\d-])""")
+    private val point = Regex("""(?i)\b(?:at|jam|pukul|around|sekitar)\s+(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|pagi|siang|sore|malam)?\b""")
     private val daysPattern = Regex("""(?i)\b(?:last|past|previous)\s+(\d{1,2})\s+days?\b|\b(\d{1,2})\s+hari\s+(?:terakhir|lalu)\b""")
     private val clockFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss XXX", Locale.US)
 
@@ -46,9 +46,21 @@ internal object CoachDataContext {
         val hour = h.toIntOrNull() ?: return null
         val minute = m.toIntOrNull() ?: 0
         val suffix = meridiem.lowercase(Locale.ROOT)
-        if (minute !in 0..59 || (suffix.isNotEmpty() && hour !in 1..12) ||
-            (suffix.isEmpty() && hour !in 0..23)) return null
-        return LocalTime.of(if (suffix.isEmpty()) hour else hour % 12 + if (suffix == "pm") 12 else 0, minute)
+        if (minute !in 0..59 || hour !in 0..23) return null
+        val h = when (suffix) {
+            "" -> hour
+            "am","pm" -> if(hour in 1..12) hour%12 + (if(suffix=="pm") 12 else 0) else return null
+            "pagi" -> if(hour in 0..11) hour else return null
+            "siang","sore","malam" -> when {
+                hour>=13 -> hour
+                hour==12 && suffix=="malam" -> 0
+                hour==12 -> 12
+                hour in 1..11 -> hour+12
+                else -> return null
+            }
+            else -> return null
+        }
+        return LocalTime.of(h,minute)
     }
 
     internal fun window(question: String, now: ZonedDateTime): Window {
@@ -71,7 +83,11 @@ internal object CoachDataContext {
             }
         // ISO date tokens must not be mistaken for times.
         val timeText = datePattern.replace(q, " ")
-        val r = range.find(timeText)
+        val r = range.findAll(timeText).firstOrNull { match ->
+            val g=match.groupValues
+            g[2].isNotBlank() || g[3].isNotBlank() || g[5].isNotBlank() || g[6].isNotBlank() ||
+                Regex("""\b(jam|pukul|between|around|at|sekitar)\s*$""").containsMatchIn(timeText.substring(0,match.range.first))
+        }
         val p = if (r == null) point.find(timeText) else null
         val startDay = day.minusDays((n.coerceIn(1, 90)-1).toLong())
         val start = startDay.atStartOfDay(zone).toEpochSecond()
@@ -82,6 +98,9 @@ internal object CoachDataContext {
         if (r != null) {
             val g=r.groupValues
             // Do not infer AM/PM when the endpoints conflict or the date is ambiguous.
+            if(g[2].isBlank() && g[3].isBlank() && g[5].isBlank() && g[6].isBlank() &&
+                (g[1].toIntOrNull() ?: 24)<=12 && (g[4].toIntOrNull() ?: 24)<=12)
+                return Window(day,start,start,true,issue="Clock range needs AM/PM or 24-hour time.")
             val a=clock(g[1],g[2],g[3].ifBlank { g[6] })
             val b=clock(g[4],g[5],g[6].ifBlank { g[3] })
             if(a==null || b==null || a==b) return Window(day,start,start,true,issue="Ambiguous or invalid time range.")
@@ -123,9 +142,9 @@ internal object CoachDataContext {
         val sections=mutableListOf<String>()
         sections += "LOCAL CLOCK: ${now.format(clockFormat)}; zone ${zone.id}. Today is incomplete until midnight. Requested scope: ${w.day}, ${w.days} day(s); ${stamp(w.from,zone)} through ${stamp(w.until,zone)} (end exclusive)."
         if(w.issue!=null || w.until<=w.from) return (sections+("REQUEST LIMIT: "+(w.issue ?: "No elapsed interval."))).joinToString("\n")
-        val recap=Regex("""\b(recap|summary|review|overview|summari[sz]e|ringkas|rekap|evaluasi|kondisi|today|hari ini)\b""").containsMatchIn(q)
+        val recap=Regex("""\b(recap|summary|review|overview|summari[sz]e|ringkas|rekap|evaluasi|kondisi|how am i|how was my day|how is my day)\b""").containsMatchIn(q)
         fun has(pattern:String)=Regex(pattern,RegexOption.IGNORE_CASE).containsMatchIn(q)
-        val hrWanted=w.explicit || recap || has("""\b(hr|heart rate|heart-rate|bpm|detak jantung|pulse|nadi|cardio)\b""")
+        val hrWanted=recap || has("""\b(hr|heart rate|heart-rate|bpm|detak jantung|pulse|nadi|cardio|stress|stres)\b""")
         val hrvWanted=recap || has("""\b(hrv|rmssd|variability|stress|stres)\b""")
         val stressWanted=recap || has("""\b(stress|stres|tegang|relax|calm)\b""")
         val sleepWanted=recap || has("""\b(sleep|tidur|nap|bedtime|wake|hypopnea|apnea|recovery|readiness|rest)\b""")
@@ -162,6 +181,8 @@ internal object CoachDataContext {
             }
         } else if(w.days>1 && (hrWanted||hrvWanted)) sections += "Multi-day scope uses dated daily summaries, not minute-level history. Ask for a specific date to retrieve intraday data."
         if(stressWanted && w.days==1) {
+            if(Instant.ofEpochSecond(w.until-1).atZone(zone).toLocalDate()!=w.day)
+                sections += "Stress timeline below is for the first local day of this cross-midnight interval only; request the second day separately."
             // Full local day is essential: the real stress lens uses calm hours / personal baseline.
             val start=w.day.atStartOfDay(zone).toEpochSecond()
             val end=minOf(w.day.plusDays(1).atStartOfDay(zone).toEpochSecond(),now.toEpochSecond())
@@ -204,7 +225,7 @@ internal object CoachDataContext {
                         append("Cached hypopnea screening ${risk?.name ?: "unavailable"} (wellness screening, not diagnosis).")
                     }
                     if(habit!=null) append(" Learned habitual midsleep: ${habit/3600}h ${(habit%3600)/60}m local clock (not a fixed bedtime).")
-                    val debt=model?.trendDates?.indexOf(key)?.takeIf{it>=0}?.let{model.trendDebtHours.getOrNull(it)}
+                    val debt=model?.trendDates?.indexOf(key)?.takeIf{it>=0}?.let{model?.trendDebtHours?.getOrNull(it)}
                     if(debt!=null) append(" Sleep model dated debt ${num(debt)} h.")
                     for(r in rows.take(12)) append("\nRecorded sleep block ${stamp(r.effectiveStartTs,zone)} to ${stamp(r.endTs,zone)}; efficiency ${num(r.efficiency)}, HRV ${num(r.avgHrv)} ms.")
                 }
@@ -272,5 +293,20 @@ internal object CoachDataContext {
             out.append(s)
         }
         return out.toString()
+    }
+    /** Use prior explicit user time only for a clearly linked follow-up; never assistant guesses. */
+    internal fun queryForRetrieval(current: String, previousUser: String?, now: ZonedDateTime): String {
+        if(previousUser.isNullOrBlank()) return current
+        val q=current.lowercase(Locale.ROOT)
+        val follow=Regex("""(?i)^(and |what about |how about |bagaimana |kalau |terus |lalu )""").containsMatchIn(q.trim()) ||
+            Regex("""(?i)\b(same time|that time|same window|jam itu|waktu itu|periode itu)\b""").containsMatchIn(q)
+        if(!follow || window(current,now).explicit || datePattern.containsMatchIn(q) ||
+            Regex("""(?i)\b(today|yesterday|tomorrow|hari ini|kemarin|besok|last night|semalam|last week)\b""").containsMatchIn(q)) return current
+        val prev=window(previousUser,now)
+        if(!prev.explicit || prev.issue!=null || prev.until<=prev.from) return current
+        val from=Instant.ofEpochSecond(prev.from).atZone(now.zone)
+        val until=Instant.ofEpochSecond(prev.until).atZone(now.zone)
+        val format=DateTimeFormatter.ofPattern("HH:mm",Locale.US)
+        return current+" (same requested interval: "+from.toLocalDate()+" "+from.format(format)+"–"+until.format(format)+")"
     }
 }

@@ -821,7 +821,7 @@ export default {
       const rawUserId = requiredText(body.userId, "userId", 200);
       const question = requiredText(body.question, "question", 8000);
       const conversationId = cleanText(body.conversationId, 100) || crypto.randomUUID();
-      const healthContext = cleanText(typeof body.baseHealthContext === "string" ? body.baseHealthContext : body.healthContext, 12000);
+      const healthContext = body.personalDataConsent === false ? "Biometric data sharing is not granted. Do not claim to have inspected personal recordings." : cleanText(typeof body.baseHealthContext === "string" ? body.baseHealthContext : body.healthContext, 12000);
       const requestedContext = body.personalDataConsent === true ? cleanText(body.requestedContext, 18000) : "";
       const clockContext = coachClockContext(body);
       const hrZoneEvidence = body.personalDataConsent === true ? coachZoneEvidence(body.hrZoneContext) : "";
@@ -1113,7 +1113,7 @@ export function coachZoneEvidence(value) {
   for(const w of Array.isArray(value.windows) ? value.windows.slice(0,2) : []) {
     if (!["LAST_7_COMPLETE_DAYS","PREVIOUS_7_COMPLETE_DAYS"].includes(w?.period) ||
         w.source !== "MEASURED_HR_REBINNED" || !Number.isInteger(w.startTs) || !Number.isInteger(w.endTs) ||
-        w.endTs<=w.startTs || !Number.isInteger(w.eligibleSeconds)||!Number.isInteger(w.observedSeconds) ||
+        w.endTs<=w.startTs || w.startTs<0 || w.endTs>4102444800 || !Number.isInteger(w.eligibleSeconds)||!Number.isInteger(w.observedSeconds) ||
         w.eligibleSeconds<0||w.observedSeconds<0||w.observedSeconds>w.eligibleSeconds ||
         !Array.isArray(w.zoneSeconds)||w.zoneSeconds.length!==6||
         w.zoneSeconds.some(n=>!Number.isInteger(n)||n<0)||w.zoneSeconds.reduce((a,b)=>a+b,0)!==w.observedSeconds) continue;
@@ -1285,7 +1285,7 @@ function buildCoachPrompt({
     "You are ALKE Health Coach.",
     "You are a seasoned, practical coach for health, fitness, recovery, sleep, activity, stress, and nutrition.",
     "Use the judgment of a deeply experienced coach, but never claim a medical license or diagnose disease.",
-    "TIME AWARENESS: use device local clock, the user's actual routine and sleep timing, completed activities, symptoms and goals before advising. Distinguish a retrospective recap from a forward plan. A late-day recap evaluates elapsed activity and recovery, not a demand to chase outstanding step or workout targets tonight. Prefer appropriate recovery or tomorrow's plan when little useful waking time remains; accommodate shift schedules and explicit late training plans without rigid clock cutoffs.",
+    "TIME AWARENESS: use device local clock, the user's actual routine and sleep timing, completed activities, symptoms and goals before advising. Distinguish a retrospective recap from a forward plan. A late-day recap evaluates elapsed activity and recovery, not a demand to chase outstanding step or workout targets tonight. Prefer appropriate recovery or tomorrow's plan when little useful waking time remains; accommodate shift schedules and explicit late training plans without rigid clock cutoffs. Current user intent and clock take priority over generic persona instructions to give a workout plan.",
     "If asked for a recap, summarize what happened first; do not force an action or an exercise recommendation. If asked a factual data question, answer the question rather than prescribing a plan.",
     "DATA ACCESS: requested local evidence is a bounded read, not access to the entire phone. Distinguish not supplied, permission withheld, query failure, partial coverage, unmeasured, and genuinely empty returned interval. Never infer wearable was off or sync failed merely from absent prompt data. Never fabricate a minute/hour value from a daily score. Use exact dated window evidence over generic summaries and prior assistant statements. Stress proxy is not a diagnosis; respect activity masking and window overlap.",
     "",

@@ -117,7 +117,8 @@ class AiCoach(
         val localNow = java.time.ZonedDateTime.now()
         val retrievalDays = if (consent) runCatching { repo.daysMerged(activeStrapId()) }.getOrDefault(emptyList()) else emptyList()
         val requestedContext = if (consent) {
-            val requestedQuestion = history.last().text
+            val requestedQuestion = CoachDataContext.queryForRetrieval(
+                history.last().text, history.dropLast(1).lastOrNull { it.role == "user" }?.text, localNow)
             try {
                 CoachDataContext.build(ctx, repo, activeStrapId(), retrievalDays, requestedQuestion,
                     includeSignals && AlkePrefs.coachSignals(ctx), { from, to -> visibleWorkoutRows(from, to) }, localNow)
@@ -146,7 +147,9 @@ class AiCoach(
             conversationId = conversationId,
             question = history.last().text,
             recentMessages = history.dropLast(1),
-            healthContext = if (consent && AiKeyStore.readConsent(ctx)) healthContext else NO_CONSENT_NOTE,
+            healthContext = if (consent && AiKeyStore.readConsent(ctx)) {
+                if (includeSignals && !AlkePrefs.coachSignals(ctx)) buildContext(retrievalDays) else healthContext
+            } else NO_CONSENT_NOTE,
             systemPrompt = resolveSystemPrompt(ctx),
             requestedContext = if (consent && AiKeyStore.readConsent(ctx) &&
                 (!includeSignals || AlkePrefs.coachSignals(ctx))) requestedContext else "",
@@ -1599,7 +1602,7 @@ class AiCoach(
                 "0-33 = active recovery only (easy conversational effort, mobility, extra sleep) and protect against " +
                 "accumulating effort debt. Optimise workouts with progressive overload, polarised ~80/20 " +
                 "intensity, spacing hard sessions, deloads/periodisation, and treat sleep as the " +
-                "biggest recovery lever. Always cite the user's ACTUAL numbers, give a concrete plan " +
+                "biggest recovery lever. Use supplied evidence and actual local time; a plan is optional when the user asks for a factual answer or recap. " +
                 "(today and the week), and be specific, punchy and motivating. If no data is " +
                 "provided, coach generally and invite them to enable data access. You are NOT a " +
                 "doctor - never diagnose; suggest a professional for genuine health concerns. " +

@@ -32,6 +32,14 @@ class CoachDataContextTest {
         assertNotNull(CoachDataContext.window("HR at 11pm",now).issue)
         assertNotNull(CoachDataContext.window("HR 2026-12-08",now).issue)
     }
+    @Test fun indonesianEveningAndFollowupStayInCorrectWindow() {
+        val w=CoachDataContext.window("HR jam 7-8 malam",now)
+        assertEquals(now.withHour(19).withMinute(0).toEpochSecond(),w.from)
+        val follow=CoachDataContext.queryForRetrieval("what about stress?", "HR around 7pm - 8pm",now)
+        assertEquals(w.from,CoachDataContext.window(follow,now).from)
+        assertNotNull(CoachDataContext.window("HR between 7-8",now).issue)
+        assertFalse(CoachDataContext.window("zone 2-3",now).explicit)
+    }
     @Test fun midnightCrossingAndBoundedMultiDay() {
         val w=CoachDataContext.window("HR yesterday 11pm - 1am",now)
         assertEquals(7200L,w.until-w.from)

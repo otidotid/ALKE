@@ -47,8 +47,8 @@ class HelioNativeSource(
     private val dataUuid = UUID.fromString("00000005-0000-3512-2118-0009af100700")
     private val batteryService = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb")
     private val batteryChar = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb")
-    private fun say(s: String) { HelioLab.status.value = s; log("Helio: " + s) }
-    override fun scan() { say("Select the Helio Strap in Add Device") }
+    private fun say(s: String) { HelioLab.status.value = s; log( "T-Rex: " + s) }
+    override fun scan() { say("Select the T-Rex Ultra 2 in Add Device") }
     @Synchronized override fun connect(address: String) {
         // SourceCoordinator and foreground-service entry points may both start the same source.
         // Do not cancel a GATT handshake already running for the selected address.
@@ -152,7 +152,7 @@ class HelioNativeSource(
             HelioLab.linkFailure.value="None"
             say("BLE connected · services discovered")
             HelioLab.liveState.update { it.copy(connected=true) }
-            repo.upsertDevice(id,addr,"Helio Strap")
+            repo.upsertDevice(id,addr,"Amazfit T-Rex Ultra 2")
             jobs += launch { while(isActive) {
                 delay(2000)
                 hrLock.withLock {
@@ -288,7 +288,7 @@ class HelioNativeSource(
                 } catch(e:Exception) {
                     if(!currentCoroutineContext().isActive) throw e
                     HelioLab.historyStatus.value="Incomplete: "+e.javaClass.simpleName
-                    publishHistoryState(ready=true,syncing=false,error="Helio history incomplete")
+                    publishHistoryState(ready=true,syncing=false,error="T-Rex history incomplete")
                 }
                 if(!gatt.connected.value) break
                 withTimeoutOrNull(300_000L) { request.receive() }
@@ -326,7 +326,7 @@ class HelioNativeSource(
             }, ctrl, data)
             val version = client.queryVersion()
             val advertised = version?.supportedTypes()
-            val specs = HistoryTypeSpecs.plan(advertised, s.features).filter { it.parser != null && it.code in setOf(1,2,5,18,19,37,38,46,56,58,72,73,76,78,86,87) }
+            val specs = if (advertised == null) emptyList() else HistoryTypeSpecs.plan(advertised, s.features).filter { it.parser != null && it.code in setOf(1,2,5,18,19,37,38,46,56,58,72,73,76,78,86,87) }
             val store = HelioHistoryStore(repo, id, zone)
             val prefs = context.getSharedPreferences("helio-history-cursors", Context.MODE_PRIVATE)
             val now = System.currentTimeMillis() / 1000
@@ -342,13 +342,13 @@ class HelioNativeSource(
                 while (rounds++ < 48 && gatt.connected.value) {
                     when (val chunk = client.fetch(spec.code, cursor, zone, previous)) {
                         GdspFetch.Empty -> break
-                        is GdspFetch.Failed -> { failures++; log("Helio history type ${spec.code}: refused/incomplete"); break }
+                        is GdspFetch.Failed -> { failures++; log("T-Rex history type ${spec.code}: refused/incomplete"); break }
                         is GdspFetch.Chunk -> {
                             val parser = spec.parser ?: break
                             val context = ParseContext(chunk.headerTime,
                                 activityRecordSize = if (spec.code == 1) ActivityLayout.recordSize(chunk.payload, chunk.sizeField, s.features) else 4)
                             when (val parsed = parser.parse(chunk.payload, context)) {
-                                is ParseResult.Failure -> { failures++; log("Helio history type ${spec.code}: decode failed"); break }
+                                is ParseResult.Failure -> { failures++; log("T-Rex history type ${spec.code}: decode failed"); break }
                                 is ParseResult.Success -> {
                                     store.accept(parsed.records)
                                     count += parsed.records.size
@@ -377,7 +377,7 @@ class HelioNativeSource(
             store.refreshDays()
             val complete = specs.isNotEmpty() && failures == 0 && gatt.connected.value
             publishHistoryState(ready=true, syncing=false, completed=complete,
-                error=if (complete) null else "Helio history incomplete")
+                error=if (complete) null else "T-Rex history incomplete")
             if (count > 0) {
                 // Honor existing per-installation consent/token gates. Never copy credentials from production.
                 CloudSleepSettings.schedule(context, immediate = true)

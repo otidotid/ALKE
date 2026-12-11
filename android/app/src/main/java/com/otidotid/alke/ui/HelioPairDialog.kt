@@ -1,5 +1,9 @@
 package com.otidotid.alke.ui
 
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -9,80 +13,124 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.otidotid.alke.ble.WhoopConnectionService
 import com.otidotid.alke.data.PairedDeviceRow
 import com.otidotid.alke.data.SourceKind
 import com.otidotid.alke.data.DeviceStatus
 import com.otidotid.alke.helio.HelioLab
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.openstrap.app.ble.BleScanner
+import org.openstrap.app.ble.HELIO_STRAP_NAMES
+
+private data class HelioChoice(val address: String, val name: String, val origin: String)
+
+@SuppressLint("MissingPermission")
+private fun existingHelioChoices(context: Context): List<HelioChoice> {
+    val manager = context.getSystemService(BluetoothManager::class.java) ?: return emptyList()
+    val connected = runCatching { manager.getConnectedDevices(BluetoothProfile.GATT) }.getOrDefault(emptyList())
+    val bonded = runCatching { manager.adapter?.bondedDevices.orEmpty() }.getOrDefault(emptySet())
+    val connectedAddresses = connected.map { it.address }.toSet()
+    return (connected + bonded).distinctBy { it.address }.mapNotNull { device ->
+        val name = runCatching { device.name }.getOrNull().orEmpty()
+        if (!HELIO_STRAP_NAMES.any { name.startsWith(it, ignoreCase = true) } &&
+            !name.startsWith("Helio Strap", ignoreCase = true)) return@mapNotNull null
+        HelioChoice(device.address, name, if (device.address in connectedAddresses) "Connected in Android" else "Paired in Android")
+    }
+}
 
 @Composable
 internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val scanner = remember { viewModel.makeHuamiScanner() }
-    val found by scanner.discovered.collectAsState()
-    val scanning by scanner.scanning.collectAsState()
+    val scanner = remember { BleScanner(ctx.applicationContext) }
     val status by HelioLab.status.collectAsState()
-    val scanError by scanner.needsPairing.collectAsState()
+    var existing by remember { mutableStateOf(existingHelioChoices(ctx)) }
+    var found by remember { mutableStateOf<List<HelioChoice>>(emptyList()) }
+    var scanning by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf("") }
+    var fullSync by remember { mutableStateOf(!HelioLab.liveOnly(ctx)) }
     var key by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    val requestScan = rememberRequestScan { scanner.scan() }
-    LaunchedEffect(Unit) {
-        selected = viewModel.pairedDevices().firstOrNull { it.id==HelioLab.ID }?.peripheralId.orEmpty()
+    val requestScan = rememberRequestScan {
+        existing = existingHelioChoices(ctx)
+        found = emptyList()
+        error = ""
+        scanning = true
     }
-    LaunchedEffect(scanning) { if (scanning) { kotlinx.coroutines.delay(15_000); scanner.stopScan() } }
-    DisposableEffect(Unit) { onDispose { scanner.stop() } }
+    LaunchedEffect(scanning) {
+        if (scanning) {
+            try {
+                withTimeoutOrNull(15000L) {
+                    scanner.scan().collect { device ->
+                        found = (found.filterNot { it.address == device.address } +
+                            HelioChoice(device.address, device.name, "Nearby · ${device.rssi} dBm"))
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "Bluetooth scan failed"
+            } finally { scanning = false }
+        }
+    }
+    val choices = (existing + found).distinctBy { it.address }
     val requestConnect = rememberRequestScan {
-        if (android.os.Build.VERSION.SDK_INT>=31 && androidx.core.content.ContextCompat.checkSelfPermission(ctx,android.Manifest.permission.BLUETOOTH_CONNECT)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            error = "Allow Nearby devices permission in Android settings."
-        } else if (!android.bluetooth.BluetoothAdapter.checkBluetoothAddress(selected.trim().uppercase())) {
-            error = "Select your Helio or enter its Bluetooth address."
-        } else if (found.any { it.address.equals(selected.trim(), true) && !it.connectable }) {
-            error = "This advertisement is not connectable. Wait for a connectable Helio result or scan again."
-        } else if (key.isNotBlank() && !Regex("(?i)(0x)?[0-9a-f]{32}").matches(key.trim())) {
+        if (selected.isBlank() || choices.none { it.address == selected }) {
+            error = "Select a Helio Strap first."
+        } else if (fullSync && key.isNotBlank() && !Regex("(?i)(0x)?[0-9a-f]{32}").matches(key.trim())) {
             error = "Key must contain 32 hexadecimal characters."
         } else {
-            scanner.stop(); busy=true
+            scanning = false
+            busy = true
             scope.launch {
                 try {
-                    if (key.isNotBlank() && !kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { HelioLab.saveKey(ctx, key) }) {
-                        busy=false; error="Unable to store key securely. Retry or leave it blank for live HR only."
+                    if (fullSync && key.isNotBlank() && !kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { HelioLab.saveKey(ctx, key) }) {
+                        busy = false
+                        error = "Unable to save authentication key."
                         return@launch
                     }
-                    val now=System.currentTimeMillis()/1000
-                    viewModel.registerDevice(PairedDeviceRow(id=HelioLab.ID,brand="Amazfit",model="Helio Strap",nickname="Helio Strap",peripheralId=selected.trim().uppercase(),sourceKind=SourceKind.huami.name,capabilities="hr",status=DeviceStatus.paired.name,addedAt=now,lastSeenAt=now),makeActive=true)
+                    HelioLab.setLiveOnly(ctx, !fullSync)
+                    val now = System.currentTimeMillis()/1000
+                    viewModel.registerDevice(PairedDeviceRow(id=HelioLab.ID,brand="Amazfit",model="Helio Strap",nickname="Helio Strap",peripheralId=selected,sourceKind=SourceKind.huami.name,capabilities="hr",status=DeviceStatus.paired.name,addedAt=now,lastSeenAt=now),makeActive=true)
                     viewModel.connect(promoteService=true)
                     onClose()
-                } catch(e:Exception) { busy=false; error="Pairing could not start: "+e.javaClass.simpleName }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { busy = false; error = "Connection could not start: " + e.javaClass.simpleName }
             }
         }
     }
     AlertDialog(
         onDismissRequest = { if (!busy) onClose() },
-        title = { Text("Amazfit Helio Strap") },
+        title = { Text("Connect Helio Strap") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Keep Zepp paired. Enable Heart Rate Push there. History needs your existing 32-hex Zepp device authentication key; no factory reset or new binding.")
+                Text("Keep Zepp paired. Enable Heart Rate Push for standard live HR.")
                 Text(status, color = MaterialTheme.colorScheme.primary)
-                scanError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                TextButton(onClick = { requestScan() }, enabled = !busy && !scanning) { Text(if (scanning) "Scanning…" else "Scan for Helio") }
-                found.forEach { device ->
-                    TextButton(onClick = { selected = device.address }, enabled = !busy && device.connectable) {
-                        Text(device.name + " · " + device.address.takeLast(5) + " · " + device.rssi + " dBm" + (if (device.connectable) "" else " · Not connectable") + if (selected == device.address) "  ✓" else "")
+                TextButton(onClick = { requestScan() }, enabled = !busy && !scanning) { Text(if (scanning) "Searching…" else "Find Helio Strap") }
+                choices.forEach { device ->
+                    TextButton(onClick = { selected = device.address }, enabled = !busy) {
+                        Column {
+                            Text(device.name + if (selected == device.address) "  ✓" else "")
+                            Text(device.origin + " · " + device.address.takeLast(5), style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
-                if (!scanning && found.isEmpty()) Text("No devices found? Check Heart Rate Push or enter Helio's address manually.")
-                OutlinedTextField(value = selected, onValueChange = { selected = it }, label = { Text("Helio Bluetooth address") }, singleLine = true)
-                OutlinedTextField(value = key, onValueChange = { key = it }, label = { Text("Zepp auth key (optional for live HR)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                if (!scanning && choices.isEmpty()) Text("No Helio found yet. Tap Find Helio Strap.")
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Checkbox(checked = fullSync, onCheckedChange = { fullSync = it }, enabled = !busy)
+                    Text("Full historical sync")
+                }
+                if (fullSync) {
+                    Text("Use the existing Zepp authentication key. Leave blank to reuse a saved key.")
+                    OutlinedTextField(value = key, onValueChange = { key = it }, label = { Text("Zepp authentication key") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                }
                 if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
             }
         },
-        confirmButton = {
-            TextButton(enabled = !busy, onClick = requestConnect) { Text("Connect") }
-        },
+        confirmButton = { TextButton(enabled = !busy && selected.isNotBlank(), onClick = requestConnect) { Text("Connect") } },
         dismissButton = { TextButton(onClick = onClose, enabled = !busy) { Text("Cancel") } },
     )
 }

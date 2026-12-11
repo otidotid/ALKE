@@ -1,12 +1,12 @@
-name: ALKE HELIO R9 GATT validation
+name: ALKE HELIO R10 upstream connection validation
 on:
   push:
-    branches: [alke/helio-r9-gatt-connect]
+    branches: [alke/helio-r10-standard-hr]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: alke-helio-r8-pairing
+  group: alke-helio-r10-standard-hr
   cancel-in-progress: true
 jobs:
   native:
@@ -95,11 +95,11 @@ jobs:
           ! unzip -Z1 "$apk" | grep -Eq '(\.p12$|\.jks$|\.keystore$|\.noopbak$|\.alkebak$)'
           unzip -Z1 "$apk" | grep -F 'assets/helio-protocol-license/SOURCE.txt'
           "$bt/apksigner" verify --print-certs "$apk"
-          cp "$apk" helio-native-output/ALKE-HELIO-R9-v690-staging.apk
+          cp "$apk" helio-native-output/ALKE-HELIO-R10-v691-staging.apk
           cp "$bt/lib/apksigner.jar" helio-native-output/
           (cd helio-native-output && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: ALKE-HELIO-R9-v690
+          name: ALKE-HELIO-R10-v691
           path: helio-native-output/
           if-no-files-found: error

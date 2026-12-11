@@ -2381,8 +2381,11 @@ class WhoopRepository(
                 spo2Red = null, spo2Ir = null,
                 spo2Pct = com.otidotid.alke.helio.HelioWearablePolicy.validSpo2(it.spo2Pct)
             ) })).map { row ->
-                row.copy(steps = com.otidotid.alke.helio.HelioWearablePolicy.selectSteps(
-                    helioByDay[row.day]?.steps, row.steps))
+                row.copy(
+                    steps = com.otidotid.alke.helio.HelioWearablePolicy.selectSteps(
+                        helioByDay[row.day]?.steps, row.steps),
+                    spo2Pct = com.otidotid.alke.helio.HelioWearablePolicy.selectSpo2(
+                        helioByDay[row.day]?.spo2Pct, null, row.spo2Pct))
             }.sortedBy { it.day }
         }
 
@@ -2708,7 +2711,8 @@ class WhoopRepository(
         val candidates = if (com.otidotid.alke.helio.HelioLab.enabled &&
             (preferredSource == WHOOP_SOURCE || preferredSource == strapDeviceId) &&
             key in setOf("hrv","rhr","resting_hr","spo2","resp_rate","steps","sleep_total_min","asleep_min","sleep_efficiency","sleep_deep_min","deep_min","sleep_light_min","core_min","sleep_rem_min","rem_min"))
-            (baseCandidates + MetricSourceCandidate(com.otidotid.alke.helio.HelioLab.ID, key)).distinct()
+            (if (key == "spo2") listOf(MetricSourceCandidate(com.otidotid.alke.helio.HelioLab.ID, key)) + baseCandidates
+             else baseCandidates + MetricSourceCandidate(com.otidotid.alke.helio.HelioLab.ID, key)).distinct()
         else baseCandidates
         // First candidate wins per day; later candidates only fill days no earlier one covered.
         // #993 exception inside [resolveFirstWins]: a day held only by a WEAK sleep-total (the bare

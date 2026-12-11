@@ -17,7 +17,7 @@ object HelioLab {
     val batteryStatus = MutableStateFlow("Not read")
     val historyStatus = MutableStateFlow("Not synced")
     fun saveKey(context: Context, value: String): Boolean {
-        val key = value.trim().removePrefix("0x").lowercase()
+        val key = value.trim().lowercase().removePrefix("0x")
         if (!Regex("[0-9a-f]{32}").matches(key)) return false
         return SecurePrefs.of(context, "alke_helio_key").edit().putString("auth", key).commit()
     }

@@ -62,16 +62,16 @@ class HelioNativeSource(
             old?.join()
             var attempt = 0
             while (isActive) {
-                attempt++
                 HelioLab.attemptCount.value++
-                try { connected(address, attempt % 2 == 0) }
+                try { connected(address); attempt = 0 }
                 catch (e: Exception) {
                     if (!currentCoroutineContext().isActive) throw e
                     val message = e.message.orEmpty().replace(Regex("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}"),"[address]").take(160)
                     HelioLab.linkFailure.value = e.javaClass.simpleName + if(message.isBlank()) "" else ": $message"
                     say("Link failed · retrying")
                 } finally { connecting=false }
-                delay(15_000)
+                val backoff = longArrayOf(5, 15, 30, 60, 120, 300)
+                delay(backoff[minOf(attempt++, backoff.lastIndex)] * 1000L)
             }
         }
     }
@@ -82,7 +82,7 @@ class HelioNativeSource(
     }
     @Synchronized override fun stop() { runner?.cancel(); say("Disconnected"); alke?.ble?.clearHelioLink() }
 
-    private suspend fun connected(addr: String, passive: Boolean) = coroutineScope {
+    private suspend fun connected(addr: String) = coroutineScope {
         val gatt = GattClient(context, addr) { message ->
             if(message.startsWith("GATT callback") || message.startsWith("GATT link") || message.startsWith("GATT discovery")) say(message)
         }
@@ -125,13 +125,8 @@ class HelioNativeSource(
             if(android.os.Build.VERSION.SDK_INT>=31 && androidx.core.content.ContextCompat.checkSelfPermission(context,android.Manifest.permission.BLUETOOTH_CONNECT)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 throw SecurityException("Nearby devices permission is required")
             }
-            val fresh = HelioConnectScan.find(context, addr)
-            if (fresh != null) {
-                say("Connectable Helio advertisement found · " + if (passive) "passive connect" else "direct connect")
-            } else {
-                say("Selected address not seen as connectable · " + if (passive) "waiting for device" else "trying known address")
-            }
-            gatt.connect(scannedDevice = fresh, passive = passive)
+            say("Connecting using original Unstrap GATT · " + addr.takeLast(5))
+            gatt.connect()
             connecting=false
             HelioLab.linkFailure.value="None"
             say("BLE connected · services discovered")
@@ -163,6 +158,13 @@ class HelioNativeSource(
             if(gatt.hasCharacteristic(batteryService,batteryChar)) {
                 runCatching { gatt.read(batteryService,batteryChar).firstOrNull()?.toInt()?.and(255) }
                     .getOrNull()?.let { publishBattery(it) }
+            }
+            if (HelioLab.liveOnly(context)) {
+                HelioLab.authStatus.value="Live HR mode · no Zepp authentication"
+                HelioLab.historyStatus.value="Full sync not selected"
+                say("Standard BLE mode · waiting for heart-rate samples")
+                gatt.connected.first { !it }
+                return@coroutineScope
             }
             val auth=try { HelioLab.key(context) } catch(e:Exception) {
                 if (!currentCoroutineContext().isActive) throw e

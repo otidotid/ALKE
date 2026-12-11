@@ -356,6 +356,7 @@ fun TodayScreen(
     // source streams, and the strap's percentage is never cleared, so under an active ring both halves of
     // the old gate passed and Today drew the strap's charge. Same seam the Devices list already uses.
     val activeIsWhoop by viewModel.activeIsWhoop.collectAsStateWithLifecycle()
+    val batteryActiveId by viewModel.activeStrapIdFlow.collectAsStateWithLifecycle()
     // The ring's OWN charge while a ring source is live (null otherwise, #2075), so the header can draw the
     // active ring's battery instead of nothing. Changes a few times a session, no per-tick churn.
     val ouraBatteryPct by viewModel.ouraBatteryPct.collectAsStateWithLifecycle()
@@ -1498,6 +1499,7 @@ fun TodayScreen(
                 battery = HeaderBatteryDisplay.resolve(
                     activeIsWhoop = activeIsWhoop, connected = liveSnap.connected,
                     strapPct = liveSnap.batteryPct, ringPct = ouraBatteryPct,
+                    activeIsHelio = batteryActiveId == com.otidotid.alke.helio.HelioLab.ID,
                 ),
                 backfilling = liveSnap.backfilling,
                 syncChunksThisSession = liveSnap.syncChunksThisSession,

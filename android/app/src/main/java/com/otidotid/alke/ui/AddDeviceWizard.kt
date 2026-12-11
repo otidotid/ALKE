@@ -153,6 +153,11 @@ fun AddDeviceWizard(
      *  is never the only door. Defaults to a plain close so existing call sites keep compiling. */
     onUseFileImport: () -> Unit = onClose,
 ) {
+    var showHelio by remember { mutableStateOf(false) }
+    if (showHelio) {
+        HelioPairDialog(viewModel, onClose)
+        return
+    }
     val scope = rememberCoroutineScope()
 
     var step by remember { mutableStateOf(WizardStep.Type) }
@@ -506,7 +511,7 @@ fun AddDeviceWizard(
                 )
             } else {
                 when (step) {
-                    WizardStep.Type -> TypeStep(onPick = { t ->
+                    WizardStep.Type -> TypeStep(onHelio = { showHelio = true }, onPick = { t ->
                         type = t; nameDraft = ""
                         // Oura enters its own step machine at the gate, not the generic prep step.
                         if (t == DeviceType.Oura) {
@@ -697,7 +702,7 @@ private fun ouraHeaderSubtitle(step: OuraStep, advanced: Boolean): String? = whe
 // MARK: - Step 1 - type picker
 
 @Composable
-private fun TypeStep(onPick: (DeviceType) -> Unit) {
+private fun TypeStep(onHelio: () -> Unit, onPick: (DeviceType) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         TypeRow(Icons.Filled.Watch, DeviceType.Whoop5MG.title, "Newer WHOOP band with live data and history sync") {
             onPick(DeviceType.Whoop5MG)
@@ -705,7 +710,8 @@ private fun TypeStep(onPick: (DeviceType) -> Unit) {
         TypeRow(Icons.Filled.Watch, DeviceType.Whoop4.title, "ALKE's primary, fully-supported band") {
             onPick(DeviceType.Whoop4)
         }
-        TypeRow(Icons.Filled.FavoriteBorder, DeviceType.HrStrap.title, "Polar, Wahoo, Coospo, Garmin HRM, Amazfit Helio broadcast") {
+        if (com.otidotid.alke.helio.HelioLab.enabled) TypeRow(Icons.Filled.GraphicEq, "Amazfit Helio Strap", "Sync health data with Zepp") { onHelio() }
+        TypeRow(Icons.Filled.FavoriteBorder, DeviceType.HrStrap.title, "Polar, Wahoo, Coospo, Garmin HRM") {
             onPick(DeviceType.HrStrap)
         }
         TypeRow(Icons.AutoMirrored.Filled.DirectionsRun, DeviceType.GymEquipment.title, "Treadmill, indoor bike, rower or cross-trainer (Bluetooth FTMS)") {

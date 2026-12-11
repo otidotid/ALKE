@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 object HelioLab {
     const val ID = "amazfit-helio-lab"
     val enabled: Boolean get() = BuildConfig.TIER == "personal"
+    // Independent presentation state: a Helio teardown must never clear WHOOP telemetry.
+    val liveState = MutableStateFlow(com.otidotid.alke.ble.LiveState())
     val status = MutableStateFlow("Not connected")
     val linkFailure = MutableStateFlow("None")
     val attemptCount = MutableStateFlow(0)

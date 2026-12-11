@@ -199,17 +199,32 @@ private fun AlkeHeader(
     unreadCount: Int = 0,
 ) {
     val live by vm.live.collectAsStateWithLifecycle()
+    val whoop by vm.whoopLive.collectAsStateWithLifecycle()
+    val helio by vm.helioLive.collectAsStateWithLifecycle()
+    val activeId by vm.activeStrapIdFlow.collectAsStateWithLifecycle()
+    val activeIsWhoop by vm.activeIsWhoop.collectAsStateWithLifecycle()
     val activeIsOura by vm.activeIsOura.collectAsStateWithLifecycle()
     val ringBattery by vm.ouraBatteryPct.collectAsStateWithLifecycle()
     val activeName by vm.activeDeviceName.collectAsStateWithLifecycle()
-    val syncing = live.backfilling || live.analyzingHistory
-    // No perpetual battery pulse while idle. The ALKE sync halo below is
-    // driven solely by the real BLE/history-sync state.
-    val hasSyncError = !syncing && !live.lastSyncError.isNullOrBlank()
-    val battery = if (live.connected) {
-        if (activeIsOura) ringBattery?.takeIf { it in 0..100 }
-        else live.batteryPct?.takeIf { it.isFinite() && it in 0.0..100.0 }?.roundToInt()
-    } else null
+    // Registry state, not link state, controls visibility. A disconnected paired device
+    // remains visible. The process-owned BLE states control each charge independently.
+    val registered by produceState(emptyList<com.otidotid.alke.data.PairedDeviceRow>(), vm, activeId) {
+        while (true) {
+            try {
+                value = vm.pairedDevices().filter {
+                    it.status != com.otidotid.alke.data.DeviceStatus.archived.name
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { /* Preserve the last successful registry read. */ }
+            delay(5000)
+        }
+    }
+    val showHelio = com.otidotid.alke.helio.HelioLab.enabled &&
+        (registered.any { it.id == com.otidotid.alke.helio.HelioLab.ID } ||
+            activeId == com.otidotid.alke.helio.HelioLab.ID || helio.connected)
+    val showWhoop = activeIsWhoop || registered.any { it.brand.equals("WHOOP", ignoreCase = true) }
+    val syncing = whoop.backfilling || whoop.analyzingHistory || helio.backfilling || live.analyzingHistory
+    val hasSyncError = !syncing && (!live.lastSyncError.isNullOrBlank() || !helio.lastSyncError.isNullOrBlank())
     var showSyncHub by remember { mutableStateOf(false) }
     // Header belongs to the parent Scaffold (outside NavHost): live sync motion never
     // restarts when switching modules. Never pause an active sync merely for navigation.
@@ -231,6 +246,23 @@ private fun AlkeHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Compact paired-device indicators. No background plates, no battery shortcuts.
+        // Cyan = WHOOP; warm gold = Helio. The existing logo remains the sync hub.
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (showWhoop) {
+                AlkeWearableBattery("WHOOP", whoop.connected, whoop.batteryPct,
+                    A.cyan, helioShape = false, charging = whoop.charging == true)
+            }
+            if (showHelio) {
+                AlkeWearableBattery("Helio", helio.connected, helio.batteryPct,
+                    A.gold, helioShape = true)
+            }
+            if (!showWhoop && !showHelio) {
+                AlkeWearableBattery(activeName ?: "Wearable", live.connected,
+                    if (activeIsOura) ringBattery?.toDouble() else live.batteryPct,
+                    A.muted, helioShape = activeIsOura)
+            }
+        }
         // This is the single global header, shared by Today and every module.
         // The icon/wordmark follow the approved minimal cyan ALKE identity.
         Row(
@@ -273,37 +305,7 @@ private fun AlkeHeader(
             )
         }
 
-        // Option A: one matte battery chip, icon first, percentage second.
-        // The value still comes from the currently connected device, never cached charge.
-        val batteryChipShape = RoundedCornerShape(50.dp)
-        Row(
-            modifier = Modifier
-                .clip(batteryChipShape)
-                .background(Color(0xFF1B222D))
-                .border(1.dp, Color(0xFF303B48), batteryChipShape)
-                .semantics {
-                    stateDescription = when {
-                        battery == null -> "Wearable battery unavailable"
-                        !activeIsOura && live.charging == true -> "Wearable battery $battery percent, charging"
-                        else -> "Wearable battery $battery percent"
-                    }
-                }
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            AlkeBatteryGlyph(
-                battery = battery,
-                charging = !activeIsOura && live.charging == true,
-                modifier = Modifier.size(width = 29.dp, height = 17.dp),
-            )
-            Text(
-                battery?.let { "$it%" } ?: "—",
-                color = if (battery == null) A.muted else A.white,
-                fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
-                maxLines = 1,
-            )
-        }
+
     }
     if (showSyncHub) {
         ModalBottomSheet(
@@ -347,6 +349,70 @@ private fun AlkeHeader(
                     onClick = { showSyncHub = false; onDevices() })
             }
         }
+    }
+}
+
+
+/** Small scalable wearable silhouette with actual charge fill, not a decorative full battery. */
+@Composable
+private fun AlkeWearableBattery(
+    name: String, connected: Boolean, reportedPct: Double?, accent: Color,
+    helioShape: Boolean, charging: Boolean = false,
+) {
+    val pct = if (connected) reportedPct?.takeIf { it.isFinite() && it in 0.0..100.0 }?.roundToInt() else null
+    val tint = if (connected) accent else A.muted.copy(alpha = 0.62f)
+    Column(
+        modifier = Modifier.width(43.dp).semantics {
+            stateDescription = when {
+                !connected -> "$name disconnected"
+                pct == null -> "$name battery unavailable"
+                charging -> "$name battery $pct percent, charging"
+                else -> "$name battery $pct percent"
+            }
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Canvas(Modifier.size(width = 23.dp, height = 25.dp)) {
+            val w = size.width
+            val h = size.height
+            val bodyWidth = w * if (helioShape) 0.65f else 0.48f
+            val bodyHeight = h * if (helioShape) 0.67f else 0.76f
+            val left = (w - bodyWidth) / 2f
+            val top = (h - bodyHeight) / 2f
+            val radius = androidx.compose.ui.geometry.CornerRadius(w * if (helioShape) 0.24f else 0.12f)
+            val strapWidth = bodyWidth * 0.62f
+            val strapRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.07f)
+            val strapLeft = (w - strapWidth) / 2f
+            val outline = Stroke(width = 1.25.dp.toPx())
+            drawRoundRect(tint.copy(alpha = 0.65f), Offset(strapLeft, 0f),
+                Size(strapWidth, h), strapRadius, style = outline)
+            drawRoundRect(A.top, Offset(left, top), Size(bodyWidth, bodyHeight), radius)
+            drawRoundRect(tint, Offset(left, top), Size(bodyWidth, bodyHeight), radius, style = outline)
+            val inset = 2.4.dp.toPx()
+            val innerWidth = (bodyWidth - inset * 2f).coerceAtLeast(0f)
+            val innerHeight = (bodyHeight - inset * 2f).coerceAtLeast(0f)
+            val fillRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.065f)
+            drawRoundRect(tint.copy(alpha = 0.12f), Offset(left + inset, top + inset),
+                Size(innerWidth, innerHeight), fillRadius)
+            if (pct != null && pct > 0) {
+                val fill = innerHeight * (pct / 100f)
+                drawRoundRect(Brush.verticalGradient(listOf(tint.copy(alpha = 0.7f), tint),
+                    startY = top + inset, endY = top + inset + innerHeight),
+                    Offset(left + inset, top + inset + innerHeight - fill),
+                    Size(innerWidth, fill), fillRadius)
+            }
+            if (charging && connected) {
+                val bolt = Path().apply {
+                    moveTo(w * 0.53f, h * 0.30f); lineTo(w * 0.38f, h * 0.52f)
+                    lineTo(w * 0.51f, h * 0.52f); lineTo(w * 0.46f, h * 0.70f)
+                    lineTo(w * 0.63f, h * 0.46f); lineTo(w * 0.50f, h * 0.46f); close()
+                }
+                drawPath(bolt, A.white)
+            }
+        }
+        Text(pct?.let { "$it%" } ?: "—", color = if (pct == null) A.muted else tint,
+            style = AlkeType.number(11f, weight = FontWeight.SemiBold), maxLines = 1)
     }
 }
 

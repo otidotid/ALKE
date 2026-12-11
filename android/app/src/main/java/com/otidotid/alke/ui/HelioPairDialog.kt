@@ -40,6 +40,8 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
             error = "Allow Nearby devices permission in Android settings."
         } else if (!android.bluetooth.BluetoothAdapter.checkBluetoothAddress(selected.trim().uppercase())) {
             error = "Select your Helio or enter its Bluetooth address."
+        } else if (found.any { it.address.equals(selected.trim(), true) && !it.connectable }) {
+            error = "This advertisement is not connectable. Wait for a connectable Helio result or scan again."
         } else if (key.isNotBlank() && !Regex("(?i)(0x)?[0-9a-f]{32}").matches(key.trim())) {
             error = "Key must contain 32 hexadecimal characters."
         } else {
@@ -68,8 +70,8 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
                 scanError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 TextButton(onClick = { requestScan() }, enabled = !busy && !scanning) { Text(if (scanning) "Scanning…" else "Scan for Helio") }
                 found.forEach { device ->
-                    TextButton(onClick = { selected = device.address }) {
-                        Text(device.name + " · " + device.address.takeLast(5) + if (selected == device.address) "  ✓" else "")
+                    TextButton(onClick = { selected = device.address }, enabled = !busy && device.connectable) {
+                        Text(device.name + " · " + device.address.takeLast(5) + " · " + device.rssi + " dBm" + (if (device.connectable) "" else " · Not connectable") + if (selected == device.address) "  ✓" else "")
                     }
                 }
                 if (!scanning && found.isEmpty()) Text("No devices found? Check Heart Rate Push or enter Helio's address manually.")

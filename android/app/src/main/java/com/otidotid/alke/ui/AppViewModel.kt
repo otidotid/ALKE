@@ -976,6 +976,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 lastBonded = state.bonded
             }
         }
+        // Helio's completed historical sync must wake the same scoring loop as WHOOP.
+        // Collect the history state, not the per-packet HR stream.
+        viewModelScope.launch {
+            helioLive.map { it.lastSyncAt to it.backfilling }.distinctUntilChanged().collect { (lastSync, syncing) ->
+                if (!syncing && lastSync != null) analyzeKick.trySend(Unit)
+            }
+        }
         // Keep one live HR sample stream. Clear median history when the provider changes,
         // so a disconnect cannot blend the last WHOOP samples into a new Helio reading.
         viewModelScope.launch {
@@ -3440,7 +3447,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val row = repository.computedDailyUnion(deviceId, day, day).firstOrNull() ?: return false
         if (row.activeKcalEst != null) return false
         val start = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toEpochSecond()
-        return repository.hasHrInWindow(deviceId, start, now)
+        return repository.hrBucketsUnion(deviceId, start, now, 3600L).isNotEmpty()
     }
 
     /** Reuses the existing formula and updates only activeKcalEst on today's existing computed row. */
@@ -3451,7 +3458,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val row = repository.computedDailyUnion(deviceId, day, day).firstOrNull() ?: return
         if (row.activeKcalEst != null) return
         val start = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toEpochSecond()
-        val samples = repository.hrSamplesForDevice(deviceId, start, now)
+        val samples = repository.hrSamplesUnion(deviceId, start, now)
         if (samples.isEmpty()) return
         val kcal = Calories.estimateDayCalories(
             hrSamples = samples,

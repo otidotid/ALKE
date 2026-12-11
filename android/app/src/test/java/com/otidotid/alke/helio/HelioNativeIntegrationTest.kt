@@ -82,12 +82,19 @@ class HelioNativeIntegrationTest {
     @Test fun helioBatteryUsesOnlyReportedPercentage() {
         assertTrue(HelioLab.enabled)
         assertEquals(HeaderBatteryDisplay.State.Charge(72.0,false),
-            HeaderBatteryDisplay.resolve(false,true,72.0,null))
+            HeaderBatteryDisplay.resolve(false,true,72.0,null,activeIsHelio=true))
         assertEquals(HeaderBatteryDisplay.State.Pending,
-            HeaderBatteryDisplay.resolve(false,true,null,null))
+            HeaderBatteryDisplay.resolve(false,true,null,null,activeIsHelio=true))
         assertEquals(HeaderBatteryDisplay.State.Offline,
-            HeaderBatteryDisplay.resolve(false,false,72.0,null))
-        assertEquals(72,LiveConsoleReadout.batteryPercent(false,72.0,null))
-        assertNull(LiveConsoleReadout.batteryPercent(false,null,null))
+            HeaderBatteryDisplay.resolve(false,false,72.0,null,activeIsHelio=true))
+        assertEquals(72,LiveConsoleReadout.batteryPercent(false,72.0,null,activeIsHelio=true))
+        assertNull(LiveConsoleReadout.batteryPercent(false,null,null,activeIsHelio=true))
+        // The separate Oura and generic HR paths must not adopt a Helio/WHOOP percentage.
+        assertEquals(HeaderBatteryDisplay.State.NotActiveDevice, HeaderBatteryDisplay.resolve(false,true,72.0,null))
+        assertEquals(HeaderBatteryDisplay.State.Charge(61.0,true), HeaderBatteryDisplay.resolve(false,true,72.0,61))
+        assertEquals(61, LiveConsoleReadout.batteryPercent(false,72.0,61))
+        assertNull(LiveConsoleReadout.batteryPercent(false,72.0,null))
+        assertEquals(HeaderBatteryDisplay.State.Charge(72.0,false), HeaderBatteryDisplay.resolve(true,true,72.0,null))
+        assertEquals(72, LiveConsoleReadout.batteryPercent(true,72.0,null))
     }
 }

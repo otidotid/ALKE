@@ -125,6 +125,20 @@ class PhysiologicalStepsTest {
             listOf(PhysiologicalSteps.SleepBlock(start, end, kind = PhysiologicalSteps.SleepKind.NAP)), 0, null))
     }
 
+    @Test fun learnedDaytimeSleepOpensCycleWithoutCrossingMidnight() {
+        val start = LocalDateTime.of(2026, 8, 21, 11, 0).toEpochSecond(ZoneOffset.UTC)
+        val end = start + 7 * 3600L
+        assertEquals(start, PhysiologicalSteps.mainSleepOnset(listOf(PhysiologicalSteps.SleepBlock(start, end)), 0, 14 * 3600L))
+    }
+
+    @Test fun explicitMainSleepOverridesClockAndDurationAndNapNeverResets() {
+        val start = LocalDateTime.of(2026, 8, 21, 13, 0).toEpochSecond(ZoneOffset.UTC)
+        val main = PhysiologicalSteps.SleepBlock(start, start + 2 * 3600L, kind = PhysiologicalSteps.sleepKind("MAIN_SLEEP"))
+        val nap = PhysiologicalSteps.SleepBlock(start + 4 * 3600L, start + 8 * 3600L, kind = PhysiologicalSteps.sleepKind("NAP"))
+        assertEquals(start, PhysiologicalSteps.mainSleepOnset(listOf(main, nap), 0, null))
+        assertNull(PhysiologicalSteps.mainSleepOnset(listOf(nap), 0, null))
+    }
+
     @Test fun historicalWindowsHaveOnlySleepBoundariesAndKeepTheLastOneOpen() {
         assertEquals(
             listOf(

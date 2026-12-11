@@ -26,6 +26,10 @@ object TotalCaloriesEngine {
             .coerceAtLeast(0.0)
     }
 
+    /** Elapsed minutes for a real physiological window; keep the rate per 24h, not a 24h cap. */
+    fun cycleElapsedMinutes(start: Long, end: Long): Int =
+        ((end - start).coerceAtLeast(0L) / 60L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+
     fun breakdown(
         activeKcal: Double?,
         weightKg: Double,
@@ -34,10 +38,11 @@ object TotalCaloriesEngine {
         sex: String,
         elapsedLocalMinutes: Int,
         estimated: Boolean,
+        physiologicalWindow: Boolean = false,
     ): Breakdown {
         val active = activeKcal?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
         val resting = dailyRestingKcal(weightKg, heightCm, age, sex) *
-            elapsedLocalMinutes.coerceIn(0, MINUTES_PER_DAY).toDouble() / MINUTES_PER_DAY
+            (if (physiologicalWindow) elapsedLocalMinutes.coerceAtLeast(0) else elapsedLocalMinutes.coerceIn(0, MINUTES_PER_DAY)).toDouble() / MINUTES_PER_DAY
         return Breakdown(
             totalKcal = active + resting,
             restingKcal = resting,

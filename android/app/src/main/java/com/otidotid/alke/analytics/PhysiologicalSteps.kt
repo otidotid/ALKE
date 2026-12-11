@@ -10,6 +10,12 @@ object PhysiologicalSteps {
 
     enum class SleepKind { MAIN_SLEEP, NAP, UNCLASSIFIED }
 
+    fun sleepKind(episodeType: String?): SleepKind = when (episodeType) {
+        "MAIN_SLEEP" -> SleepKind.MAIN_SLEEP
+        "NAP" -> SleepKind.NAP
+        else -> SleepKind.UNCLASSIFIED
+    }
+
     data class SleepBlock(
         val onset: Long,
         val end: Long,
@@ -40,8 +46,8 @@ object PhysiologicalSteps {
 
 
     /**
-     * Apply the same user-visible main-vs-nap shape used by the sleep surfaces: only the canonical overnight
-     * group can be MAIN, it must total at least three hours, and every other/twinless-explicit block is NAP.
+     * Respect confirmed main/nap classification. For unknown episodes, use learned timing and duration
+     * with conservative overnight cold-start evidence; never reset on a known nap.
      */
     fun classifyForCycle(
         blocks: List<SleepBlock>,
@@ -49,8 +55,9 @@ object PhysiologicalSteps {
         habitualMidsleepSec: Long?,
     ): List<SleepBlock> {
         if (blocks.isEmpty()) return emptyList()
-        val explicitMain = blocks.indices.filter { blocks[it].kind == SleepKind.MAIN_SLEEP }
-        val selectable = blocks.indices.filter { blocks[it].kind != SleepKind.NAP }
+        val valid = blocks.indices.filter { blocks[it].end > blocks[it].effectiveOnset }
+        val explicitMain = valid.filter { blocks[it].kind == SleepKind.MAIN_SLEEP }
+        val selectable = valid.filter { blocks[it].kind != SleepKind.NAP }
         val selectedOriginalIndices = if (explicitMain.isNotEmpty()) {
             explicitMain
         } else {
@@ -66,7 +73,12 @@ object PhysiologicalSteps {
                     val onset = group.indices.minOfOrNull { selectableNightBlocks[it].start }
                     val end = group.indices.maxOfOrNull { selectableNightBlocks[it].end }
                     total >= MIN_MAIN_SLEEP_SECONDS && onset != null && end != null &&
-                        (SleepStageTotals.isOvernightOnset(onset, tzOffsetSeconds) ||
+                        (habitualMidsleepSec?.let { habitual ->
+                            SleepStageTotals.alignmentBonusMinutes(
+                                SleepStageTotals.localSecOfDay(onset + (end - onset) / 2, tzOffsetSeconds),
+                                habitual,
+                            ) > 0.0
+                        } == true || SleepStageTotals.isOvernightOnset(onset, tzOffsetSeconds) ||
                             earlyOvernightGroup(onset, end, group.indices.map { selectableNightBlocks[it] },
                                 tzOffsetSeconds))
                 }

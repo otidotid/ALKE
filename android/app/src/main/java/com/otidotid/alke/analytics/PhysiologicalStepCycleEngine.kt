@@ -97,6 +97,7 @@ internal object PhysiologicalStepCycleEngine {
                             end = edit?.endTs ?: session.end,
                             id = session.start.toString(),
                             editedOnset = edit?.effectiveStartTs,
+                            kind = PhysiologicalSteps.sleepKind(edit?.cloudEpisodeType ?: session.cloudEpisodeType),
                         ),
                     )
                 }
@@ -108,7 +109,9 @@ internal object PhysiologicalStepCycleEngine {
                                 end = edit.endTs,
                                 id = "manual:${edit.startTs}",
                                 editedOnset = edit.startTsAdjusted,
-                                kind = PhysiologicalSteps.SleepKind.NAP,
+                                kind = PhysiologicalSteps.sleepKind(edit.cloudEpisodeType).let {
+                                    if (it == PhysiologicalSteps.SleepKind.MAIN_SLEEP) it else PhysiologicalSteps.SleepKind.NAP
+                                },
                             ),
                         )
                         sleepContext += DetectedSleep(

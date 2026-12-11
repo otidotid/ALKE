@@ -64,8 +64,11 @@ object PhysiologicalSteps {
                 .filter { group ->
                     val total = group.indices.sumOf { i -> selectableNightBlocks[i].durationS.coerceAtLeast(0L) }
                     val onset = group.indices.minOfOrNull { selectableNightBlocks[it].start }
-                    total >= MIN_MAIN_SLEEP_SECONDS && onset != null &&
-                        SleepStageTotals.isOvernightOnset(onset, tzOffsetSeconds)
+                    val end = group.indices.maxOfOrNull { selectableNightBlocks[it].end }
+                    total >= MIN_MAIN_SLEEP_SECONDS && onset != null && end != null &&
+                        (SleepStageTotals.isOvernightOnset(onset, tzOffsetSeconds) ||
+                            earlyOvernightGroup(onset, end, group.indices.map { selectableNightBlocks[it] },
+                                tzOffsetSeconds))
                 }
                 .flatMap { it.indices }
                 .distinct()
@@ -84,6 +87,32 @@ object PhysiologicalSteps {
         return blocks.mapIndexed { index, block ->
             block.copy(kind = if (index in selectedOriginalIndices) SleepKind.MAIN_SLEEP else SleepKind.NAP)
         }
+    }
+
+    /**
+     * Early bedtime is not a daytime nap when the detected sleep crosses local midnight
+     * and contains at least three hours of actual overnight block coverage. Keep the original
+     * onset so adjacent cycles remain disjoint; do not manufacture a midnight boundary.
+     */
+    private fun earlyOvernightGroup(
+        onset: Long,
+        end: Long,
+        blocks: List<SleepStageTotals.NightBlock>,
+        tzOffsetSeconds: Long,
+    ): Boolean {
+        val daySeconds = SleepStageTotals.SECONDS_PER_DAY
+        val localDay = Math.floorDiv(onset + tzOffsetSeconds, daySeconds)
+        val localDayStart = localDay * daySeconds - tzOffsetSeconds
+        val midnight = localDayStart + daySeconds
+        val overnightStart = localDayStart + SleepStageTotals.OVERNIGHT_START_HOUR * 3_600L
+        if (end <= midnight || onset >= overnightStart) return false
+        val overnightEnd = midnight + SleepStageTotals.OVERNIGHT_END_HOUR * 3_600L
+        val coverage = blocks.sortedBy { it.start }.fold(0L to overnightStart) { (sum, coveredUntil), block ->
+            val start = maxOf(block.start, overnightStart, coveredUntil)
+            val stop = minOf(block.end, overnightEnd)
+            if (stop <= start) sum to coveredUntil else (sum + stop - start) to stop
+        }.first
+        return coverage >= MIN_MAIN_SLEEP_SECONDS
     }
 
     /** Use the exact same main-night/group selector as the Sleep screen and daily sleep aggregate. */

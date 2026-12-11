@@ -53,6 +53,19 @@ class DeviceRegistry(
     /** The single active device id, or null if none. */
     suspend fun activeDeviceId(): String? = dao.activeDeviceId()
 
+    /** Migrate a v693 Helio-active selection without moving or deleting any recordings.
+     *  The single registry active row is retained only for legacy analytics compatibility. */
+    suspend fun ensureWearableAnchor(): String? = transactor.run {
+        val current = dao.activeDeviceId()
+        if (!com.otidotid.alke.helio.HelioLab.enabled) return@run current
+        val anchor = com.otidotid.alke.helio.HelioWearablePolicy.connectionAnchor(current, dao.pairedDevices())
+        if (anchor != null && anchor != current) {
+            dao.demoteActive()
+            dao.promote(anchor, System.currentTimeMillis() / 1000)
+        }
+        anchor
+    }
+
     /** Add (or update) a device. */
     suspend fun add(row: PairedDeviceRow) = dao.upsertPairedDevice(row)
 
@@ -63,8 +76,17 @@ class DeviceRegistry(
      */
     suspend fun setActive(id: String, now: Long = System.currentTimeMillis() / 1000) {
         transactor.run {
+            val rows = dao.pairedDevices()
+            val helio = rows.firstOrNull { it.id == id && id == com.otidotid.alke.helio.HelioLab.ID }
+            val eligible = if (helio != null && helio.status == DeviceStatus.archived.name && com.otidotid.alke.helio.HelioLab.enabled) {
+                val restored = helio.copy(status = DeviceStatus.paired.name, lastSeenAt = now)
+                dao.upsertPairedDevice(restored)
+                rows.map { if (it.id == id) restored else it }
+            } else rows
+            val anchor = if (com.otidotid.alke.helio.HelioLab.enabled)
+                com.otidotid.alke.helio.HelioWearablePolicy.connectionAnchor(id, eligible) ?: id else id
             dao.demoteActive()
-            dao.promote(id, now)
+            dao.promote(anchor, now)
         }
     }
 

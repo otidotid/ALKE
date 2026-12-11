@@ -290,6 +290,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun archivePairedDevice(id: String) {
         val devices = runCatching { alkeApp.deviceRegistry.all() }.getOrDefault(emptyList())
         alkeApp.deviceRegistry.archive(id)
+        if (id == com.otidotid.alke.helio.HelioLab.ID) alkeApp.sourceCoordinator.refreshHelioRegistration()
         if (com.otidotid.alke.ble.SourceCoordinator.isWhoop(id, devices)) ble.releaseStrap()
     }
 
@@ -453,6 +454,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun registerDevice(device: com.otidotid.alke.data.PairedDeviceRow, makeActive: Boolean) {
         addPairedDevice(device)
         if (makeActive) setActiveDevice(device.id)
+        if (device.id == com.otidotid.alke.helio.HelioLab.ID) alkeApp.sourceCoordinator.refreshHelioRegistration()
     }
 
     /**
@@ -2471,6 +2473,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // MARK: - Strap controls (thin pass-throughs to the BLE client)
 
     fun connect(promoteService: Boolean = true) {
+        alkeApp.sourceCoordinator.reconnectHelio()
+        if (activeStrapId == com.otidotid.alke.helio.HelioLab.ID) {
+            if (promoteService && AlkePrefs.backgroundConnection(appContext)) WhoopConnectionService.start(appContext)
+            return
+        }
         // An explicit user-driven Connect must start the reconnect schedule fresh — never inherit a
         // backoff delay accumulated by a prior involuntary-reconnect loop (#48, iOS connect() parity).
         ble.resetReconnectBackoff()
@@ -2498,6 +2505,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun disconnect() {
+        alkeApp.sourceCoordinator.disconnectHelio()
         // User asked to disconnect: drop the foreground promotion first, then the link itself.
         WhoopConnectionService.stop(appContext)
         ble.disconnect()
@@ -2749,7 +2757,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * not-already-backfilling guard the auto-kick and 900s periodic timer use — so it's a safe no-op
      * when the strap isn't ready or a session is already running. Progress is unknowable from the
      * protocol, so the UI shows an indeterminate indicator + live.syncChunksThisSession, never a percent. */
-    fun syncNow() = ble.syncNow()
+    fun syncNow() {
+        alkeApp.sourceCoordinator.syncHelioNow()
+        if (activeStrapId != com.otidotid.alke.helio.HelioLab.ID) ble.syncNow()
+    }
 
     /** Force an immediate Fitness Age recompute from stored history , the not-ready card's refresh button.
      *  Light (no raw-HR rescoring), so it returns fast and works even when the strap is offline. Applies the

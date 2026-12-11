@@ -60,9 +60,11 @@ class HelioNativeSource(
         old?.cancel()
         runner = scope.launch {
             old?.join()
+            var attempt = 0
             while (isActive) {
+                attempt++
                 HelioLab.attemptCount.value++
-                try { connected(address) }
+                try { connected(address, attempt % 2 == 0) }
                 catch (e: Exception) {
                     if (!currentCoroutineContext().isActive) throw e
                     val message = e.message.orEmpty().replace(Regex("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}"),"[address]").take(160)
@@ -80,7 +82,7 @@ class HelioNativeSource(
     }
     @Synchronized override fun stop() { runner?.cancel(); say("Disconnected"); alke?.ble?.clearHelioLink() }
 
-    private suspend fun connected(addr: String) = coroutineScope {
+    private suspend fun connected(addr: String, passive: Boolean) = coroutineScope {
         val gatt = GattClient(context, addr) { message ->
             if(message.startsWith("GATT callback") || message.startsWith("GATT link") || message.startsWith("GATT discovery")) say(message)
         }
@@ -123,7 +125,13 @@ class HelioNativeSource(
             if(android.os.Build.VERSION.SDK_INT>=31 && androidx.core.content.ContextCompat.checkSelfPermission(context,android.Manifest.permission.BLUETOOTH_CONNECT)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 throw SecurityException("Nearby devices permission is required")
             }
-            gatt.connect()
+            val fresh = HelioConnectScan.find(context, addr)
+            if (fresh != null) {
+                say("Connectable Helio advertisement found · " + if (passive) "passive connect" else "direct connect")
+            } else {
+                say("Selected address not seen as connectable · " + if (passive) "waiting for device" else "trying known address")
+            }
+            gatt.connect(scannedDevice = fresh, passive = passive)
             connecting=false
             HelioLab.linkFailure.value="None"
             say("BLE connected · services discovered")

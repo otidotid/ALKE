@@ -110,7 +110,7 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
                     HelioLab.setLiveOnly(ctx, !fullSync)
                     val now = System.currentTimeMillis()/1000
                     viewModel.registerDevice(PairedDeviceRow(id=HelioLab.ID,brand="Amazfit",model="Helio Strap",nickname="Helio Strap",peripheralId=selected,sourceKind=SourceKind.huami.name,capabilities=if(fullSync) "hr,rr,sleep,hrv,spo2,steps,workouts,battery" else "hr,battery",status=DeviceStatus.paired.name,addedAt=now,lastSeenAt=now),makeActive=viewModel.pairedDevices().none { it.status == DeviceStatus.active.name && it.brand.equals("WHOOP", ignoreCase=true) })
-                    viewModel.connect(promoteService=true)
+                    viewModel.reconnectHelio()
                     onClose()
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { busy = false; error = "Connection could not start: " + e.javaClass.simpleName }

@@ -66,4 +66,49 @@ class FitnessAgeV2WeeklyCandidateTest {
         assertFalse(FitnessAgeV2WeeklyCandidate.hasKnownEstimator(row, nes.copy(algorithmVersion = "unknown")))
         assertFalse(FitnessAgeV2WeeklyCandidate.hasKnownEstimator(row, nes.copy(sourceId = "cpET")))
     }
+    @Test fun missingCandidateDoesNotOverwritePreviousScoreOrItsFactors() {
+        val day = "2026-12-05"
+        val rows = listOf(
+            MetricSeriesRow("s", day, "fitness_age", 35.0),
+            MetricSeriesRow("s", day, "fitness_age_confidence", 1.0),
+            MetricSeriesRow("s", day, "fitness_factor_metabolic_delta", 0.0),
+            MetricSeriesRow("s", day, "vo2max_est", 52.0))
+        val traces = rows.map { ScoreInputProvenanceRow(
+            deviceId = it.deviceId, day = it.day, key = it.key,
+            sourceId = "nes", algorithmVersion = "legacy",
+        ) }
+        val result = FitnessAgeV2WeeklyCandidate.publicationOrHold(rows, traces, day, null)
+        assertEquals(listOf(rows.last()), result.first)
+        assertEquals(listOf(traces.last()), result.second)
+    }
+
+    @Test fun missingPreviouslyMeasuredFactorHoldsHeadline() {
+        val day = "2026-12-05"
+        val points = listOf("2026-11-21", "2026-11-28", day).map {
+            MetricSeriesRow("s", it, "vo2max_est", 52.0)
+        }
+        val candidate = FitnessAgeV2WeeklyCandidate.compare(
+            day, 40.0, "male", emptyList(), points.dropLast(1), points.last())!!
+        val previous = ScoreInputProvenanceRow(
+            deviceId = "s", day = "2026-11-28", key = "fitness_age",
+            sourceId = "v2", algorithmVersion = FitnessAgeV2Candidate.VERSION,
+            observedInputs = "product adjustments=hrv_policy=-0.4; bounded adjustment=-0.4",
+        )
+        assertFalse(FitnessAgeV2WeeklyCandidate.retainsMeasuredFactors(previous, candidate))
+        assertTrue(FitnessAgeV2WeeklyCandidate.retainsMeasuredFactors(previous,
+            candidate.copy(adjustments = listOf(FitnessAgeV2Candidate.Contrast("hrv_policy", 0.4)))))
+    }
+
+    @Test fun legacyGapFillPreservesCurrentMeasuredZeroAndDeduplicatesDates() {
+        val fresh = DailyMetric("s-alke", "2026-11-12", restingHr = 50, steps = 0)
+        val legacy = DailyMetric("s-noop", "2026-11-12", restingHr = 70, avgHrv = 45.0, steps = 5000)
+        val old = DailyMetric("s-noop", "2026-11-11", restingHr = 51)
+        val merged = com.otidotid.alke.data.WhoopRepository.unionByDay(
+            listOf(listOf(fresh), listOf(legacy, old)))
+        assertEquals(2, merged.size)
+        val same = merged.single { it.day == fresh.day }
+        assertEquals(50, same.restingHr)
+        assertEquals(0, same.steps)
+        assertEquals(45.0, same.avgHrv!!, 1e-9)
+    }
 }

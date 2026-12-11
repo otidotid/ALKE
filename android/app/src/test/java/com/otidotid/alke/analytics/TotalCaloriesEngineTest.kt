@@ -25,6 +25,13 @@ class TotalCaloriesEngineTest {
         assertTrue(out.estimated)
     }
 
+    @Test fun physiologicalWindowUsesElapsedTimeBeyondMidnightAndTwentyFourHours() {
+        val elapsed = TotalCaloriesEngine.cycleElapsedMinutes(0, 30 * 3600L)
+        assertEquals(1800, elapsed)
+        val out = TotalCaloriesEngine.breakdown(500.0, 72.0, 174.0, 40, "male", elapsed, false, physiologicalWindow = true)
+        assertEquals(1612.5 * 1.25, out.restingKcal, 0.01)
+    }
+
     @Test fun elapsedMinutesAreClampedToCalendarDay() {
         val full = TotalCaloriesEngine.dailyRestingKcal(72.0, 174.0, 40, "male")
         val out = TotalCaloriesEngine.breakdown(0.0, 72.0, 174.0, 40, "male", 9_999, false)

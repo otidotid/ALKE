@@ -44,6 +44,7 @@ internal object DayCycleIntelligenceIntegration {
                 val blocks = sessions.map { session ->
                     PhysiologicalSteps.SleepBlock(
                         session.startTs, session.endTs, session.startTs.toString(), session.startTsAdjusted,
+                        PhysiologicalSteps.sleepKind(session.cloudEpisodeType),
                     )
                 }
                 val winner = PhysiologicalSteps.classifyForCycle(

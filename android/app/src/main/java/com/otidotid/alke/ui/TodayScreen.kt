@@ -755,9 +755,11 @@ fun TodayScreen(
         val valid = caloriesByDay.filterValues { it.isFinite() && it >= 0.0 }
         if (valid.isNotEmpty()) lastKnownCaloriesByDay = lastKnownCaloriesByDay + valid
     }
+    val caloriesCycle = activeDayCycle?.takeIf { selectedDayOffset == 0 && dayCycleMode == DayCycleMode.SLEEP_ONSET }
+    // A calendar-imported calorie total cannot be added to resting energy for a different cycle.
     val activeCaloriesDisplayForSelectedDay = todayCaloriesDisplay(
-        current = caloriesByDay[selectedDayKey],
-        lastKnownForDay = lastKnownCaloriesByDay[selectedDayKey],
+        current = if (caloriesCycle != null) caloriesCycle.activeKcal else caloriesByDay[selectedDayKey],
+        lastKnownForDay = if (caloriesCycle != null) null else lastKnownCaloriesByDay[selectedDayKey],
         isToday = selectedDayOffset == 0,
     )
     // Today shows TOTAL Calories only. Active remains the existing imported-first/device-first value;
@@ -770,9 +772,12 @@ fun TodayScreen(
             heightCm = profileStore.heightCm,
             age = profileStore.age,
             sex = profileStore.sex,
-            elapsedLocalMinutes = if (selectedDayOffset == 0) now.hour * 60 + now.minute
+            elapsedLocalMinutes = if (caloriesCycle != null) TotalCaloriesEngine.cycleElapsedMinutes(
+                caloriesCycle.onsetTs, System.currentTimeMillis() / 1000L,
+            ) else if (selectedDayOffset == 0) now.hour * 60 + now.minute
                 else TotalCaloriesEngine.MINUTES_PER_DAY,
             estimated = activeDisplay.estimated,
+            physiologicalWindow = caloriesCycle != null,
         )
         TodayCaloriesDisplay(energy.totalKcal, energy.estimated)
     }
@@ -1101,7 +1106,7 @@ fun TodayScreen(
             val start = activeDayCycleStart(
                 mode = dayCycleMode,
                 confirmedOrSyntheticOnset = activeDayCycle?.onsetTs,
-                calendarStart = selectedDay.atStartOfDay(zone).toEpochSecond(),
+                calendarStart = LocalDate.now(zone).atStartOfDay(zone).toEpochSecond(),
             )
             // #908: read the active strap ∪ canonical "my-whoop" union, NOT a hardcoded "my-whoop". A strap
             // re-added through the device manager banks its live HR under its own fresh id, so a pinned
@@ -1130,7 +1135,8 @@ fun TodayScreen(
     // and 0.5 in the other two. The ring resolves the same way from the same rule (see ScoreHeroRow).
     val effortForDay = StrainScorer.effectiveEffort(
         live = if (selectedDayOffset == 0) liveTodayStrain else null,
-        stored = displayMetric?.strain,
+        stored = if (selectedDayOffset == 0 && dayCycleMode == DayCycleMode.SLEEP_ONSET && activeDayCycle != null)
+            activeDayCycle?.strain else displayMetric?.strain,
     )
 
     // Recovery cold-start: recovery is null until the HRV baseline crosses the seed gate

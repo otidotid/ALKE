@@ -170,6 +170,8 @@ class CloudCoachClient(
         systemPrompt: String,
         labRequest: LabInterpretation.Request? = null,
         isolatedContext: Boolean = false,
+        requestedContext: String = "",
+        personalDataConsent: Boolean? = null,
     ): Reply = withContext(Dispatchers.IO) {
         // Insight Summary must never reuse a Coach user identity, conversation memory,
         // earlier messages or other modules' health context.
@@ -182,12 +184,26 @@ class CloudCoachClient(
             "ALKE Cloud Coach belum dikonfigurasi. Isi ALKE_CLOUD_COACH_URL di android/local.properties lalu build ulang."
         }
         val id = conversationId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+        val localNow = java.time.ZonedDateTime.now()
+        val dataAllowed = personalDataConsent == true && AiKeyStore.readConsent(context)
+        val priorityEvidence = if (dataAllowed) requestedContext else ""
+        val clockLine = "Local clock: " + localNow.toOffsetDateTime().toString() + " (" + localNow.zone.id + ")."
+        // The old Worker also receives a bounded priority prefix; the new Worker reads the separate envelope.
+        val baseContext = if (personalDataConsent == false || (personalDataConsent == true && !dataAllowed))
+            AiCoach.NO_CONSENT_NOTE else healthContext
+        val legacyContext = if (isolatedContext || personalDataConsent == null) baseContext
+            else listOf(clockLine, priorityEvidence, baseContext).filter { it.isNotBlank() }.joinToString("\n\n")
         val payload = JSONObject()
             .put("userId", if (isolatedContext) "insights-${UUID.randomUUID()}" else CloudCoachIdentity.id(context))
             .put("conversationId", id)
             .put("question", question)
-            .put("localHour", java.time.LocalTime.now().hour)
-            .put("healthContext", healthContext)
+            .put("localHour", localNow.hour)
+            .put("localDateTime", localNow.toOffsetDateTime().toString())
+            .put("timeZone", localNow.zone.id)
+            .put("healthContext", legacyContext)
+            .put("baseHealthContext", baseContext)
+            .put("requestedContext", priorityEvidence)
+            .apply { if (personalDataConsent != null) put("personalDataConsent", dataAllowed) }
             .put("systemPrompt", systemPrompt)
             .put("recentMessages", JSONArray().apply {
                 recentMessages.takeLast(12).forEach { msg ->
@@ -202,7 +218,8 @@ class CloudCoachClient(
         val isTodayFocus = question.startsWith("Create a concise ALKE Today's Focus insight", ignoreCase = true) ||
             question.startsWith("Create a concise ALKE Today’s Focus insight", ignoreCase = true)
         val isAgingCoach = isolatedContext && question.startsWith("Help me lower my Fitness Age through sustainable changes.", ignoreCase = true)
-        if ((!isolatedContext && !isTodayFocus) || isAgingCoach) {
+        if ((dataAllowed && !isolatedContext && !isTodayFocus) ||
+            (isAgingCoach && AiKeyStore.readConsent(context))) {
             val zoneContext = try {
                 com.otidotid.alke.ui.AdaptiveHrEvidence.context(context)
             } catch (cancel: kotlin.coroutines.cancellation.CancellationException) {
@@ -210,10 +227,19 @@ class CloudCoachClient(
             } catch (_: Exception) {
                 null
             }
-            if (zoneContext != null) {
+            if (zoneContext != null && AiKeyStore.readConsent(context)) {
                 payload.put("hrZoneContext", zoneContext)
+                if (isAgingCoach) payload.put("personalDataConsent", true)
                 if (payload.toString().toByteArray(Charsets.UTF_8).size > 128 * 1024) payload.remove("hrZoneContext")
             }
+        }
+        // Recheck after any suspendable local zone queries, immediately before egress.
+        if (personalDataConsent == true && !AiKeyStore.readConsent(context)) {
+            payload.put("personalDataConsent", false)
+            payload.put("healthContext", AiCoach.NO_CONSENT_NOTE)
+            payload.put("baseHealthContext", AiCoach.NO_CONSENT_NOTE)
+            payload.put("requestedContext", "")
+            payload.remove("hrZoneContext")
         }
         val request = Request.Builder()
             .url("$baseUrl/v1/coach/chat")

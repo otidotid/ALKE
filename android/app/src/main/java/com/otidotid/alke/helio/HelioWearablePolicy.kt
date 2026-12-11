@@ -37,18 +37,10 @@ internal object HelioWearablePolicy {
         return whoop?.id ?: helio.id
     }
 
-    /** Daily totals cannot prove disjoint wear windows. Keep the larger known total
-     *  when Helio history is partial; never add two potentially overlapping totals. */
-    fun selectSteps(helio: Int?, whoop: Int?): Int? {
-        val h = helio?.takeIf { it >= 0 }
-        val w = whoop?.takeIf { it >= 0 }
-        return when {
-            h == null -> w
-            w == null -> h
-            h >= w -> h
-            else -> w
-        }
-    }
+    /** Helio is authoritative when a valid measured total is present.
+     * A measured zero is valid. Never sum two potentially overlapping daily totals. */
+    fun selectSteps(helio: Int?, whoop: Int?): Int? =
+        helio?.takeIf { it >= 0 } ?: whoop?.takeIf { it >= 0 }
 
     /** Validated vendor percentage; never a WHOOP optical ADC count. */
     fun validSpo2(value: Double?): Double? = value?.takeIf { it.isFinite() && it in 80.0..100.0 }

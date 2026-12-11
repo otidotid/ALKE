@@ -60,10 +60,10 @@ object LiveConsoleReadout {
      * answer when a ring has not reported yet; showing the strap's number would be a confident lie, and
      * it is the exact shape of the reported bug.
      */
-    fun batteryPercent(activeIsWhoop: Boolean, whoopPct: Double?, ringPct: Int?): Int? =
+    fun batteryPercent(activeIsWhoop: Boolean, whoopPct: Double?, ringPct: Int?, activeIsHelio: Boolean = false): Int? =
         // ROUNDS, and deliberately. The surfaces this replaced disagreed: Devices and the widget rounded,
         // the Live Console truncated, so a strap on 72.6% read 73 on one screen and 72 on another. One
         // seam has to pick, and for a percentage rounding is the accurate one. Math.round is half-up and
         // Swift's .rounded() is half-away-from-zero, identical over the 0..100 this sees.
-        if (activeIsWhoop) whoopPct?.let { Math.round(it).toInt() } else ringPct
+        if (activeIsWhoop || activeIsHelio) whoopPct?.let { Math.round(it).toInt() } else ringPct
 }

@@ -67,7 +67,7 @@ class HuamiHrSource(
 ) : LiveHrSource {
 
     /** A Huami-family device seen during a scan (UI affordance). */
-    data class DiscoveredDevice(val address: String, val name: String, val rssi: Int)
+    data class DiscoveredDevice(val address: String, val name: String, val rssi: Int, val connectable: Boolean = true)
 
     private val _discovered = MutableStateFlow<List<DiscoveredDevice>>(emptyList())
     val discovered: StateFlow<List<DiscoveredDevice>> = _discovered.asStateFlow()
@@ -239,6 +239,7 @@ class HuamiHrSource(
                 address = address,
                 name = name.ifBlank { if (com.otidotid.alke.helio.HelioLab.enabled) "Unnamed BLE candidate (verify address)" else (brand?.displayBrand ?: "Unknown device") },
                 rssi = result.rssi,
+                connectable = Build.VERSION.SDK_INT < 26 || result.isConnectable,
             )
             val list = _discovered.value.toMutableList()
             val i = list.indexOfFirst { it.address == address }

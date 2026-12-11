@@ -549,7 +549,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Live connection + biometric snapshot, surfaced straight from the BLE client. */
-    val live: StateFlow<LiveState> = ble.state
+    private val _activeWorkout = MutableStateFlow<ActiveWorkout?>(null)
+    val whoopLive: StateFlow<LiveState> = ble.state
+    val helioLive: StateFlow<LiveState> = com.otidotid.alke.helio.HelioLab.liveState
+    val live: StateFlow<LiveState> = combine(whoopLive, helioLive, activeStrapIdFlow) { whoop, helio, activeId ->
+        if (activeId == com.otidotid.alke.helio.HelioLab.ID) helio
+        else whoop.copy(
+            // Sync indicator reflects either radio; retain WHOOP connection/battery identity.
+            backfilling = whoop.backfilling || helio.backfilling,
+            lastSyncAt = listOfNotNull(whoop.lastSyncAt, helio.lastSyncAt).maxOrNull()
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, ble.state.value)
     /** Low-frequency projection for history consumers that need to refresh after an offload without
      *  collecting the full live state (which republishes every heart-rate packet). */
     val lastHistorySyncAt: StateFlow<Long?> = live
@@ -944,12 +954,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             var lastBonded = false
             ble.state.collect { state ->
-                state.heartRate?.let { ingestHr(it) }
-                // #39 parity with iOS: clear the smoothed median on a true disconnect (no HR AND no R-R) so the
-                // Health hero falls to "—" rather than freezing on the last value; a transient gap with R-R
-                // still flowing keeps the median (matches AppModel.ingestHR's disconnect guard).
-                if (state.heartRate == null && state.rr.isEmpty()) resetSmoothing()
-                coachZone(state)
+                // HR and workout capture are handled by the source-aware collector below.
                 dispatchDoubleTap(state)
                 if (state.bonded && !lastBonded) {
                     // #59/#536: re-arm the strap on (re)bond. One reconcile covers BOTH the smart wake-alarm
@@ -967,6 +972,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 lastBonded = state.bonded
+            }
+        }
+        // Keep one live HR sample stream. Clear median history when the provider changes,
+        // so a disconnect cannot blend the last WHOOP samples into a new Helio reading.
+        viewModelScope.launch {
+            var previousProvider: com.otidotid.alke.helio.HelioWearablePolicy.Provider? = null
+            combine(whoopLive, helioLive, _activeWorkout, activeStrapIdFlow) { whoop, helio, workout, activeId ->
+                val useHelio = com.otidotid.alke.helio.HelioLab.enabled &&
+                    (activeId == com.otidotid.alke.helio.HelioLab.ID || activeIsWhoop.value)
+                if (useHelio) com.otidotid.alke.helio.HelioWearablePolicy.selectHr(whoop, helio, workout != null)
+                else whoop.heartRate?.let { com.otidotid.alke.helio.HelioWearablePolicy.SelectedHr(
+                    com.otidotid.alke.helio.HelioWearablePolicy.Provider.WHOOP, it) }
+            }.collect { selected ->
+                if (selected?.provider != previousProvider) resetSmoothing()
+                previousProvider = selected?.provider
+                if (selected == null) resetSmoothing()
+                else ingestHr(selected.bpm)
+                coachZone(whoopLive.value)
             }
         }
         // Multi-WHOOP identity adoption: feed the connected strap's BLE address into the coordinator so the
@@ -1585,7 +1608,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val pausedDurationMs: Long = 0L,
     )
 
-    private val _activeWorkout = MutableStateFlow<ActiveWorkout?>(null)
     val activeWorkout: StateFlow<ActiveWorkout?> = _activeWorkout.asStateFlow()
     private val _lastWorkout = MutableStateFlow<WorkoutRow?>(null)
     val lastWorkout: StateFlow<WorkoutRow?> = _lastWorkout.asStateFlow()
@@ -2504,8 +2526,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun reconnectHelio() { alkeApp.sourceCoordinator.reconnectHelio() }
+    fun disconnectHelio() { alkeApp.sourceCoordinator.disconnectHelio() }
+
     fun disconnect() {
-        alkeApp.sourceCoordinator.disconnectHelio()
+        if (activeStrapId == com.otidotid.alke.helio.HelioLab.ID) {
+            disconnectHelio(); return
+        }
         // User asked to disconnect: drop the foreground promotion first, then the link itself.
         WhoopConnectionService.stop(appContext)
         ble.disconnect()
@@ -3390,6 +3417,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // foreground service. (We deliberately do NOT call ble.shutdown(): the client outlives the
         // ViewModel and is reused by the next Activity.)
         if (!AlkePrefs.backgroundConnection(appContext)) {
+            alkeApp.sourceCoordinator.disconnectHelio()
             ble.disconnect()
         }
         // Release the HR-broadcast radio when this ViewModel goes away — the broadcast is a foreground

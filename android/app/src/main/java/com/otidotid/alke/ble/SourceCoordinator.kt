@@ -171,6 +171,7 @@ class SourceCoordinator(
      *  raw signals + open event tags — ALKE computes its own Charge/Rest — never Oura's encrypted scores.) */
     private var activeSource: LiveHrSource? = null
     @Volatile private var secondaryHelio: com.otidotid.alke.helio.HelioNativeSource? = null
+    @Volatile private var helioPausedByUser = false
     private val helioId = com.otidotid.alke.helio.HelioLab.ID
 
     /** Reconcile independently of the primary radio. Never write Helio telemetry into the WHOOP client. */
@@ -184,15 +185,26 @@ class SourceCoordinator(
             return
         }
         val source = secondaryHelio ?: com.otidotid.alke.helio.HelioNativeSource(ctx, helioId, repo, { _, _ -> }, {}, straplog).also { secondaryHelio = it }
-        source.connect(address)
+        if (!helioPausedByUser) source.connect(address)
     }
-    suspend fun refreshHelioRegistration() = reconcileLock.withLock {
-        val id = registry.activeDeviceId() ?: WhoopBleClient.DEFAULT_DEVICE_ID
-        reconcileSecondaryHelio(id, registry.all())
+    suspend fun refreshHelioRegistration() {
+        val id = registry.ensureWearableAnchor() ?: WhoopBleClient.DEFAULT_DEVICE_ID
+        reconcileActiveDevice(id)
     }
-    fun syncHelioNow(): Boolean = (secondaryHelio ?: activeSource as? com.otidotid.alke.helio.HelioNativeSource)?.let { it.syncNow(); true } ?: false
-    fun reconnectHelio(): Boolean = (secondaryHelio ?: activeSource as? com.otidotid.alke.helio.HelioNativeSource)?.let { it.reconnect(); true } ?: false
-    fun disconnectHelio() { secondaryHelio?.stop(); (activeSource as? com.otidotid.alke.helio.HelioNativeSource)?.stop() }
+    fun syncHelioNow(): Boolean = if (helioPausedByUser) false else
+        (secondaryHelio ?: activeSource as? com.otidotid.alke.helio.HelioNativeSource)?.let { it.syncNow(); true } ?: false
+    fun reconnectHelio(): Boolean {
+        helioPausedByUser = false
+        scope.launch { refreshHelioRegistration() }
+        val source = secondaryHelio ?: activeSource as? com.otidotid.alke.helio.HelioNativeSource
+        source?.reconnect()
+        return source != null
+    }
+    fun disconnectHelio() {
+        helioPausedByUser = true
+        secondaryHelio?.stop()
+        (activeSource as? com.otidotid.alke.helio.HelioNativeSource)?.stop()
+    }
     /** The deviceId the active non-WHOOP source ([activeSource]) runs for. */
     private var activeStrapId: String? = null
     /** The WHOOP registry id we last pointed the connection at, so a WHOOP→WHOOP switch is detected and a
@@ -243,8 +255,10 @@ class SourceCoordinator(
      */
     suspend fun reconcileActiveDevice(id: String): Boolean =
         reconcileLock.withLock {
-            reconcile(id).also { success ->
-                if (success) _activeDeviceId.value = id
+            val effectiveId = if (com.otidotid.alke.helio.HelioLab.enabled && id == helioId)
+                registry.ensureWearableAnchor() ?: id else id
+            reconcile(effectiveId).also { success ->
+                if (success) _activeDeviceId.value = effectiveId
             }
         }
 

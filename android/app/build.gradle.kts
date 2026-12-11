@@ -45,8 +45,8 @@ android {
         minSdk = 26
         targetSdk = 34
         // ALKE Alpha 1: user-test build; no production signing or data migration changes.
-        versionCode = 696
-        versionName = "1.0.0-alpha.23.06-source-neutral-scoring"
+        versionCode = 1
+        versionName = "1.0.0-trex-lab-r1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "CLOUD_COACH_BASE_URL", "\"${cloudCoachBaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
@@ -134,7 +134,7 @@ android {
         // separate from the public GitHub Release APK and the old Thoop install.
         create("personal") {
             dimension = "tier"
-            applicationIdSuffix = ".personal"
+            applicationIdSuffix = ".trex"
             versionNameSuffix = "-personal"
             buildConfigField("String", "TIER", "\"personal\"")
             buildConfigField("boolean", "ENABLE_DEMO", "false")

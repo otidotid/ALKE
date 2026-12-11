@@ -16,6 +16,8 @@ object HelioLab {
     val hrStatus = MutableStateFlow("No samples")
     val batteryStatus = MutableStateFlow("Not read")
     val historyStatus = MutableStateFlow("Not synced")
+    fun liveOnly(context: Context): Boolean = context.getSharedPreferences("alke_helio_mode", Context.MODE_PRIVATE).getBoolean("live_only", true)
+    fun setLiveOnly(context: Context, value: Boolean) { context.getSharedPreferences("alke_helio_mode", Context.MODE_PRIVATE).edit().putBoolean("live_only", value).apply() }
     fun saveKey(context: Context, value: String): Boolean {
         val key = value.trim().lowercase().removePrefix("0x")
         if (!Regex("[0-9a-f]{32}").matches(key)) return false

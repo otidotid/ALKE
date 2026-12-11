@@ -173,13 +173,13 @@ class SourceCoordinator(
     private val helioId = com.otidotid.alke.helio.HelioLab.ID
 
     /** Reconcile independently of the primary radio. Never write Helio telemetry into the WHOOP client. */
-    private fun reconcileSecondaryHelio(primaryId: String, devices: List<PairedDeviceRow>) {
+    private suspend fun reconcileSecondaryHelio(primaryId: String, devices: List<PairedDeviceRow>) {
         val row = devices.firstOrNull { it.id == helioId && it.status != DeviceStatus.archived.name }
         val ctx = context
         val repo = repository
         val address = row?.peripheralId
         if (primaryId == helioId || !isWhoop(primaryId, devices) || address.isNullOrBlank() || ctx == null || repo == null || !com.otidotid.alke.helio.HelioLab.enabled) {
-            secondaryHelio?.stop(); secondaryHelio = null
+            secondaryHelio?.stopAndAwait(); secondaryHelio = null
             return
         }
         val source = secondaryHelio ?: com.otidotid.alke.helio.HelioNativeSource(ctx, helioId, repo, { _, _ -> }, {}, straplog).also { secondaryHelio = it }
@@ -323,7 +323,11 @@ class SourceCoordinator(
     }
 
     private suspend fun reconcile(id: String): Boolean {
-        if (id == lastSeenId) { reconcileSecondaryHelio(id, registry.all()); return true }
+        if (id == lastSeenId) {
+            return try { reconcileSecondaryHelio(id, registry.all()); true }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { log("Helio registration reconciliation failed: ${e.javaClass.simpleName}"); false }
+        }
         lastSeenId = id
         // CONTAIN every device-switch failure here. reconcile is the single entry point for both
         // start() (launch, against the PERSISTED active id) and onActiveDeviceChanged(), and it runs
@@ -335,7 +339,7 @@ class SourceCoordinator(
         // the exact underlying throw, and reset lastSeenId so the user can retry after switching away.
         return try {
             val devices = registry.all()
-            if (id == helioId) { secondaryHelio?.stop(); secondaryHelio = null }
+            if (id == helioId) { secondaryHelio?.stopAndAwait(); secondaryHelio = null }
             if (isWhoop(id, devices)) switchToWhoop(id, devices) else switchToStrap(id, devices)
             reconcileSecondaryHelio(id, devices)
             true
@@ -356,7 +360,7 @@ class SourceCoordinator(
      *   • Coming back from a generic strap → stop that source, point WHOOP at this id, resume its scan.
      *   • A DIFFERENT WHOOP → drop the current link, re-point (preferred address + deviceId), reconnect.
      */
-    private fun switchToWhoop(id: String, devices: List<PairedDeviceRow>) {
+    private suspend fun switchToWhoop(id: String, devices: List<PairedDeviceRow>) {
         // Already streaming this exact WHOOP with no strap in between → nothing to do.
         if (!onStrap && activeWhoopId == id) return
 
@@ -413,7 +417,7 @@ class SourceCoordinator(
      * Active device is a generic strap. Pause WHOOP (once, on the WHOOP→strap edge) and run the isolated
      * [StandardHrSource] for this strap's deviceId. Re-running for the SAME id is a no-op.
      */
-    private fun switchToStrap(id: String, devices: List<PairedDeviceRow>) {
+    private suspend fun switchToStrap(id: String, devices: List<PairedDeviceRow>) {
         if (activeStrapId == id) return   // already streaming this source → no churn
         if (!onStrap) stopWhoop()         // leaving WHOOP for the first non-WHOOP source → pause its BLE
         tearDownNonWhoopSource()          // source→source: stop the previous source first
@@ -679,8 +683,9 @@ class SourceCoordinator(
 
     /** Stop the live non-WHOOP source (standard strap, FTMS machine, Huami device, or Oura ring) and drop
      *  the reference. Idempotent — exactly one source is ever live. */
-    private fun tearDownNonWhoopSource() {
-        activeSource?.stop()
+    private suspend fun tearDownNonWhoopSource() {
+        val source = activeSource
+        if (source is com.otidotid.alke.helio.HelioNativeSource) source.stopAndAwait() else source?.stop()
         activeSource = null
         // Stop mirroring the (now torn-down) Oura source and clear the mirrors so a stale adopt outcome /
         // needs-pairing message never outlives the source or drives a later wizard transition.

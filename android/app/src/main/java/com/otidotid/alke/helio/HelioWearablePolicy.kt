@@ -42,6 +42,10 @@ internal object HelioWearablePolicy {
     fun selectSteps(helio: Int?, whoop: Int?): Int? =
         helio?.takeIf { it >= 0 } ?: whoop?.takeIf { it >= 0 }
 
+    /** One validated percentage only; integration order requested by the owner. */
+    fun selectSpo2(trex: Double?, helio: Double?, whoop: Double?): Double? =
+        sequenceOf(trex, helio, whoop).mapNotNull { validSpo2(it) }.firstOrNull()
+
     /** Validated vendor percentage; never a WHOOP optical ADC count. */
     fun validSpo2(value: Double?): Double? = value?.takeIf { it.isFinite() && it in 80.0..100.0 }
 }

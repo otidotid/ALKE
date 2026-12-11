@@ -755,7 +755,7 @@ class WhoopRepository(
 
     /** Complete cross-device scoring-input change detector. Unlike [hrFingerprint], this also moves when
      * a trailing sleep-critical stream (especially gravity) lands after HR in the same history sync. */
-    suspend fun analysisFingerprint(): String = dao.analysisFingerprint() + ":" + SleepDataRevision.revision.value
+    suspend fun analysisFingerprint(): String = dao.analysisFingerprint() + ":" + SleepDataRevision.revision.value + ":scoring-input-v696"
 
     /** #1005 — per-day (device + window) HR fingerprint as (count, newestTs) for analyzeRecent's per-day
      *  reuse cache. Cheap COUNT/MAX aggregate, never a row fetch; mirrors Swift

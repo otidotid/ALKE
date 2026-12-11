@@ -8,13 +8,10 @@ pluginManagement {
         }
     }
     repositories {
-        // Maven Central's Google-hosted mirror, restricted to the KSP plugin group.
-        maven("https://maven-central.storage-download.googleapis.com/maven2") {
-            content { includeGroup("com.google.devtools.ksp") }
-        }
-        // KSP plugin markers are published on Maven Central. Prefer it before
-        // Google's plugin mirror to avoid transient Google Maven misses in CI.
-        mavenCentral()
+        // Use the documented Google-hosted Central mirror first for all Central
+        // modules, including plugin transitives. CI repeatedly receives HTTP 429
+        // from the canonical endpoint. Keep canonical Central as a later source.
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         google {
             content {
                 includeGroupByRegex("com\\.android.*")
@@ -22,6 +19,7 @@ pluginManagement {
                 includeGroupByRegex("androidx.*")
             }
         }
+        mavenCentral()
         gradlePluginPortal()
     }
 }
@@ -30,6 +28,7 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
     }
 }

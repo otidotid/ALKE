@@ -24,6 +24,7 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
     val found by scanner.discovered.collectAsState()
     val scanning by scanner.scanning.collectAsState()
     val status by HelioLab.status.collectAsState()
+    val scanError by scanner.needsPairing.collectAsState()
     var selected by remember { mutableStateOf("") }
     var key by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
@@ -39,12 +40,16 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
             error = "Allow Nearby devices permission in Android settings."
         } else if (!android.bluetooth.BluetoothAdapter.checkBluetoothAddress(selected.trim().uppercase())) {
             error = "Select your Helio or enter its Bluetooth address."
-        } else if (key.isNotBlank() && !runCatching { HelioLab.saveKey(ctx, key) }.getOrDefault(false)) {
+        } else if (key.isNotBlank() && !Regex("(?i)(0x)?[0-9a-f]{32}").matches(key.trim())) {
             error = "Key must contain 32 hexadecimal characters."
         } else {
             scanner.stop(); busy=true
             scope.launch {
                 try {
+                    if (key.isNotBlank() && !kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { HelioLab.saveKey(ctx, key) }) {
+                        busy=false; error="Unable to store key securely. Retry or leave it blank for live HR only."
+                        return@launch
+                    }
                     val now=System.currentTimeMillis()/1000
                     viewModel.registerDevice(PairedDeviceRow(id=HelioLab.ID,brand="Amazfit",model="Helio Strap",nickname="Helio Strap",peripheralId=selected.trim().uppercase(),sourceKind=SourceKind.huami.name,capabilities="hr",status=DeviceStatus.paired.name,addedAt=now,lastSeenAt=now),makeActive=true)
                     viewModel.connect(promoteService=true)
@@ -60,7 +65,8 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Keep Zepp paired. Enable Heart Rate Push there. History needs your existing 32-hex Zepp device authentication key; no factory reset or new binding.")
                 Text(status, color = MaterialTheme.colorScheme.primary)
-                TextButton(onClick = { requestScan() }, enabled = !busy) { Text(if (scanning) "Scanning…" else "Scan for Helio") }
+                scanError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = { requestScan() }, enabled = !busy && !scanning) { Text(if (scanning) "Scanning…" else "Scan for Helio") }
                 found.forEach { device ->
                     TextButton(onClick = { selected = device.address }) {
                         Text(device.name + " · " + device.address.takeLast(5) + if (selected == device.address) "  ✓" else "")

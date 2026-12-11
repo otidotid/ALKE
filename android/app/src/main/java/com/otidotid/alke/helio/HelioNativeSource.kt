@@ -41,6 +41,7 @@ class HelioNativeSource(
     @Volatile private var address: String? = null
     @Volatile private var connecting = false
     @Volatile private var runningLiveOnly = true
+    @Volatile private var runningKeyRevision = -1L
     private val zone = ZoneId.systemDefault()
     private val controlUuid = UUID.fromString("00000004-0000-3512-2118-0009af100700")
     private val dataUuid = UUID.fromString("00000005-0000-3512-2118-0009af100700")
@@ -51,13 +52,14 @@ class HelioNativeSource(
     @Synchronized override fun connect(address: String) {
         // SourceCoordinator and foreground-service entry points may both start the same source.
         // Do not cancel a GATT handshake already running for the selected address.
-        if (this.address == address && runningLiveOnly == HelioLab.liveOnly(context) && runner?.isActive == true) return
+        if (this.address == address && runningLiveOnly == HelioLab.liveOnly(context) && (runningLiveOnly || runningKeyRevision == HelioLab.keyRevision) && runner?.isActive == true) return
         startLink(address)
     }
     @Synchronized private fun startLink(address: String) {
         this.address = address
         val liveOnly = HelioLab.liveOnly(context)
         runningLiveOnly = liveOnly
+        runningKeyRevision = HelioLab.keyRevision
         HelioLab.addressStatus.value = address.takeLast(8)
         val old = runner
         old?.cancel()
@@ -169,7 +171,7 @@ class HelioNativeSource(
                 gatt.connected.first { !it }
                 return@coroutineScope
             }
-            val auth=try { HelioLab.key(context) } catch(e:Exception) {
+            val auth=try { HelioLab.key(context, addr) } catch(e:Exception) {
                 if (!currentCoroutineContext().isActive) throw e
                 HelioLab.authStatus.value="Secure key unavailable · live HR only"
                 HelioLab.historyStatus.value="Authentication key storage unavailable"

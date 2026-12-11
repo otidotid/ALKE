@@ -710,7 +710,7 @@ private fun TypeStep(onHelio: () -> Unit, onPick: (DeviceType) -> Unit) {
         TypeRow(Icons.Filled.Watch, DeviceType.Whoop4.title, "ALKE's primary, fully-supported band") {
             onPick(DeviceType.Whoop4)
         }
-        if (com.otidotid.alke.helio.HelioLab.enabled) TypeRow(Icons.Filled.GraphicEq, "Amazfit Helio Strap", "Sync health data with Zepp") { onHelio() }
+        if (com.otidotid.alke.helio.HelioLab.enabled) TypeRow(Icons.Filled.GraphicEq, "Amazfit T-Rex Ultra 2", "Sync health data with Zepp") { onHelio() }
         TypeRow(Icons.Filled.FavoriteBorder, DeviceType.HrStrap.title, "Polar, Wahoo, Coospo, Garmin HRM") {
             onPick(DeviceType.HrStrap)
         }

@@ -102,7 +102,7 @@ class AlkeApplication : Application() {
     var activeDeviceId: String = ""
         get() {
             if (field.isEmpty()) {
-                field = runCatching { runBlocking { deviceRegistry.activeDeviceId() } }
+                field = runCatching { runBlocking { deviceRegistry.ensureWearableAnchor() } }
                     .onFailure { Log.w("AlkeApplication", "activeDeviceId resolve failed; using fallback", it) }
                     .getOrNull() ?: WhoopBleClient.DEFAULT_DEVICE_ID
             }

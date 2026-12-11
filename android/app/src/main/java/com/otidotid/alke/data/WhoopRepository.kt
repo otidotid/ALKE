@@ -2368,11 +2368,17 @@ class WhoopRepository(
      *  Do not add step totals or stage minutes, and do not import vendor recovery/strain. */
     private fun withHelioFallback(base: List<DailyMetric>, helio: List<DailyMetric>): List<DailyMetric> =
         if (!com.otidotid.alke.helio.HelioLab.enabled || helio.isEmpty()) base
-        else unionByDay(listOf(base, helio.map { it.copy(
-            recovery = null, strain = null, activeKcalEst = null,
-            spo2Red = null, spo2Ir = null,
-            spo2Pct = com.otidotid.alke.helio.HelioWearablePolicy.validSpo2(it.spo2Pct)
-        ) })).sortedBy { it.day }
+        else {
+            val helioByDay = helio.associateBy { it.day }
+            unionByDay(listOf(base, helio.map { it.copy(
+                recovery = null, strain = null, activeKcalEst = null,
+                spo2Red = null, spo2Ir = null,
+                spo2Pct = com.otidotid.alke.helio.HelioWearablePolicy.validSpo2(it.spo2Pct)
+            ) })).map { row ->
+                row.copy(steps = com.otidotid.alke.helio.HelioWearablePolicy.selectSteps(
+                    helioByDay[row.day]?.steps, row.steps))
+            }.sortedBy { it.day }
+        }
 
     suspend fun daysMerged(deviceId: String): List<DailyMetric> {
         val imported = unionByDay(importedSourceIds(deviceId).map { dao.days(it) })

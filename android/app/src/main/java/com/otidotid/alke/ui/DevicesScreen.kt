@@ -263,6 +263,7 @@ fun DevicesScreen(
             DeviceCard(
                 device = device,
                 isActive = isHelio || device.status == DeviceStatus.active.name,
+                autoWearPowerSaving = !isHelio && SourceCoordinator.isWhoop(device) && device.status == DeviceStatus.active.name && live.connected && live.autoWearPowerSaving,
                 isLiveConnected = if (isHelio) helioLive.connected else device.status == DeviceStatus.active.name && live.connected,
                 // #221: a WHOOP 5/MG can be BLE-connected yet have its ENCRYPTED bond refused (the WHOOP
                 // app, or a stale pairing, holds the single-app bond) — no HR/biometric data flows even
@@ -821,6 +822,7 @@ private fun DeviceCard(
     /** #103 device-config READ probe (Test Centre → Connection, both WHOOP families). Read-only: it asks
      *  the strap for a config key's VALUE and writes none. */
     onDeviceConfigProbe: (() -> Unit)? = null,
+    autoWearPowerSaving: Boolean = false,
 ) {
     val profile = deviceProfile(device)
     // The per-device actions menu's open state is hoisted here so the WHOLE card is a tap target that opens
@@ -903,6 +905,9 @@ private fun DeviceCard(
             // that used to sit in the text line below. The SAME `liveBatteryPct` binding drives it.
             if (liveBatteryPct != null) {
                 BatteryTube(pct = liveBatteryPct, charging = liveCharging)
+            }
+            if (autoWearPowerSaving) {
+                Text("Auto battery saving · Off wrist", style = AlkeType.footnote, color = Palette.textSecondary)
             }
 
             // #592: strap pack voltage (mV → volts, 2dp) beside the percent, when the battery event has

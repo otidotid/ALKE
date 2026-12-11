@@ -18,6 +18,7 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import org.openstrap.app.zepp.BoundDevice
+import com.otidotid.alke.helio.TrexIdentity
 import org.openstrap.app.zepp.ZeppCloud
 
 /** User-initiated sign-in on Zepp's own web page, based on pinned Unstrap ZeppSignIn.
@@ -50,10 +51,10 @@ internal fun HelioZeppSignIn(onDismiss: () -> Unit, onSelect: (BoundDevice) -> U
                 fetching = true
                 try {
                     val result = ZeppCloud.listDevices(session, null)
-                    devices = result.devices.filter { it.isHelioStrap && it.authKey != null && it.bindingStatus == 1 }
-                    if (devices.isNullOrEmpty()) failure = "No bound Helio Strap with a usable key found in this account."
+                    devices = result.devices.filter { TrexIdentity.acceptsSource(it.deviceSource) && it.authKey != null && it.bindingStatus == 1 }
+                    if (devices.isNullOrEmpty()) failure = "No bound T-Rex Ultra 2 with a usable key found in this account."
                 } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { failure = "Could not retrieve Helio from Zepp. Check account and connection, then retry." }
+                catch (e: Exception) { failure = "Could not retrieve T-Rex from Zepp. Check account and connection, then retry." }
                 finally { fetching = false; clearSession() }
                 break
             }
@@ -67,7 +68,7 @@ internal fun HelioZeppSignIn(onDismiss: () -> Unit, onSelect: (BoundDevice) -> U
                     Text("Sign in with Zepp", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                     TextButton(onClick = onDismiss) { Text("Close") }
                 }
-                Text("Use the Zepp account that already owns your Helio Strap. Your password stays on Zepp's page. ALKE saves only the device key after you confirm.")
+                Text("Use the Zepp account that already owns your T-Rex Ultra 2. Your password stays on Zepp's page. ALKE saves only the device key after you confirm.")
                 val error = failure
                 val found = devices
                 when {
@@ -77,16 +78,16 @@ internal fun HelioZeppSignIn(onDismiss: () -> Unit, onSelect: (BoundDevice) -> U
                         Text("Email/password accounts are supported. Google or Apple sign-in may be blocked in the embedded browser; use your linked Zepp email or enter the key manually.")
                     }
                     found != null -> {
-                        Text("Select your Helio Strap")
+                        Text("Select your T-Rex Ultra 2")
                         found.forEach { device ->
                             OutlinedButton(onClick = { onSelect(device) }, modifier = Modifier.fillMaxWidth()) {
-                                Text("Helio Strap · " + device.macAddress.takeLast(5) + " · Key found")
+                                Text("T-Rex Ultra 2 · " + device.macAddress.takeLast(5) + " · Key found")
                             }
                         }
                     }
                     fetching || !ready -> {
                         CircularProgressIndicator()
-                        Text(if (fetching) "Finding your Helio Strap…" else "Opening Zepp…")
+                        Text(if (fetching) "Finding your T-Rex Ultra 2…" else "Opening Zepp…")
                     }
                     else -> key(attempt) {
                         AndroidView(

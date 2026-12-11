@@ -23,6 +23,10 @@ for name in ("GattClient.kt","GattStrapLink.kt"):
         # Phase 1 dispatched connection operations on the Android main looper. Keep the pinned protocol
         # but use that same dispatch and report GATT callback/discovery facts (no key or payload logs).
         patches=[
+            ('suspend fun connect(refreshCache: Boolean = false) {', 'suspend fun connect(refreshCache: Boolean = false, scannedDevice: BluetoothDevice? = null, passive: Boolean = false) {'),
+            ('val device: BluetoothDevice = try {', 'val device: BluetoothDevice = scannedDevice ?: try {'),
+            ('op<Unit>(Op.CONNECT, timeoutMs = 30_000) {', 'log("GATT link mode=" + if (passive) "passive" else "direct")\n        op<Unit>(Op.CONNECT, timeoutMs = 30_000) {'),
+            ('device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)', 'device.connectGatt(context, passive, callback, BluetoothDevice.TRANSPORT_LE)'),
             ('                start()','                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) { start() }'),
             ('            if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {','            log("GATT callback status=$status state=$newState")\n            if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {'),
             ('        op<Unit>(Op.DISCOVER) { requireGatt().discoverServices() }','        log("GATT link established; discovering services")\n        op<Unit>(Op.DISCOVER, timeoutMs = 15000) { requireGatt().discoverServices() }\n        log("GATT discovery complete; services=${requireGatt().services.size}")'),

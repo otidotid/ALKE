@@ -101,6 +101,8 @@ fun LiveScreen(viewModel: AppViewModel, onManageDevices: () -> Unit = {}, embedd
     val ouraWear by viewModel.ouraWearState.collectAsStateWithLifecycle()
     // #2075: the console must read out the ACTIVE device, not whichever LiveState field is populated.
     val activeIsWhoop by viewModel.activeIsWhoop.collectAsStateWithLifecycle()
+    val batteryActiveId by viewModel.activeStrapIdFlow.collectAsStateWithLifecycle()
+    val activeIsHelio = batteryActiveId == com.otidotid.alke.helio.HelioLab.ID
     val ouraBatteryPct by viewModel.ouraBatteryPct.collectAsStateWithLifecycle()
     // #2305: a ring gets its own status line + reconnect in the slots the WHOOP picker / Connect row used
     // to fill regardless of the active device.
@@ -241,7 +243,7 @@ fun LiveScreen(viewModel: AppViewModel, onManageDevices: () -> Unit = {}, embedd
         // offload), with battery / worn / last-sync stats. Mirrors the macOS consoleHeader.
         item {
         ConsoleHeader(live = live, activeConnection = activeConnection, ouraWear = ouraWear,
-            activeIsWhoop = activeIsWhoop, ouraBatteryPct = ouraBatteryPct)
+            activeIsWhoop = activeIsWhoop, ouraBatteryPct = ouraBatteryPct, activeIsHelio = activeIsHelio)
         }
 
         // Primary Connect affordance, surfaced ABOVE the fold whenever there's no link — the real
@@ -362,7 +364,7 @@ fun LiveScreen(viewModel: AppViewModel, onManageDevices: () -> Unit = {}, embedd
         // Signal Trust rail — one tile per signal that has to be current for the console to be trusted.
         item {
         SignalTrustRail(live = live, bpm = bpm, activeConnection = activeConnection,
-            activeIsWhoop = activeIsWhoop, ouraBatteryPct = ouraBatteryPct)
+            activeIsWhoop = activeIsWhoop, ouraBatteryPct = ouraBatteryPct, activeIsHelio = activeIsHelio)
         }
 
         // Max HR + the top-zone entry threshold (read-only; manage coaching in Automations).
@@ -826,6 +828,7 @@ private fun ConsoleHeader(
      *  precisely the bug this fixes. */
     activeIsWhoop: Boolean,
     ouraBatteryPct: Int?,
+    activeIsHelio: Boolean = false,
 ) {
     AlkeCard(padding = 14.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -863,7 +866,7 @@ private fun ConsoleHeader(
                     // The ACTIVE device's charge. A non-WHOOP active device never falls back to the
                     // strap's number: an em dash says "not reported", where the strap's charge under
                     // the ring's name is a confident lie, and was the reported bug (#2075).
-                    LiveConsoleReadout.batteryPercent(activeIsWhoop, live.batteryPct, ouraBatteryPct)
+                    LiveConsoleReadout.batteryPercent(activeIsWhoop, live.batteryPct, ouraBatteryPct, activeIsHelio)
                         ?.let { "$it%" } ?: "—",
                     charging = live.charging == true,
                 )
@@ -1310,8 +1313,9 @@ private fun SignalTrustRail(
     activeConnection: Boolean,
     activeIsWhoop: Boolean,
     ouraBatteryPct: Int?,
+    activeIsHelio: Boolean = false,
 ) {
-    val tiles = signalTiles(live, bpm, activeConnection, activeIsWhoop, ouraBatteryPct)
+    val tiles = signalTiles(live, bpm, activeConnection, activeIsWhoop, ouraBatteryPct, activeIsHelio)
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
         SectionHeader(title = uiString(R.string.l10n_live_screen_signal_trust_4a91fe00), overline = "Proof that the console is current")
         // Two tiles per row (a LazyVerticalGrid can't live inside the scrolling ScreenScaffold —
@@ -1341,6 +1345,7 @@ private fun signalTiles(
     activeConnection: Boolean,
     activeIsWhoop: Boolean,
     ouraBatteryPct: Int?,
+    activeIsHelio: Boolean = false,
 ): List<SignalTile> = listOf(
     SignalTile(
         "Heart rate",
@@ -1383,13 +1388,13 @@ private fun signalTiles(
     ),
     SignalTile(
         "Battery",
-        LiveConsoleReadout.batteryPercent(activeIsWhoop, live.batteryPct, ouraBatteryPct)
+        LiveConsoleReadout.batteryPercent(activeIsWhoop, live.batteryPct, ouraBatteryPct, activeIsHelio)
             ?.let { "$it%" } ?: "Unknown",
         // "by strap" only when a strap is what reported it (#2075).
         if (live.charging == true) "Charging"
-        else if (activeIsWhoop) "Last reported by strap" else "Last reported by the ring",
+        else if (activeIsWhoop || activeIsHelio) "Last reported by strap" else "Last reported by the ring",
         batteryTint(
-            LiveConsoleReadout.batteryPercent(activeIsWhoop, live.batteryPct, ouraBatteryPct)?.toDouble(),
+            LiveConsoleReadout.batteryPercent(activeIsWhoop, live.batteryPct, ouraBatteryPct, activeIsHelio)?.toDouble(),
         ),
     ),
     // Wear is only trustworthy on a live link: `worn` defaults true and is only updated by

@@ -52,6 +52,8 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
     var selected by remember { mutableStateOf("") }
     var fullSync by remember { mutableStateOf(!HelioLab.liveOnly(ctx)) }
     var key by remember { mutableStateOf("") }
+    var showZepp by remember { mutableStateOf(false) }
+    var zeppAddress by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val requestScan = rememberRequestScan {
@@ -77,6 +79,20 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
         }
     }
     val choices = (existing + found).distinctBy { it.address }
+    if (showZepp) {
+        HelioZeppSignIn(onDismiss = { showZepp = false }, onSelect = { device ->
+            val auth = device.authKey
+            if (auth != null) {
+                found = found.filterNot { it.address == device.macAddress } + HelioChoice(device.macAddress, "Helio Strap", "Zepp account · verified device")
+                selected = device.macAddress
+                zeppAddress = device.macAddress
+                key = auth
+                fullSync = true
+                error = ""
+            }
+            showZepp = false
+        })
+    }
     val requestConnect = rememberRequestScan {
         if (selected.isBlank() || choices.none { it.address == selected }) {
             error = "Select a Helio Strap first."
@@ -87,7 +103,7 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
             busy = true
             scope.launch {
                 try {
-                    if (fullSync && key.isNotBlank() && !kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { HelioLab.saveKey(ctx, key) }) {
+                    if (fullSync && key.isNotBlank() && !kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { HelioLab.saveKey(ctx, key, selected) }) {
                         busy = false
                         error = "Unable to save authentication key."
                         return@launch
@@ -111,7 +127,10 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
                 Text(status, color = MaterialTheme.colorScheme.primary)
                 TextButton(onClick = { requestScan() }, enabled = !busy && !scanning) { Text(if (scanning) "Searching…" else "Find Helio Strap") }
                 choices.forEach { device ->
-                    TextButton(onClick = { selected = device.address }, enabled = !busy) {
+                    TextButton(onClick = {
+                        if (selected != device.address) { key = ""; zeppAddress = null }
+                        selected = device.address
+                    }, enabled = !busy) {
                         Column {
                             Text(device.name + if (selected == device.address) "  ✓" else "")
                             Text(device.origin + " · " + device.address.takeLast(5), style = MaterialTheme.typography.bodySmall)
@@ -124,8 +143,12 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
                     Text("Full historical sync")
                 }
                 if (fullSync) {
-                    Text("Use the existing Zepp authentication key. Leave blank to reuse a saved key.")
-                    OutlinedTextField(value = key, onValueChange = { key = it }, label = { Text("Zepp authentication key") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    Button(onClick = { scanning = false; showZepp = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Sign in with Zepp") }
+                    if (zeppAddress == selected && zeppAddress != null) Text("Authentication key retrieved from Zepp. Tap Connect to save securely.")
+                    else {
+                        Text("Or enter your existing device key. Leave blank to reuse a saved key.")
+                        OutlinedTextField(value = key, onValueChange = { key = it }, label = { Text("Zepp authentication key") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    }
                 }
                 if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
             }

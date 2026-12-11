@@ -40,6 +40,7 @@ class HelioNativeSource(
     private var runner: Job? = null
     @Volatile private var address: String? = null
     @Volatile private var connecting = false
+    @Volatile private var runningLiveOnly = true
     private val zone = ZoneId.systemDefault()
     private val controlUuid = UUID.fromString("00000004-0000-3512-2118-0009af100700")
     private val dataUuid = UUID.fromString("00000005-0000-3512-2118-0009af100700")
@@ -50,11 +51,13 @@ class HelioNativeSource(
     @Synchronized override fun connect(address: String) {
         // SourceCoordinator and foreground-service entry points may both start the same source.
         // Do not cancel a GATT handshake already running for the selected address.
-        if (this.address == address && runner?.isActive == true) return
+        if (this.address == address && runningLiveOnly == HelioLab.liveOnly(context) && runner?.isActive == true) return
         startLink(address)
     }
     @Synchronized private fun startLink(address: String) {
         this.address = address
+        val liveOnly = HelioLab.liveOnly(context)
+        runningLiveOnly = liveOnly
         HelioLab.addressStatus.value = address.takeLast(8)
         val old = runner
         old?.cancel()
@@ -63,7 +66,7 @@ class HelioNativeSource(
             var attempt = 0
             while (isActive) {
                 HelioLab.attemptCount.value++
-                try { connected(address); attempt = 0 }
+                try { connected(address, liveOnly); attempt = 0 }
                 catch (e: Exception) {
                     if (!currentCoroutineContext().isActive) throw e
                     val message = e.message.orEmpty().replace(Regex("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}"),"[address]").take(160)
@@ -77,12 +80,12 @@ class HelioNativeSource(
     }
     fun syncNow() { request.trySend(Unit); if (runner?.isActive != true) reconnect() }
     @Synchronized fun reconnect() {
-        if(connecting && runner?.isActive==true) return
+        if(runner?.isActive==true) return
         address?.let { startLink(it) }
     }
     @Synchronized override fun stop() { runner?.cancel(); say("Disconnected"); alke?.ble?.clearHelioLink() }
 
-    private suspend fun connected(addr: String) = coroutineScope {
+    private suspend fun connected(addr: String, liveOnly: Boolean) = coroutineScope {
         val gatt = GattClient(context, addr) { message ->
             if(message.startsWith("GATT callback") || message.startsWith("GATT link") || message.startsWith("GATT discovery")) say(message)
         }
@@ -159,7 +162,7 @@ class HelioNativeSource(
                 runCatching { gatt.read(batteryService,batteryChar).firstOrNull()?.toInt()?.and(255) }
                     .getOrNull()?.let { publishBattery(it) }
             }
-            if (HelioLab.liveOnly(context)) {
+            if (liveOnly) {
                 HelioLab.authStatus.value="Live HR mode · no Zepp authentication"
                 HelioLab.historyStatus.value="Full sync not selected"
                 say("Standard BLE mode · waiting for heart-rate samples")

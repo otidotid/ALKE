@@ -1,7 +1,7 @@
-name: ALKE HELIO R10 upstream connection validation
+name: ALKE HELIO R11 Zepp authentication validation
 on:
   push:
-    branches: [alke/helio-r10-standard-hr]
+    branches: [alke/helio-r11-zepp-auth]
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,6 +38,8 @@ jobs:
             mkdir -p "$dst/$(dirname "$f")"
             cp "$root/kotlin/$f" "$dst/$f"
           done
+          mkdir -p "$dst/org/openstrap/app/zepp"
+          cp helio-upstream/app/src/test/kotlin/org/openstrap/app/zepp/ZeppCloudTest.kt "$dst/org/openstrap/app/zepp/"
           # Kotlin 1.9 cannot smart-cast a nullable property declared in the main module.
           # Preserve both upstream assertions, including the explicit non-null requirement.
           python3 - <<'PY'
@@ -55,6 +57,7 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew -PstagingRelease --no-daemon :app:testPersonalDebugUnitTest \
+            --tests 'org.openstrap.app.zepp.ZeppCloudTest' \
             --tests 'org.openstrap.protocol.auth.AuthHandshakeTest' \
             --tests 'org.openstrap.protocol.history.GdspClientTest' \
             --tests 'org.openstrap.protocol.history.RecordParsersTest' \
@@ -95,11 +98,11 @@ jobs:
           ! unzip -Z1 "$apk" | grep -Eq '(\.p12$|\.jks$|\.keystore$|\.noopbak$|\.alkebak$)'
           unzip -Z1 "$apk" | grep -F 'assets/helio-protocol-license/SOURCE.txt'
           "$bt/apksigner" verify --print-certs "$apk"
-          cp "$apk" helio-native-output/ALKE-HELIO-R10-v691-staging.apk
+          cp "$apk" helio-native-output/ALKE-HELIO-R11-v692-staging.apk
           cp "$bt/lib/apksigner.jar" helio-native-output/
           (cd helio-native-output && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: ALKE-HELIO-R10-v691
+          name: ALKE-HELIO-R11-v692
           path: helio-native-output/
           if-no-files-found: error

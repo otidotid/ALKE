@@ -1519,7 +1519,7 @@ class WhoopRepository(
         // An explicit loop rather than joinToString: the per-id read suspends and that builder's lambda
         // is not a suspend function.
         val parts = ArrayList<String>()
-        for (id in rawWhoopSourceIds(activeDeviceId)) {
+        for (id in wearableReadIds(activeDeviceId)) {
             val (count, maxTs) = hrFingerprintWindow(id, from, to)
             parts += "$id=$count:$maxTs"
         }
@@ -1537,7 +1537,7 @@ class WhoopRepository(
      * A single-WHOOP install resolves [activeDeviceId] to "my-whoop" ⇒ ONE id ⇒ byte-identical read.
      */
     suspend fun hrSamplesUnion(activeDeviceId: String, from: Long, to: Long, limit: Int = DEFAULT_LIMIT):
-        List<HrSample> = mergeHrByTs(rawWhoopSourceIds(activeDeviceId).map { dao.hrSamples(it, from, to, limit) })
+        List<HrSample> = mergeHrByTs(wearableReadIds(activeDeviceId).map { dao.hrSamples(it, from, to, limit) })
 
     /** Raw measured HR only (no v26 PPG-derived union) for the raw-sensor diagnostic export. */
     suspend fun rawHrSamples(deviceId: String, from: Long, to: Long, limit: Int = DEFAULT_LIMIT) =
@@ -1591,7 +1591,7 @@ class WhoopRepository(
      */
     suspend fun hrBucketsUnion(activeDeviceId: String, from: Long, to: Long, bucketSeconds: Long = 300L):
         List<HrBucket> = mergeHrBucketsByStart(
-            rawWhoopSourceIds(activeDeviceId).map { dao.hrBuckets(it, from, to, bucketSeconds) },
+            wearableReadIds(activeDeviceId).map { dao.hrBuckets(it, from, to, bucketSeconds) },
         )
 
     /**
@@ -1783,10 +1783,17 @@ class WhoopRepository(
     ): List<RrInterval> = transactor.run {
         val activeWhoop5 = isWhoop5RrSource(activeDeviceId)
         // Preserve archived physical straps; guard only the ambiguous canonical alias's units.
-        mergeRrByIdentity(rawWhoopSourceIds(activeDeviceId).map {
+        val helioId = com.otidotid.alke.helio.HelioLab.ID
+        val ids = wearableReadIds(activeDeviceId)
+        val primary = mergeRrByIdentity(ids.filterNot { it == helioId }.map {
             rrIntervalsForDevice(it, from, to, limit,
                 unlabelledAliasOfWhoop5 = activeWhoop5 && it == "my-whoop")
         })
+        if (helioId !in ids) return@run primary
+        val coveredMinutes = primary.mapTo(HashSet()) { it.ts / 60L }
+        val fallback = rrIntervalsForDevice(helioId, from, to, limit)
+            .filter { it.ts / 60L !in coveredMinutes }
+        (primary + fallback).sortedBy { it.ts }
     }
 
     suspend fun events(deviceId: String, from: Long, to: Long, limit: Int = DEFAULT_LIMIT) =
@@ -2057,6 +2064,15 @@ class WhoopRepository(
             activeDeviceId,
             dao.pairedDevices().filter { it.brand.equals("WHOOP", ignoreCase = true) }.map { it.id },
         )
+    /** Only compatible physiological streams opt into the Helio fallback. Never union raw optical,
+     *  gravity or WHOOP cumulative step-counter channels with Helio's calibrated records. */
+    private suspend fun wearableReadIds(activeDeviceId: String): List<String> {
+        val ids = rawWhoopSourceIds(activeDeviceId)
+        val helioId = com.otidotid.alke.helio.HelioLab.ID
+        if (!com.otidotid.alke.helio.HelioLab.enabled ||
+            dao.pairedDevices().none { it.id == helioId }) return ids
+        return com.otidotid.alke.helio.HelioWearablePolicy.dailyReadOrder(ids, helioId)
+    }
 
     suspend fun sleepSessionsForDevice(deviceId: String, from: Long, to: Long, limit: Int = DEFAULT_LIMIT) =
         dao.sleepSessions(deviceId, OnlineFirstWindow.clampSecond(from), to, limit)
@@ -2083,7 +2099,7 @@ class WhoopRepository(
         // both namespaces doesn't double-weight the learner. Reading one id narrowed the night set vs iOS
         // after a strap re-add (the learner could cold-start to null where iOS returned a learned value).
         // Mirrors Swift Repository.habitualMidsleepSec (importedReadIds/computedReadIds + dedupBlocks).
-        val rawIds = rawWhoopSourceIds(deviceId)
+        val rawIds = wearableReadIds(deviceId)
         val imported = dedupSleepBlocks(rawIds.flatMap { dao.sleepSessions(it, lo, hi, 4000) })
         val computed = dedupSleepBlocks(rawIds.map { "$it-alke" }.flatMap { dao.sleepSessions(it, lo, hi, 4000) })
         val offsetSec = (java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000).toLong()
@@ -2518,7 +2534,7 @@ class WhoopRepository(
      *  caller's, exactly as before). Mirrors Swift Repository.unionSleepSessions. */
     suspend fun sleepSessionsUnion(deviceId: String, from: Long, to: Long, limit: Int = DEFAULT_LIMIT):
         List<SleepSession> =
-        dedupSleepBlocks(rawWhoopSourceIds(deviceId).flatMap {
+        dedupSleepBlocks(wearableReadIds(deviceId).flatMap {
             dao.sleepSessions(it, OnlineFirstWindow.clampSecond(from), to, limit)
         })
 
@@ -2578,11 +2594,11 @@ class WhoopRepository(
      *  workouts — the Workouts screen then reads empty while Data Sources (which queries "my-whoop") shows
      *  them (#28). Exact-duplicate rows are dropped on the (startTs, sport) natural key, active-strap-first. */
     suspend fun workoutsUnion(deviceId: String, from: Long, to: Long, limit: Int = DEFAULT_LIMIT): List<WorkoutRow> =
-        dedupWorkoutsByKey(rawWhoopSourceIds(deviceId).flatMap { dao.workouts(it, from, to, limit) })
+        dedupWorkoutsByKey(wearableReadIds(deviceId).flatMap { dao.workouts(it, from, to, limit) })
 
     /** Count the WHOOP workout union in SQL; avoids loading every WorkoutRow just to display a total. */
     suspend fun workoutsUnionCount(deviceId: String, from: Long, to: Long): Int =
-        dao.workoutsUnionCount(rawWhoopSourceIds(deviceId), from, to)
+        dao.workoutsUnionCount(wearableReadIds(deviceId), from, to)
 
     /** The COMPUTED ("-alke") twin of [workoutsUnion], including grandfathered detected sessions retained
      *  under "<importedDeviceId>-alke", across the computed union ids. */

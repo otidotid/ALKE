@@ -312,6 +312,8 @@ data class LiveState(
      *  a connected strap that keeps handing over nothing has this true regardless of live-HR status.
      *  Cleared on disconnect; re-derived from the next offload. Twin of macOS LiveState.sustainedEmptyOffload. */
     val sustainedEmptyOffload: Boolean = false,
+    /** ALKE automatic off-wrist power overlay; not a firmware power-mode assertion. */
+    val autoWearPowerSaving: Boolean = false,
 ) {
     /** Set the fresh-packet [rr] AND append the valid intervals onto the bounded [rrRecent] rolling
      *  buffer (oldest fall off first). Non-positive sentinels are dropped from the rolling buffer.
@@ -1457,6 +1459,7 @@ class WhoopBleClient(
                 // #612: the display flag only, not the underlying emptySyncTracker streak (that counter
                 // deliberately survives a reconnect, unchanged existing behaviour).
                 sustainedEmptyOffload = false,
+                autoWearPowerSaving = false,
             )
 
         /**
@@ -1507,6 +1510,7 @@ class WhoopBleClient(
                 // removal is to be disconnected for it, and reconnecting starts from null either way.
                 // Event 109 re-establishes the reading within a couple of minutes if a pack is still on.
                 packSocPct = null,
+                autoWearPowerSaving = false,
             )
 
         /** #1466: did this offload hand over anything at all? Acked chunks, persisted rows, or deep packets.
@@ -2474,6 +2478,40 @@ class WhoopBleClient(
     /** User-elected hourly background-sync cadence (Settings -> Power saving -> "Low refresh"). Default
      *  off. Like [lowBatteryOffloadPct] it takes effect on the NEXT re-arm. */
     @Volatile private var lowRefreshMode: Boolean = false
+    private var autoWearOffConfirmed = false
+    private val confirmAutoWearOff = Runnable {
+        val state = _state.value
+        if (whoopIsActiveDevice && connectedFamily == DeviceFamily.WHOOP4 &&
+            WhoopAutoWearPower.canSave(state.connected, state.bonded, autoWearOffConfirmed)) {
+            applyAutoWearPower(true)
+        }
+    }
+
+    /** WHOOP 4 only: keep link/event subscriptions alive. Never disable the sensor
+     * or change firmware settings. The reversible overlay only quiets ALKE transport. */
+    private fun handleAutoWearEvent(event: String, replayed: Boolean) {
+        if (!com.otidotid.alke.helio.HelioLab.enabled || !whoopIsActiveDevice ||
+            connectedFamily != DeviceFamily.WHOOP4) return
+        val worn = WhoopAutoWearPower.liveWearEvent(event, replayed) ?: return
+        handler.removeCallbacks(confirmAutoWearOff)
+        autoWearOffConfirmed = !worn
+        if (worn) applyAutoWearPower(false)
+        else if (!_state.value.autoWearPowerSaving)
+            handler.postDelayed(confirmAutoWearOff, WhoopAutoWearPower.OFF_CONFIRM_MS)
+    }
+
+    private fun applyAutoWearPower(enabled: Boolean) {
+        if (_state.value.autoWearPowerSaving == enabled) return
+        _state.update { state ->
+            if (enabled) state.clearedBiometrics().copy(autoWearPowerSaving = true)
+            else state.copy(autoWearPowerSaving = false)
+        }
+        log("Automatic WHOOP battery saving: " + if (enabled) "on (off wrist)" else "off (on wrist)")
+        if (backfillStarted) startBackfillTimer()
+        reconcileRealtime()
+        if (!enabled && _state.value.connected && _state.value.bonded)
+            requestSync(BackfillTrigger.FOREGROUND)
+    }
 
     /** Opt into the low-battery offload-cadence stretch (#477). Applies on the NEXT re-arm; a live sync
      *  in flight is never interrupted. */
@@ -2514,7 +2552,7 @@ class WhoopBleClient(
     private fun nextBackfillDelayMs(): Long {
         // Low refresh moves the BASE the other levers stretch from; each composes with `max`, so the
         // cadence can only get quieter, never faster than the user asked for.
-        val base = baseBackfillIntervalMs(lowRefreshMode)
+        val base = baseBackfillIntervalMs(WhoopAutoWearPower.hourlyRefresh(lowRefreshMode, _state.value.autoWearPowerSaving))
         // #battery: known-empty-history 5/MG → stretch to the 45-min floor before any battery lever.
         if (connectedFamily == DeviceFamily.WHOOP5) {
             val stretched = whoop5EmptyHistoryBackfillIntervalMs(
@@ -9147,9 +9185,11 @@ class WhoopBleClient(
                                 }
                                 ev.startsWith("WRIST_ON") -> {
                                     if (!_state.value.worn) _state.update { it.copy(worn = true) }
+                                    handleAutoWearEvent(ev, replayedOffload)
                                 }
                                 ev.startsWith("WRIST_OFF") -> {
                                     if (_state.value.worn) _state.update { it.copy(worn = false) }
+                                    handleAutoWearEvent(ev, replayedOffload)
                                 }
                             }
                         }
@@ -9559,7 +9599,8 @@ class WhoopBleClient(
     }
 
     /** All-day HRV capture follows connection intent only; no overnight or battery pause. */
-    private fun continuousCaptureWantsNow(): Boolean = keepStreamForData
+    private fun continuousCaptureWantsNow(): Boolean =
+        WhoopAutoWearPower.backgroundCapture(keepStreamForData, _state.value.autoWearPowerSaving)
 
     /**
      * Single reconciler for the realtime-HR stream. The stream should be armed while EITHER a screen
@@ -12164,6 +12205,9 @@ class WhoopBleClient(
 
     /** Clear per-connection state. Port of the flag resets in didConnect / didDisconnectPeripheral. */
     private fun reset() {
+        handler.removeCallbacks(confirmAutoWearOff)
+        autoWearOffConfirmed = false
+        _state.update { it.copy(autoWearPowerSaving = false) }
         didBond = false
         explicitBondRequestedThisLink = false   // #1635: one createBond attempt per link
         sawBondTransitionThisLink = false

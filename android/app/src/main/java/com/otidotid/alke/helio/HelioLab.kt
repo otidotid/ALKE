@@ -18,12 +18,21 @@ object HelioLab {
     val historyStatus = MutableStateFlow("Not synced")
     fun liveOnly(context: Context): Boolean = context.getSharedPreferences("alke_helio_mode", Context.MODE_PRIVATE).getBoolean("live_only", true)
     fun setLiveOnly(context: Context, value: Boolean) { context.getSharedPreferences("alke_helio_mode", Context.MODE_PRIVATE).edit().putBoolean("live_only", value).apply() }
-    fun saveKey(context: Context, value: String): Boolean {
+    private val keyRevisionCounter = java.util.concurrent.atomic.AtomicLong(0)
+    val keyRevision: Long get() = keyRevisionCounter.get()
+    fun saveKey(context: Context, value: String, address: String? = null): Boolean {
         val key = value.trim().lowercase().removePrefix("0x")
         if (!Regex("[0-9a-f]{32}").matches(key)) return false
-        return SecurePrefs.of(context, "alke_helio_key").edit().putString("auth", key).commit()
+        val prefs = SecurePrefs.of(context, "alke_helio_key")
+        val saved = prefs.edit().putString("auth", key).putString("address", address?.uppercase()).commit()
+        if (saved) keyRevisionCounter.incrementAndGet()
+        return saved
     }
-    fun key(context: Context): ByteArray? =
-        SecurePrefs.of(context, "alke_helio_key").getString("auth", null)?.takeIf { Regex("[0-9a-f]{32}").matches(it) }
+    fun key(context: Context, address: String? = null): ByteArray? {
+        val prefs = SecurePrefs.of(context, "alke_helio_key")
+        val savedAddress = prefs.getString("address", null)
+        if (savedAddress != null && address != null && !savedAddress.equals(address, ignoreCase = true)) return null
+        return prefs.getString("auth", null)?.takeIf { Regex("[0-9a-f]{32}").matches(it) }
             ?.chunked(2)?.map { it.toInt(16).toByte() }?.toByteArray()
+    }
 }

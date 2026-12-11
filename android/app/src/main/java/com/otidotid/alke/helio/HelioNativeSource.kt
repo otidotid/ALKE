@@ -92,6 +92,12 @@ class HelioNativeSource(
             lastSyncAt=if(completed) System.currentTimeMillis()/1000 else it.lastSyncAt, lastSyncError=error) }
     }
 
+    /** A role change waits for old GATT teardown before a new driver can publish state. */
+    suspend fun stopAndAwait() {
+        val old = synchronized(this) { runner.also { stop() } }
+        old?.join()
+    }
+
     private suspend fun connected(addr: String, liveOnly: Boolean) = coroutineScope {
         val gatt = GattClient(context, addr) { message ->
             if(message.startsWith("GATT callback") || message.startsWith("GATT link") || message.startsWith("GATT discovery")) say(message)

@@ -433,8 +433,8 @@ fun DevicesScreen(
         val restore = device.status == DeviceStatus.archived.name &&
             device.id == com.otidotid.alke.helio.HelioLab.ID
         ConfirmDialog(
-            title = if (restore) "Re-add Helio" else uiString(R.string.l10n_devices_screen_make_this_your_active_strap_fea6bebd),
-            message = if (restore) "Reconnect Helio without interrupting WHOOP. Existing history is preserved."
+            title = if (restore) "Re-add T-Rex" else uiString(R.string.l10n_devices_screen_make_this_your_active_strap_fea6bebd),
+            message = if (restore) "Reconnect T-Rex without interrupting WHOOP. Existing history is preserved."
                 else "Make ${displayName(device)} your active strap? $currentActiveName's history stays exactly as it is.",
             confirmLabel = if (restore) "Re-add" else "Make active",
             onConfirm = {
@@ -1278,7 +1278,7 @@ private fun WhoopFirstFooter() {
             modifier = Modifier.size(16.dp),
         )
         Text(
-            "WHOOP and Helio can sync together. ALKE uses one source per metric to avoid double counting.",
+            "WHOOP and T-Rex can sync together. ALKE uses one source per metric to avoid double counting.",
             style = AlkeType.footnote,
             color = Palette.textTertiary,
         )
@@ -1882,7 +1882,7 @@ private data class DeviceCapabilityProfile(
 
 private fun deviceProfile(device: PairedDeviceRow): DeviceCapabilityProfile {
     if (device.id == com.otidotid.alke.helio.HelioLab.ID) return DeviceCapabilityProfile(
-        displayModel = "Amazfit Helio Strap",
+        displayModel = "Amazfit T-Rex Ultra 2",
         captures = "Heart rate · HRV · Sleep · SpO₂ · Steps · Workouts",
         powers = "Daily health and training insights",
         footnote = "Health history syncs when your Zepp account is linked."

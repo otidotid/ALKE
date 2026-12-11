@@ -3,6 +3,7 @@ package com.otidotid.alke.ble
 import android.content.Context
 import android.util.Log
 import com.otidotid.alke.data.DeviceRegistry
+import com.otidotid.alke.data.DeviceStatus
 import com.otidotid.alke.data.PairedDeviceRow
 import com.otidotid.alke.data.SourceKind
 import com.otidotid.alke.data.StreamBatch

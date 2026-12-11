@@ -31,6 +31,13 @@ class HelioWearablePolicyTest {
         assertEquals(listOf("my-whoop",HelioLab.ID),
             HelioWearablePolicy.dailyReadOrder(listOf(HelioLab.ID,"my-whoop"),HelioLab.ID))
     }
+    @Test fun helioFirstStepsNeverAddsOverlappingTotals() {
+        assertEquals(5200, HelioWearablePolicy.selectSteps(5200, 6000))
+        assertEquals(0, HelioWearablePolicy.selectSteps(0, 6000))
+        assertEquals(6000, HelioWearablePolicy.selectSteps(null, 6000))
+        assertEquals(6000, HelioWearablePolicy.selectSteps(-1, 6000))
+        assertNull(HelioWearablePolicy.selectSteps(null, null))
+    }
     @Test fun spo2IsCalibratedPercentOnly() {
         assertEquals(97.0,HelioWearablePolicy.validSpo2(97.0)!!,0.001)
         assertNull(HelioWearablePolicy.validSpo2(0.97))

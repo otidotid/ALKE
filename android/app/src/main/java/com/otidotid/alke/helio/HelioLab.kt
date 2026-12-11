@@ -6,7 +6,8 @@ import com.otidotid.alke.data.SecurePrefs
 import kotlinx.coroutines.flow.MutableStateFlow
 
 object HelioLab {
-    const val ID = "amazfit-helio-lab"
+    const val ID = "amazfit-trex-ultra2-lab"
+    const val MODEL = "Amazfit T-Rex Ultra 2"
     val enabled: Boolean get() = BuildConfig.TIER == "personal"
     // Independent presentation state: a Helio teardown must never clear WHOOP telemetry.
     val liveState = MutableStateFlow(com.otidotid.alke.ble.LiveState())

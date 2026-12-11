@@ -1333,7 +1333,7 @@ object IntelligenceEngine {
             // changes; with multiple sources the day is scored from exactly one (active strap > other
             // live straps > imports, or a locked override). Falls back to [importedDeviceId] when no
             // owner source is supplied or the registry yields no owner.
-            val owner = resolveDayOwner(repo, ownerSource, candidatePriorities, day, from, to, importedDeviceId)
+            val owner = resolveNightScoringOwner(repo, ownerSource, candidatePriorities, day, dayStart, from, to, importedDeviceId)
             val sleepHistory = sleepHistoryByOwner.getOrPut(owner) {
                 repo.cloudSleep?.history(owner, windowStart, nowSeconds)
             }
@@ -1353,7 +1353,7 @@ object IntelligenceEngine {
             // UN-coalesced registered WHOOP family (null for a ring/import/unknown → never cached; a ring's
             // providedSleep could change a day without an HR move), memoised per owner. WHOOP4 and WHOOP5 are
             // both cacheable. Mirrors the Swift gate's inline DeviceFamily.forRegistryDevice.
-            val cacheOwnerFamily: DeviceFamily? = if (dayCacheEligible && cloudDay == null) {
+            val cacheOwnerFamily: DeviceFamily? = if (dayCacheEligible && cloudDay == null && !candidatePriorities.any { it.first == com.otidotid.alke.helio.HelioLab.ID }) {
                 if (!cacheFamilyByOwner.containsKey(owner)) {
                     cacheFamilyByOwner[owner] = ownerSource?.registeredWhoopFamily(owner)
                 }
@@ -1481,8 +1481,7 @@ object IntelligenceEngine {
             // instead of re-reading them from the store (~60 redundant reads/pass, incl. the big HR ones).
             // TODAY (dayEnd past the 18 h cap) and a limit-truncated night read DECLINE (null) → direct
             // read, so the shortcut only ever skips work, never changes data. Twin of Swift's #997.
-            val dayHr = AnalyticsEngine.daySliceFromNight(hr, from, to, dayMidnight, dayEnd) { it.ts.toLong() }
-                ?: repo.hrSamplesForDevice(owner, dayMidnight, dayEnd, STREAM_LIMIT)
+            val dayHr = scoringDayHr(repo, importedDeviceId, owner, candidatePriorities, hr, from, to, dayMidnight, dayEnd)
             val daySteps = AnalyticsEngine.daySliceFromNight(steps, from, to, dayMidnight, dayEnd) { it.ts }
                 ?: repo.stepSamples(owner, dayMidnight, dayEnd, STREAM_LIMIT)
             // Full calendar-day gravity for WORKOUT detection. For a PAST day the night window runs to the
@@ -3418,6 +3417,25 @@ object IntelligenceEngine {
      * check is the same `LIMIT 1` over the same window the caller already reads. Mirrors the Swift
      * IntelligenceEngine.resolveDayOwner.
      */
+    private suspend fun resolveNightScoringOwner(
+        repo: WhoopRepository, ownerSource: DayOwnerSource?, candidates: List<Pair<String, Int>>,
+        day: String, dayStart: Long, from: Long, to: Long, importedDeviceId: String,
+    ): String {
+        val preferred = resolveDayOwner(repo, ownerSource, candidates, day, from, to, importedDeviceId)
+        return WearableScoringInput.nightOwner(repo, preferred, candidates, dayStart, from, to,
+            ownerSource?.lockedOwner(day) != null)
+    }
+
+    private suspend fun scoringDayHr(
+        repo: WhoopRepository, importedDeviceId: String, owner: String, candidates: List<Pair<String, Int>>,
+        hr: List<com.otidotid.alke.data.HrSample>, from: Long, to: Long, dayStart: Long, dayEnd: Long,
+    ): List<com.otidotid.alke.data.HrSample> {
+        if (com.otidotid.alke.helio.HelioLab.enabled && candidates.any { it.first == com.otidotid.alke.helio.HelioLab.ID })
+            return repo.hrSamplesUnion(importedDeviceId, dayStart, dayEnd, STREAM_LIMIT)
+        return AnalyticsEngine.daySliceFromNight(hr, from, to, dayStart, dayEnd) { it.ts.toLong() }
+            ?: repo.hrSamplesForDevice(owner, dayStart, dayEnd, STREAM_LIMIT)
+    }
+
     private suspend fun resolveDayOwner(
         repo: WhoopRepository,
         ownerSource: DayOwnerSource?,

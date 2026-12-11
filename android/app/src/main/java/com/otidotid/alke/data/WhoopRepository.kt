@@ -1537,7 +1537,13 @@ class WhoopRepository(
      * A single-WHOOP install resolves [activeDeviceId] to "my-whoop" ⇒ ONE id ⇒ byte-identical read.
      */
     suspend fun hrSamplesUnion(activeDeviceId: String, from: Long, to: Long, limit: Int = DEFAULT_LIMIT):
-        List<HrSample> = mergeHrByTs(wearableReadIds(activeDeviceId).map { dao.hrSamples(it, from, to, limit) })
+        List<HrSample> {
+        val ids = wearableReadIds(activeDeviceId)
+        val lists = ids.map { dao.hrSamples(it, from, to, limit) }
+        return if (com.otidotid.alke.helio.HelioLab.ID in ids)
+            com.otidotid.alke.analytics.WearableScoringInput.mergeHr(lists)
+        else mergeHrByTs(lists)
+    }
 
     /** Raw measured HR only (no v26 PPG-derived union) for the raw-sensor diagnostic export. */
     suspend fun rawHrSamples(deviceId: String, from: Long, to: Long, limit: Int = DEFAULT_LIMIT) =
@@ -2209,7 +2215,7 @@ class WhoopRepository(
      *  [latestHrSampleTs] for the Data Sources "has HR" badge (a 2nd strap banks HR under its own id, so a
      *  raw "my-whoop" read reported no HR). Collapses to a single id for an import-only install. */
     suspend fun latestHrSampleTsUnion(activeStrapId: String): Long? =
-        importedSourceIds(activeStrapId).mapNotNull { dao.latestHrSampleTs(it) }.maxOrNull()
+        wearableReadIds(activeStrapId).mapNotNull { dao.latestHrSampleTs(it) }.maxOrNull()
 
     /** Every distinct source id with at least one cached daily row. Feeds the Health Connect
      *  backfill's strap-coverage gate (see HealthConnectImporter.isStrapNativeSourceId). */
@@ -2832,6 +2838,8 @@ class WhoopRepository(
     }
 
     suspend fun latestHrSampleTs(deviceId: String): Long? = dao.latestHrSampleTs(deviceId)
+    suspend fun latestWearableHr(activeDeviceId: String): HrSample? =
+        wearableReadIds(activeDeviceId).mapNotNull { dao.latestHr(it) }.maxByOrNull { it.ts }
     suspend fun latestHr(deviceId: String): HrSample? = dao.latestHr(deviceId)
     suspend fun latestBattery(deviceId: String): BatterySample? = dao.latestBattery(deviceId)
 

@@ -73,12 +73,10 @@ object PhysiologicalSteps {
                     val onset = group.indices.minOfOrNull { selectableNightBlocks[it].start }
                     val end = group.indices.maxOfOrNull { selectableNightBlocks[it].end }
                     total >= MIN_MAIN_SLEEP_SECONDS && onset != null && end != null &&
-                        (habitualMidsleepSec?.let { habitual ->
-                            SleepStageTotals.alignmentBonusMinutes(
-                                SleepStageTotals.localSecOfDay(onset + (end - onset) / 2, tzOffsetSeconds),
-                                habitual,
-                            ) > 0.0
-                        } == true || SleepStageTotals.isOvernightOnset(onset, tzOffsetSeconds) ||
+                        (SleepStageTotals.alignmentBonusMinutes(
+                            SleepStageTotals.localSecOfDay(onset + (end - onset) / 2, tzOffsetSeconds),
+                            SleepStageTotals.targetMidsleepSec(habitualMidsleepSec),
+                        ) > SleepStageTotals.MEANINGFUL_BONUS_EPSILON || SleepStageTotals.isOvernightOnset(onset, tzOffsetSeconds) ||
                             earlyOvernightGroup(onset, end, group.indices.map { selectableNightBlocks[it] },
                                 tzOffsetSeconds))
                 }

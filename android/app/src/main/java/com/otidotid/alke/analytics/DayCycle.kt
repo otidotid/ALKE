@@ -73,7 +73,12 @@ object DayCycleResolver {
         val mustFallback = age >= ABSOLUTE_MAX_OPEN_SECONDS
         if (!mustFallback) return latestSleep.copy(endExclusive = now)
         val boundary = fallbackMidnightAfter(latestSleep.startInclusive, tzOffsetSeconds)
+        // This is an operational calendar fallback, not evidence of a new physiological sleep.
+        // At the 40h guard the eligible midnight can still be in the future; never publish it.
+        if (boundary > now) return latestSleep.copy(endExclusive = now)
         val day = AnalyticsEngine.dayString(boundary, tzOffsetSeconds)
+        // Wake-day keyed aggregates cannot safely contain two windows with the same key.
+        if (day <= latestSleep.displayDay) return latestSleep.copy(endExclusive = now)
         return DayCycleWindow(
             id = "synthetic:$day",
             startInclusive = boundary,

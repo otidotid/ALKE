@@ -60,6 +60,21 @@ class DayCycleResolverTest {
         )
     }
 
+    @Test fun elapsedGuardNeverCreatesFutureBoundary() {
+        val onset = 7 * 3600L
+        val now = onset + 40 * 3600L
+        val sleep = DayCycleWindow("night", onset, onset, "1970-01-01", DayCycleWindow.Source.DETECTED_SLEEP)
+        val active = DayCycleResolver.activeWindow(DayCycleMode.SLEEP_ONSET, sleep, now, 0)
+        assertEquals(onset, active.startInclusive)
+        assertEquals(now, active.endExclusive)
+    }
+
+    @Test fun fallbackCannotOverwriteExistingWakeDay() {
+        val sleep = DayCycleWindow("night", 0, 0, "1970-01-02", DayCycleWindow.Source.DETECTED_SLEEP)
+        val now = 40 * 3600L
+        assertEquals(sleep.copy(endExclusive = now), DayCycleResolver.activeWindow(DayCycleMode.SLEEP_ONSET, sleep, now, 0))
+    }
+
     @Test fun midnightModeStillResetsAtCalendarMidnight() {
         val sleep = DayCycleWindow("night", 23 * 3_600L, 0, "1970-01-02", DayCycleWindow.Source.DETECTED_SLEEP)
         assertEquals(

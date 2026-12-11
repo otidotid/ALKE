@@ -32,8 +32,8 @@ object HeaderBatteryDisplay {
      * the header — a generic HR strap or a machine never writes it. Same resolution
      * [LiveConsoleReadout.batteryPercent] applies.
      */
-    fun resolve(activeIsWhoop: Boolean, connected: Boolean, strapPct: Double?, ringPct: Int?): State {
-        if (!activeIsWhoop) {
+    fun resolve(activeIsWhoop: Boolean, connected: Boolean, strapPct: Double?, ringPct: Int?, activeIsHelio: Boolean = false): State {
+        if (!activeIsWhoop && !activeIsHelio) {
             return if (ringPct == null) State.NotActiveDevice else State.Charge(ringPct.toDouble(), isRing = true)
         }
         if (!connected) return State.Offline

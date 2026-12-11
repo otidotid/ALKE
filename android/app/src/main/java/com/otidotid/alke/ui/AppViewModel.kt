@@ -185,7 +185,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         alkeApp.deviceRegistry.setActive(id)
         // Publish only after BOTH authoritative mutations succeed. A registry/coordinator failure leaves
         // observers on the last fully-applied id instead of advertising a half-switched source.
-        if (alkeApp.sourceCoordinator.reconcileActiveDevice(id)) {
+        if (alkeApp.sourceCoordinator.reconcileActiveDevice(alkeApp.deviceRegistry.activeDeviceId() ?: id)) {
             refreshActiveDeviceName()
         }
     }
@@ -453,8 +453,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     suspend fun registerDevice(device: com.otidotid.alke.data.PairedDeviceRow, makeActive: Boolean) {
         addPairedDevice(device)
-        if (makeActive) setActiveDevice(device.id)
-        if (device.id == com.otidotid.alke.helio.HelioLab.ID) alkeApp.sourceCoordinator.refreshHelioRegistration()
+        if (device.id == com.otidotid.alke.helio.HelioLab.ID) {
+            alkeApp.sourceCoordinator.refreshHelioRegistration()
+            refreshActiveDeviceName()
+        } else if (makeActive) setActiveDevice(device.id)
     }
 
     /**
@@ -2495,9 +2497,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // MARK: - Strap controls (thin pass-throughs to the BLE client)
 
     fun connect(promoteService: Boolean = true) {
-        alkeApp.sourceCoordinator.reconnectHelio()
         if (activeStrapId == com.otidotid.alke.helio.HelioLab.ID) {
-            if (promoteService && AlkePrefs.backgroundConnection(appContext)) WhoopConnectionService.start(appContext)
+            reconnectHelio()
             return
         }
         // An explicit user-driven Connect must start the reconnect schedule fresh — never inherit a
@@ -2521,12 +2522,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *  onboarding to defer the foreground notification until the flow completes. */
     fun promoteBackgroundConnectionIfActive() {
         if (!AlkePrefs.backgroundConnection(appContext)) return
-        if (ble.state.value.connected || ble.state.value.bonded) {
+        if (ble.state.value.connected || ble.state.value.bonded || helioLive.value.connected) {
             WhoopConnectionService.start(appContext)
         }
     }
 
-    fun reconnectHelio() { alkeApp.sourceCoordinator.reconnectHelio() }
+    fun reconnectHelio() {
+        alkeApp.sourceCoordinator.reconnectHelio()
+        if (AlkePrefs.backgroundConnection(appContext)) WhoopConnectionService.start(appContext)
+    }
     fun disconnectHelio() { alkeApp.sourceCoordinator.disconnectHelio() }
 
     fun disconnect() {
@@ -2534,10 +2538,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             disconnectHelio(); return
         }
         // User asked to disconnect: drop the foreground promotion first, then the link itself.
-        WhoopConnectionService.stop(appContext)
+        if (!helioLive.value.connected) WhoopConnectionService.stop(appContext)
         ble.disconnect()
-        hrWindow.clear()
-        _bpm.value = null
+        if (!helioLive.value.connected) {
+            hrWindow.clear()
+            _bpm.value = null
+        }
     }
 
     /** Restart the connected strap (user-initiated, confirmation-gated in DevicesScreen). Non-destructive —

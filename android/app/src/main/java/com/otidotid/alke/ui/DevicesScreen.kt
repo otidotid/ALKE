@@ -135,7 +135,8 @@ fun DevicesScreen(
     onUseFileImport: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
-    val live by viewModel.live.collectAsStateWithLifecycle()
+    val live by viewModel.whoopLive.collectAsStateWithLifecycle()
+    val helioLive by viewModel.helioLive.collectAsStateWithLifecycle()
     // #2075: a ring reports its OWN charge and does not funnel into live.batteryPct.
     val ouraBatteryPct by viewModel.ouraBatteryPct.collectAsStateWithLifecycle()
     // #592 extended-battery probe result — non-null (incl. the " waiting" sentinel) shows the result dialog.
@@ -248,10 +249,11 @@ fun DevicesScreen(
             item { StrapSwitcher(devices = activeDevices, onSelect = { switchTarget = it }) }
         }
         items(activeDevices) { device ->
+            val isHelio = device.id == com.otidotid.alke.helio.HelioLab.ID
             DeviceCard(
                 device = device,
                 isActive = device.status == DeviceStatus.active.name,
-                isLiveConnected = device.status == DeviceStatus.active.name && live.connected,
+                isLiveConnected = if (isHelio) helioLive.connected else device.status == DeviceStatus.active.name && live.connected,
                 // #221: a WHOOP 5/MG can be BLE-connected yet have its ENCRYPTED bond refused (the WHOOP
                 // app, or a stale pairing, holds the single-app bond) — no HR/biometric data flows even
                 // though the link is up, so "Active · Live" overstates it. pairingHint is raised either by
@@ -271,7 +273,7 @@ fun DevicesScreen(
                 // reports its own charge, so an active ring row used to draw the strap's stale number under
                 // the ring's name (#2075). Asked PER ROW rather than of the active device, which is the
                 // stronger question and the one this loop can actually answer. null otherwise.
-                liveBatteryPct = if (device.status == DeviceStatus.active.name && live.connected)
+                liveBatteryPct = if (isHelio) helioLive.batteryPct?.toInt() else if (device.status == DeviceStatus.active.name && live.connected)
                     LiveConsoleReadout.batteryPercent(
                         activeIsWhoop = SourceCoordinator.isWhoop(device),
                         whoopPct = live.batteryPct,
@@ -311,10 +313,10 @@ fun DevicesScreen(
                 onRemove = { removeTarget = device },
                 // Manual connect and disconnect for the WHOOP. A short toast confirms the tap, since the link
                 // state only changes a few seconds later.
-                onConnect = if (device.brand.equals("WHOOP", ignoreCase = true)) {
+                onConnect = if (isHelio) { { viewModel.reconnectHelio() } } else if (device.brand.equals("WHOOP", ignoreCase = true)) {
                     { Toast.makeText(context, "Reconnecting…", Toast.LENGTH_SHORT).show(); viewModel.connect() }
                 } else null,
-                onDisconnect = if (device.brand.equals("WHOOP", ignoreCase = true)) {
+                onDisconnect = if (isHelio) { { viewModel.disconnectHelio() } } else if (device.brand.equals("WHOOP", ignoreCase = true)) {
                     { Toast.makeText(context, "Disconnecting", Toast.LENGTH_SHORT).show(); viewModel.disconnect() }
                 } else null,
                 // Restart is offered only for a live-connected WHOOP that is NOT a 4.0: the strap-log
@@ -1862,6 +1864,12 @@ private data class DeviceCapabilityProfile(
 )
 
 private fun deviceProfile(device: PairedDeviceRow): DeviceCapabilityProfile {
+    if (device.id == com.otidotid.alke.helio.HelioLab.ID) return DeviceCapabilityProfile(
+        displayModel = "Amazfit Helio Strap",
+        captures = "Heart rate · HRV · Sleep · SpO₂ · Steps · Workouts",
+        powers = "Daily health and training insights",
+        footnote = "Health history syncs when your Zepp account is linked."
+    )
     // FTMS gym machine: a live machine + (when reported) HR session, recorded via the existing
     // live-workout path. Effort-scored only when the machine actually reports heart rate.
     if (device.sourceKind == SourceKind.ftms.name) {

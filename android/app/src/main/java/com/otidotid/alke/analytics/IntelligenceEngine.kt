@@ -919,7 +919,7 @@ object IntelligenceEngine {
             val stored = repo.sleepSessionsForDevice(owner, from, to, 4000)
                 .mapNotNull { AnalyticsEngine.sleepSessionFromProvided(it) }
             when {
-                owner != importedDeviceId && stored.isNotEmpty() -> {
+                (owner != importedDeviceId || owner == com.otidotid.alke.helio.HelioLab.ID) && stored.isNotEmpty() -> {
                     dayDiag(SleepStagerTrace.hrOnlyGateLine(
                         day = day, attempted = false, reason = "stored-hypnogram",
                         gravRows = grav.size, storedNights = stored.size,

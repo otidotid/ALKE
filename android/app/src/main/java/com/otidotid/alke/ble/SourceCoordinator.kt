@@ -169,6 +169,29 @@ class SourceCoordinator(
      *  WHOOP BLE client, so the WHOOP path cannot regress. (An Oura ring additionally surfaces only its OWN
      *  raw signals + open event tags — ALKE computes its own Charge/Rest — never Oura's encrypted scores.) */
     private var activeSource: LiveHrSource? = null
+    @Volatile private var secondaryHelio: com.otidotid.alke.helio.HelioNativeSource? = null
+    private val helioId = com.otidotid.alke.helio.HelioLab.ID
+
+    /** Reconcile independently of the primary radio. Never write Helio telemetry into the WHOOP client. */
+    private fun reconcileSecondaryHelio(primaryId: String, devices: List<PairedDeviceRow>) {
+        val row = devices.firstOrNull { it.id == helioId && it.status != DeviceStatus.archived.name }
+        val ctx = context
+        val repo = repository
+        val address = row?.peripheralId
+        if (primaryId == helioId || !isWhoop(primaryId, devices) || address.isNullOrBlank() || ctx == null || repo == null || !com.otidotid.alke.helio.HelioLab.enabled) {
+            secondaryHelio?.stop(); secondaryHelio = null
+            return
+        }
+        val source = secondaryHelio ?: com.otidotid.alke.helio.HelioNativeSource(ctx, helioId, repo, { _, _ -> }, {}, straplog).also { secondaryHelio = it }
+        source.connect(address)
+    }
+    suspend fun refreshHelioRegistration() = reconcileLock.withLock {
+        val id = registry.activeDeviceId() ?: WhoopBleClient.DEFAULT_DEVICE_ID
+        reconcileSecondaryHelio(id, registry.all())
+    }
+    fun syncHelioNow(): Boolean = (secondaryHelio ?: activeSource as? com.otidotid.alke.helio.HelioNativeSource)?.let { it.syncNow(); true } ?: false
+    fun reconnectHelio(): Boolean = (secondaryHelio ?: activeSource as? com.otidotid.alke.helio.HelioNativeSource)?.let { it.reconnect(); true } ?: false
+    fun disconnectHelio() { secondaryHelio?.stop(); (activeSource as? com.otidotid.alke.helio.HelioNativeSource)?.stop() }
     /** The deviceId the active non-WHOOP source ([activeSource]) runs for. */
     private var activeStrapId: String? = null
     /** The WHOOP registry id we last pointed the connection at, so a WHOOP→WHOOP switch is detected and a
@@ -300,7 +323,7 @@ class SourceCoordinator(
     }
 
     private suspend fun reconcile(id: String): Boolean {
-        if (id == lastSeenId) return true
+        if (id == lastSeenId) { reconcileSecondaryHelio(id, registry.all()); return true }
         lastSeenId = id
         // CONTAIN every device-switch failure here. reconcile is the single entry point for both
         // start() (launch, against the PERSISTED active id) and onActiveDeviceChanged(), and it runs
@@ -312,7 +335,9 @@ class SourceCoordinator(
         // the exact underlying throw, and reset lastSeenId so the user can retry after switching away.
         return try {
             val devices = registry.all()
+            if (id == helioId) { secondaryHelio?.stop(); secondaryHelio = null }
             if (isWhoop(id, devices)) switchToWhoop(id, devices) else switchToStrap(id, devices)
+            reconcileSecondaryHelio(id, devices)
             true
         } catch (t: Throwable) {
             lastSeenId = null
@@ -423,6 +448,9 @@ class SourceCoordinator(
         // Non-null in production (set at the composition root); only the JVM-test paths that never reach a
         // strap switch leave it null. Fail loudly rather than silently no-op if that invariant breaks.
         val ctx = requireNotNull(context) { "SourceCoordinator.context is required to run a strap source" }
+        if (id == helioId && com.otidotid.alke.helio.HelioLab.enabled) {
+            return com.otidotid.alke.helio.HelioNativeSource(ctx, id, requireNotNull(repository), { _, _ -> }, {}, straplog)
+        }
         return when (row?.sourceKind) {
             SourceKind.ftms.name -> FtmsSource(
                 context = ctx,

@@ -206,23 +206,10 @@ private fun AlkeHeader(
     val activeIsOura by vm.activeIsOura.collectAsStateWithLifecycle()
     val ringBattery by vm.ouraBatteryPct.collectAsStateWithLifecycle()
     val activeName by vm.activeDeviceName.collectAsStateWithLifecycle()
-    // Registry state, not link state, controls visibility. A disconnected paired device
-    // remains visible. The process-owned BLE states control each charge independently.
-    val registered by produceState(emptyList<com.otidotid.alke.data.PairedDeviceRow>(), vm, activeId) {
-        while (true) {
-            try {
-                value = vm.pairedDevices().filter {
-                    it.status != com.otidotid.alke.data.DeviceStatus.archived.name
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { /* Preserve the last successful registry read. */ }
-            delay(5000)
-        }
-    }
-    val showHelio = com.otidotid.alke.helio.HelioLab.enabled &&
-        (registered.any { it.id == com.otidotid.alke.helio.HelioLab.ID } ||
-            activeId == com.otidotid.alke.helio.HelioLab.ID || helio.connected)
-    val showWhoop = activeIsWhoop || registered.any { it.brand.equals("WHOOP", ignoreCase = true) }
+    // Only a live connection earns a header icon. A paired but disconnected
+    // wearable occupies no space; reconnect restores its own icon automatically.
+    val showHelio = com.otidotid.alke.helio.HelioLab.enabled && helio.connected
+    val showWhoop = activeIsWhoop && whoop.connected
     val syncing = whoop.backfilling || whoop.analyzingHistory || helio.backfilling || live.analyzingHistory
     val hasSyncError = !syncing && (!live.lastSyncError.isNullOrBlank() || !helio.lastSyncError.isNullOrBlank())
     var showSyncHub by remember { mutableStateOf(false) }
@@ -257,7 +244,8 @@ private fun AlkeHeader(
                 AlkeWearableBattery("Helio", helio.connected, helio.batteryPct,
                     A.gold, helioShape = true)
             }
-            if (!showWhoop && !showHelio) {
+            if (!showWhoop && !showHelio && live.connected && !activeIsWhoop &&
+                activeId != com.otidotid.alke.helio.HelioLab.ID) {
                 AlkeWearableBattery(activeName ?: "Wearable", live.connected,
                     if (activeIsOura) ringBattery?.toDouble() else live.batteryPct,
                     A.muted, helioShape = activeIsOura)
@@ -359,12 +347,12 @@ private fun AlkeWearableBattery(
     name: String, connected: Boolean, reportedPct: Double?, accent: Color,
     helioShape: Boolean, charging: Boolean = false,
 ) {
-    val pct = if (connected) reportedPct?.takeIf { it.isFinite() && it in 0.0..100.0 }?.roundToInt() else null
-    val tint = if (connected) accent else A.muted.copy(alpha = 0.62f)
+    if (!connected) return
+    val pct = reportedPct?.takeIf { it.isFinite() && it in 0.0..100.0 }?.roundToInt()
+    val tint = accent
     Column(
         modifier = Modifier.width(43.dp).semantics {
             stateDescription = when {
-                !connected -> "$name disconnected"
                 pct == null -> "$name battery unavailable"
                 charging -> "$name battery $pct percent, charging"
                 else -> "$name battery $pct percent"

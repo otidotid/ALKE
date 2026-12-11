@@ -21,8 +21,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import org.openstrap.app.ble.BleScanner
-import org.openstrap.app.ble.HELIO_STRAP_NAMES
+import com.otidotid.alke.helio.TrexBleScanner
+import com.otidotid.alke.helio.TrexIdentity
 
 private data class HelioChoice(val address: String, val name: String, val origin: String)
 
@@ -34,8 +34,7 @@ private fun existingHelioChoices(context: Context): List<HelioChoice> {
     val connectedAddresses = connected.map { it.address }.toSet()
     return (connected + bonded).distinctBy { it.address }.mapNotNull { device ->
         val name = runCatching { device.name }.getOrNull().orEmpty()
-        if (!HELIO_STRAP_NAMES.any { name.startsWith(it, ignoreCase = true) } &&
-            !name.startsWith("Helio Strap", ignoreCase = true)) return@mapNotNull null
+        if (!TrexIdentity.acceptsName(name)) return@mapNotNull null
         HelioChoice(device.address, name, if (device.address in connectedAddresses) "Connected in Android" else "Paired in Android")
     }
 }
@@ -44,7 +43,7 @@ private fun existingHelioChoices(context: Context): List<HelioChoice> {
 internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val scanner = remember { BleScanner(ctx.applicationContext) }
+    val scanner = remember { TrexBleScanner(ctx.applicationContext) }
     var existing by remember { mutableStateOf(existingHelioChoices(ctx)) }
     var found by remember { mutableStateOf<List<HelioChoice>>(emptyList()) }
     var scanning by remember { mutableStateOf(false) }
@@ -82,7 +81,7 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
         HelioZeppSignIn(onDismiss = { showZepp = false }, onSelect = { device ->
             val auth = device.authKey
             if (auth != null) {
-                found = found.filterNot { it.address == device.macAddress } + HelioChoice(device.macAddress, "Helio Strap", "Zepp account · verified device")
+                found = found.filterNot { it.address == device.macAddress } + HelioChoice(device.macAddress, "T-Rex Ultra 2", "Zepp account · verified device")
                 selected = device.macAddress
                 zeppAddress = device.macAddress
                 key = auth
@@ -94,7 +93,7 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
     }
     val requestConnect = rememberRequestScan {
         if (selected.isBlank() || choices.none { it.address == selected }) {
-            error = "Select a Helio Strap first."
+            error = "Select a T-Rex Ultra 2 first."
         } else if (fullSync && key.isNotBlank() && !Regex("(?i)(0x)?[0-9a-f]{32}").matches(key.trim())) {
             error = "Key must contain 32 hexadecimal characters."
         } else {
@@ -109,7 +108,7 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
                     }
                     HelioLab.setLiveOnly(ctx, !fullSync)
                     val now = System.currentTimeMillis()/1000
-                    viewModel.registerDevice(PairedDeviceRow(id=HelioLab.ID,brand="Amazfit",model="Helio Strap",nickname="Helio Strap",peripheralId=selected,sourceKind=SourceKind.huami.name,capabilities=if(fullSync) "hr,rr,sleep,hrv,spo2,steps,workouts,battery" else "hr,battery",status=DeviceStatus.paired.name,addedAt=now,lastSeenAt=now),makeActive=viewModel.pairedDevices().none { it.status == DeviceStatus.active.name && it.brand.equals("WHOOP", ignoreCase=true) })
+                    viewModel.registerDevice(PairedDeviceRow(id=HelioLab.ID,brand="Amazfit",model="T-Rex Ultra 2",nickname="T-Rex Ultra 2",peripheralId=selected,sourceKind=SourceKind.huami.name,capabilities=if(fullSync) "hr,sleep,hrv,spo2,steps,workouts,battery" else "hr,battery",status=DeviceStatus.paired.name,addedAt=now,lastSeenAt=now),makeActive=viewModel.pairedDevices().none { it.status == DeviceStatus.active.name && it.brand.equals("WHOOP", ignoreCase=true) })
                     viewModel.reconnectHelio()
                     onClose()
                 } catch (e: CancellationException) { throw e }
@@ -119,11 +118,11 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
     }
     AlertDialog(
         onDismissRequest = { if (!busy) onClose() },
-        title = { Text("Connect Helio Strap") },
+        title = { Text("Connect T-Rex Ultra 2") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Sign in to Zepp to sync your Helio Strap. Keep the strap paired in Zepp.")
-                TextButton(onClick = { requestScan() }, enabled = !busy && !scanning) { Text(if (scanning) "Searching…" else "Find Helio Strap") }
+                Text("Sign in to Zepp to sync your T-Rex Ultra 2. Keep the watch paired in Zepp.")
+                TextButton(onClick = { requestScan() }, enabled = !busy && !scanning) { Text(if (scanning) "Searching…" else "Find T-Rex Ultra 2") }
                 choices.forEach { device ->
                     TextButton(onClick = {
                         if (selected != device.address) { key = ""; zeppAddress = null }
@@ -135,14 +134,14 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
                         }
                     }
                 }
-                if (!scanning && choices.isEmpty()) Text("No Helio found yet. Tap Find Helio Strap.")
+                if (!scanning && choices.isEmpty()) Text("No T-Rex found yet. Tap Find T-Rex Ultra 2.")
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Checkbox(checked = fullSync, onCheckedChange = { fullSync = it }, enabled = !busy)
                     Text("Sync health history")
                 }
                 if (fullSync) {
                     Button(onClick = { scanning = false; showZepp = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Sign in with Zepp") }
-                    if (zeppAddress == selected && zeppAddress != null) Text("Helio is ready to connect.")
+                    if (zeppAddress == selected && zeppAddress != null) Text("T-Rex is ready to connect.")
                     else {
                         Text("Or enter your existing device key. Leave blank to reuse a saved key.")
                         OutlinedTextField(value = key, onValueChange = { key = it }, label = { Text("Zepp authentication key") }, singleLine = true, visualTransformation = PasswordVisualTransformation())

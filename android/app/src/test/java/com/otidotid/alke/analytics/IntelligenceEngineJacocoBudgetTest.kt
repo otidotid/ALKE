@@ -124,7 +124,7 @@ class IntelligenceEngineJacocoBudgetTest {
         val write = requireExactlyOne(publicationCode,
             Regex("""\brepo\s*\.\s*upsertMetricSeriesWithProvenance\s*\("""))
         val prepare = requireExactlyOne(publicationCode,
-            Regex("""\bFitnessAgeV2WeeklyCandidate\s*\.\s*publication\s*\("""))
+            Regex("""\bFitnessAgeV2WeeklyCandidate\s*\.\s*publicationOrHold\s*\("""))
         val candidate = requireExactlyOne(publicationCode,
             Regex("""\bFitnessAgeV2WeeklyCandidate\s*\.\s*read\s*\("""))
         val vo2 = requireExactlyOne(publicationCode, Regex("""\bapplyWorkoutPaceVo2\s*\("""))

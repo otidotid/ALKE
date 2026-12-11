@@ -90,6 +90,41 @@ class PhysiologicalStepsTest {
         assertEquals(PhysiologicalSteps.SleepKind.NAP, classified["nap"])
     }
 
+    @Test fun earlyBedtimeCrossingMidnightStartsNewCycleAtPositiveOffset() {
+        val offset = ZoneOffset.ofHours(7)
+        val previous = LocalDateTime.of(2026, 8, 19, 21, 0).toEpochSecond(offset)
+        val start = LocalDateTime.of(2026, 8, 20, 19, 30).toEpochSecond(offset)
+        val end = LocalDateTime.of(2026, 8, 21, 5, 0).toEpochSecond(offset)
+        val now = LocalDateTime.of(2026, 8, 21, 12, 0).toEpochSecond(offset)
+        val picked = PhysiologicalSteps.mainSleepOnset(
+            listOf(PhysiologicalSteps.SleepBlock(start, end)), offset.totalSeconds.toLong(), null)
+        assertEquals(start, picked)
+        assertEquals(
+            listOf(
+                PhysiologicalSteps.CycleWindow("previous", previous, start),
+                PhysiologicalSteps.CycleWindow("current", start, now),
+            ),
+            PhysiologicalSteps.cycleWindows(listOf(
+                PhysiologicalSteps.CycleBoundary("previous", previous),
+                PhysiologicalSteps.CycleBoundary("current", requireNotNull(picked)),
+            ), now),
+        )
+    }
+
+    @Test fun longEveningNapEndingBeforeMidnightStillCannotOpenCycle() {
+        val start = LocalDateTime.of(2026, 8, 20, 15, 0).toEpochSecond(ZoneOffset.UTC)
+        val end = LocalDateTime.of(2026, 8, 20, 23, 0).toEpochSecond(ZoneOffset.UTC)
+        assertNull(PhysiologicalSteps.mainSleepOnset(
+            listOf(PhysiologicalSteps.SleepBlock(start, end)), 0, null))
+    }
+
+    @Test fun explicitlyClassifiedNapCrossingMidnightRemainsNap() {
+        val start = LocalDateTime.of(2026, 8, 20, 19, 0).toEpochSecond(ZoneOffset.UTC)
+        val end = LocalDateTime.of(2026, 8, 21, 2, 0).toEpochSecond(ZoneOffset.UTC)
+        assertNull(PhysiologicalSteps.mainSleepOnset(
+            listOf(PhysiologicalSteps.SleepBlock(start, end, kind = PhysiologicalSteps.SleepKind.NAP)), 0, null))
+    }
+
     @Test fun historicalWindowsHaveOnlySleepBoundariesAndKeepTheLastOneOpen() {
         assertEquals(
             listOf(

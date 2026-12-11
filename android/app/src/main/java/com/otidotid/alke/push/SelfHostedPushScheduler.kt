@@ -50,6 +50,8 @@ internal fun requiredPushNetworkType(wifiOnly: Boolean): NetworkType =
 /** The only entry point that queues pushes. Unique work serialises every trigger to one worker. */
 object SelfHostedPushScheduler {
     internal const val UNIQUE_WORK = "self-hosted-health-push"
+    // Retired in favor of ALKE Web Sync. Keep worker class for upgrade safety.
+    internal val retired: Boolean get() = true
     internal const val BACKOFF_SECONDS = 30L
     // A new true offload supersedes stale/running work. Cancellable deterministic requests and exact
     // acks make replay safe, while REPLACE prevents an unbounded chain of rapid offload triggers.
@@ -84,6 +86,7 @@ object SelfHostedPushScheduler {
         preserveTriggerOnFailure: Boolean = false,
     ): Boolean {
         val app = context.applicationContext
+        if (retired) return true
         val settings = SelfHostedPushSettings.from(app)
         if (settings.enabledEndpoint() == null) return true
         val request = request(settings.wifiOnly())
@@ -124,6 +127,7 @@ object SelfHostedPushScheduler {
 
     private fun enqueueExternal(context: Context) {
         val app = context.applicationContext
+        if (retired) return
         val settings = SelfHostedPushSettings.from(app)
         if (settings.enabledEndpoint() == null) return
         val request = request(settings.wifiOnly())

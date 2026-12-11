@@ -156,7 +156,14 @@ class HelioNativeSource(
                 runCatching { gatt.read(batteryService,batteryChar).firstOrNull()?.toInt()?.and(255) }
                     .getOrNull()?.let { publishBattery(it) }
             }
-            val auth=HelioLab.key(context)
+            val auth=try { HelioLab.key(context) } catch(e:Exception) {
+                if (!currentCoroutineContext().isActive) throw e
+                HelioLab.authStatus.value="Secure key unavailable · live HR only"
+                HelioLab.historyStatus.value="Authentication key storage unavailable"
+                say("Secure key unavailable · standard HR fallback")
+                gatt.connected.first { !it }
+                return@coroutineScope
+            }
             if(auth==null) {
                 HelioLab.authStatus.value="Key missing · live HR only"
                 HelioLab.historyStatus.value="Authentication required"

@@ -85,7 +85,12 @@ class HelioNativeSource(
         if(runner?.isActive==true) return
         address?.let { startLink(it) }
     }
-    @Synchronized override fun stop() { runner?.cancel(); say("Disconnected"); alke?.ble?.clearHelioLink() }
+    @Synchronized override fun stop() { runner?.cancel(); say("Disconnected"); HelioLab.liveState.update { it.clearedBiometrics().copy(connected=false, historyReady=false, backfilling=false, batteryPct=null) } }
+
+    private fun publishHistoryState(ready: Boolean, syncing: Boolean, completed: Boolean = false, error: String? = null) {
+        HelioLab.liveState.update { it.copy(historyReady=ready, backfilling=syncing,
+            lastSyncAt=if(completed) System.currentTimeMillis()/1000 else it.lastSyncAt, lastSyncError=error) }
+    }
 
     private suspend fun connected(addr: String, liveOnly: Boolean) = coroutineScope {
         val gatt = GattClient(context, addr) { message ->
@@ -106,6 +111,10 @@ class HelioNativeSource(
             lastHrArrival=arrival
             received++
             HelioLab.hrStatus.value = (if(channel) "Zepp channel" else "Standard BLE") + " · $received readings"
+            HelioLab.liveState.update { state ->
+                val next = if (rr.isNotEmpty()) state.withRRIntervals(rr) else state
+                next.copy(heartRate=bpm, connected=true, streamingLiveHR=true)
+            }
             live(bpm,rr)
             val now=System.currentTimeMillis()/1000
             if(now!=lastHrTs) {
@@ -115,6 +124,7 @@ class HelioNativeSource(
         }
         suspend fun publishBattery(pct: Int) {
             if (pct in 0..100) {
+                HelioLab.liveState.update { it.copy(batteryPct=pct.toDouble()) }
                 battery(pct)
                 HelioLab.batteryStatus.value="$pct% received"
                 repo.insert(StreamBatch(battery=listOf(BatteryRow(System.currentTimeMillis()/1000,pct.toDouble(),null))),id)
@@ -135,7 +145,7 @@ class HelioNativeSource(
             connecting=false
             HelioLab.linkFailure.value="None"
             say("BLE connected · services discovered")
-            alke?.ble?.publishHelioConnected()
+            HelioLab.liveState.update { it.copy(connected=true) }
             repo.upsertDevice(id,addr,"Helio Strap")
             jobs += launch { while(isActive) {
                 delay(2000)
@@ -143,7 +153,7 @@ class HelioNativeSource(
                     if(lastHrArrival>0 && android.os.SystemClock.elapsedRealtime()-lastHrArrival>12000) {
                         lastHrArrival=0
                         HelioLab.hrStatus.value="No recent HR samples"
-                        alke?.ble?.clearHelioHr()
+                        HelioLab.liveState.update { it.clearedBiometrics() }
                     }
                 }
             } }
@@ -209,7 +219,7 @@ class HelioNativeSource(
             } finally { auth.fill(0) }
             HelioLab.authStatus.value="Authenticated"
             say("Authenticated · ready for history")
-            alke?.ble?.publishHelioHistoryState(ready=true,syncing=false)
+            publishHistoryState(ready=true,syncing=false)
             if(s.services.has(Endpoints.CONNECT)) {
                 runCatching { s.request(Endpoints.CONNECT,ConnectCodec.MTU_QUERY,5000) { it.size>=3 && it.u8(0)==2 } }
                     .getOrNull()?.let { p -> val n=p.u8(1) or (p.u8(2) shl 8); if(n+3 in 23..247) link.payloadMtu=n }
@@ -267,12 +277,12 @@ class HelioNativeSource(
             while(isActive && gatt.connected.value) {
                 try {
                     HelioLab.historyStatus.value="Syncing"
-                    alke?.ble?.publishHelioHistoryState(ready=true,syncing=true)
+                    publishHistoryState(ready=true,syncing=true)
                     history(gatt,s)
                 } catch(e:Exception) {
                     if(!currentCoroutineContext().isActive) throw e
                     HelioLab.historyStatus.value="Incomplete: "+e.javaClass.simpleName
-                    alke?.ble?.publishHelioHistoryState(ready=true,syncing=false,error="Helio history incomplete")
+                    publishHistoryState(ready=true,syncing=false,error="Helio history incomplete")
                 }
                 if(!gatt.connected.value) break
                 withTimeoutOrNull(300_000L) { request.receive() }
@@ -282,7 +292,7 @@ class HelioNativeSource(
             session?.stop()
             withContext(NonCancellable + Dispatchers.Main.immediate) { gatt.close() }
             connecting=false
-            alke?.ble?.clearHelioLink()
+            HelioLab.liveState.update { it.clearedBiometrics().copy(connected=false, historyReady=false, backfilling=false, batteryPct=null) }
             HelioLab.hrStatus.value="Disconnected · no live HR"
             HelioLab.batteryStatus.value="Disconnected"
         }
@@ -360,7 +370,7 @@ class HelioNativeSource(
             }
             store.refreshDays()
             val complete = specs.isNotEmpty() && failures == 0 && gatt.connected.value
-            alke?.ble?.publishHelioHistoryState(ready=true, syncing=false, completed=complete,
+            publishHistoryState(ready=true, syncing=false, completed=complete,
                 error=if (complete) null else "Helio history incomplete")
             if (count > 0) {
                 // Honor existing per-installation consent/token gates. Never copy credentials from production.

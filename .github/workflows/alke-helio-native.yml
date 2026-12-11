@@ -1,12 +1,12 @@
-name: ALKE HELIO native full app
+name: ALKE HELIO R8 pairing validation
 on:
   push:
-    branches: [alke/helio-native-full]
+    branches: [alke/helio-r8-pairing]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: alke-helio-native-full
+  group: alke-helio-r8-pairing
   cancel-in-progress: true
 jobs:
   native:
@@ -60,6 +60,7 @@ jobs:
             --tests 'org.openstrap.protocol.history.RecordParsersTest' \
             --tests 'org.openstrap.protocol.services.*Test' \
             --tests 'com.otidotid.alke.helio.HelioNativeIntegrationTest' \
+            --tests 'com.otidotid.alke.ble.HelioScanPolicyTest' \
             --tests 'com.otidotid.alke.ble.StandardHeartRateTest' \
             --tests 'com.otidotid.alke.analytics.AnalyticsEngineProvidedSleepTest' \
             --tests 'com.otidotid.alke.ai.CloudActivityContractTest' \
@@ -94,11 +95,11 @@ jobs:
           ! unzip -Z1 "$apk" | grep -Eq '(\.p12$|\.jks$|\.keystore$|\.noopbak$|\.alkebak$)'
           unzip -Z1 "$apk" | grep -F 'assets/helio-protocol-license/SOURCE.txt'
           "$bt/apksigner" verify --print-certs "$apk"
-          cp "$apk" helio-native-output/ALKE-HELIO-Native-unsigned-personal.apk
+          cp "$apk" helio-native-output/ALKE-HELIO-R8-v689-staging.apk
           cp "$bt/lib/apksigner.jar" helio-native-output/
           (cd helio-native-output && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: ALKE-HELIO-Native-Full
+          name: ALKE-HELIO-R8-v689
           path: helio-native-output/
           if-no-files-found: error

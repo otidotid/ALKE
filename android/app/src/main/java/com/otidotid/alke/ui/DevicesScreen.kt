@@ -245,14 +245,24 @@ fun DevicesScreen(
         // #1300: a prominent switcher to flip which strap is active — the "switch, don't combine" option
         // for a user with two straps (e.g. a 4.0 + a 5/MG). Shown only with 2+ straps, so it collapses
         // when one is forgotten. Reuses the existing active-strap confirmation (switchTarget).
-        if (activeDevices.size > 1) {
-            item { StrapSwitcher(devices = activeDevices, onSelect = { switchTarget = it }) }
+        val dualWearables = com.otidotid.alke.helio.HelioLab.enabled &&
+            activeDevices.any { it.id == com.otidotid.alke.helio.HelioLab.ID } &&
+            activeDevices.any { SourceCoordinator.isWhoop(it) }
+        val switchable = activeDevices.filterNot { it.id == com.otidotid.alke.helio.HelioLab.ID }
+        if (!dualWearables && switchable.size > 1) {
+            item { StrapSwitcher(devices = switchable, onSelect = { switchTarget = it }) }
+        }
+        if (dualWearables) {
+            item {
+                Text("Both wearables sync independently. ALKE selects the source for each metric.",
+                    style = AlkeType.footnote, color = Palette.textSecondary)
+            }
         }
         items(activeDevices) { device ->
             val isHelio = device.id == com.otidotid.alke.helio.HelioLab.ID
             DeviceCard(
                 device = device,
-                isActive = device.status == DeviceStatus.active.name,
+                isActive = isHelio || device.status == DeviceStatus.active.name,
                 isLiveConnected = if (isHelio) helioLive.connected else device.status == DeviceStatus.active.name && live.connected,
                 // #221: a WHOOP 5/MG can be BLE-connected yet have its ENCRYPTED bond refused (the WHOOP
                 // app, or a stale pairing, holds the single-app bond) — no HR/biometric data flows even
@@ -273,7 +283,7 @@ fun DevicesScreen(
                 // reports its own charge, so an active ring row used to draw the strap's stale number under
                 // the ring's name (#2075). Asked PER ROW rather than of the active device, which is the
                 // stronger question and the one this loop can actually answer. null otherwise.
-                liveBatteryPct = if (isHelio) helioLive.batteryPct?.toInt() else if (device.status == DeviceStatus.active.name && live.connected)
+                liveBatteryPct = if (isHelio) helioLive.batteryPct?.takeIf { helioLive.connected && it.isFinite() && it in 0.0..100.0 }?.let { Math.round(it).toInt() } else if (device.status == DeviceStatus.active.name && live.connected)
                     LiveConsoleReadout.batteryPercent(
                         activeIsWhoop = SourceCoordinator.isWhoop(device),
                         whoopPct = live.batteryPct,
@@ -419,11 +429,13 @@ fun DevicesScreen(
 
     // --- Switch confirm ---
     switchTarget?.let { device ->
+        val restore = device.status == DeviceStatus.archived.name &&
+            device.id == com.otidotid.alke.helio.HelioLab.ID
         ConfirmDialog(
-            title = uiString(R.string.l10n_devices_screen_make_this_your_active_strap_fea6bebd),
-            message = "Make ${displayName(device)} your active strap? From now on it provides your live data. " +
-                "$currentActiveName's history stays exactly as it is. Only new days come from ${displayName(device)}.",
-            confirmLabel = "Make active",
+            title = if (restore) "Re-add Helio" else uiString(R.string.l10n_devices_screen_make_this_your_active_strap_fea6bebd),
+            message = if (restore) "Reconnect Helio without interrupting WHOOP. Existing history is preserved."
+                else "Make ${displayName(device)} your active strap? $currentActiveName's history stays exactly as it is.",
+            confirmLabel = if (restore) "Re-add" else "Make active",
             onConfirm = {
                 scope.launch { viewModel.setActiveDevice(device.id); reload() }
                 switchTarget = null
@@ -1138,7 +1150,7 @@ private fun DeviceActionsMenu(
         DropdownMenu(expanded = open, onDismissRequest = { onOpenChange(false) }) {
             if (device.status == DeviceStatus.archived.name) {
                 if (onReAdd != null) {
-                    MenuItem(uiString(R.string.l10n_devices_screen_make_active_75690bb8), Icons.Filled.Bolt) { onOpenChange(false); onReAdd() }
+                    MenuItem("Re-add device", Icons.Filled.Bolt) { onOpenChange(false); onReAdd() }
                 }
                 MenuItem(uiString(R.string.l10n_devices_screen_rename_d3f4cb89), Icons.Filled.Edit) { onOpenChange(false); onRename() }
                 if (onDeleteData != null) {
@@ -1166,7 +1178,7 @@ private fun DeviceActionsMenu(
                     }
                     HorizontalDivider(color = Palette.hairline)
                 }
-                if (!isActive) {
+                if (!isActive && device.id != com.otidotid.alke.helio.HelioLab.ID) {
                     MenuItem(uiString(R.string.l10n_devices_screen_make_active_75690bb8), Icons.Filled.Bolt) { onOpenChange(false); onMakeActive() }
                 }
                 MenuItem(uiString(R.string.l10n_devices_screen_rename_d3f4cb89), Icons.Filled.Edit) { onOpenChange(false); onRename() }
@@ -1261,7 +1273,7 @@ private fun WhoopFirstFooter() {
             modifier = Modifier.size(16.dp),
         )
         Text(
-            uiString(R.string.l10n_devices_screen_whoop_is_alke_s_primary_fully_1c9e67fd),
+            "WHOOP and Helio can sync together. ALKE uses one source per metric to avoid double counting.",
             style = AlkeType.footnote,
             color = Palette.textTertiary,
         )

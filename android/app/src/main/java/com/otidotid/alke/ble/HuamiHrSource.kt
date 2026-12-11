@@ -117,6 +117,7 @@ class HuamiHrSource(
      * Amazfit / Zepp / Mi Band ([ExperimentalBrand]).
      */
     override fun scan() {
+        if (_scanning.value) stopScan()
         seen.clear()
         _discovered.value = emptyList()
         _scanning.value = true
@@ -216,22 +217,27 @@ class HuamiHrSource(
     // MARK: - Scan callback
 
     private val scanCallback = object : ScanCallback() {
+        override fun onScanFailed(errorCode: Int) {
+            _scanning.value = false
+            log("Huami: BLE scan failed ($errorCode)")
+            _needsPairing.value = "BLE scan failed ($errorCode). Check Bluetooth and permissions, then retry."
+        }
         override fun onScanResult(callbackType: Int, result: ScanResult) {
+            if (!_scanning.value) return
             val device = result.device ?: return
             val address = device.address ?: return
             val name = result.scanRecord?.deviceName ?: runCatching { device.name }.getOrNull() ?: ""
             // Keep only recognised Amazfit / Zepp / Mi Band devices — a broad scan sees everything nearby.
             val brand = ExperimentalBrand.recognise(name)
             if (com.otidotid.alke.helio.HelioLab.enabled) {
-                val hrAdvertised = result.scanRecord?.serviceUuids?.any { it.uuid == STD_HEART_RATE_SERVICE } == true
-                val namedHelio = name.contains("helio", true) || name.contains("amazfit", true) || name.contains("zepp", true)
-                if (!namedHelio && !hrAdvertised) return
+                val services = result.scanRecord?.serviceUuids.orEmpty().map { it.uuid.toString() }
+                if (!HelioScanPolicy.isCandidate(name, services)) return
             } else if (brand != ExperimentalBrand.AMAZFIT && brand != ExperimentalBrand.MI_BAND) return
             val firstSight = seen.put(address, device) == null
             if (firstSight) log("Huami: found ${logSafeDeviceName(name)} ($address) rssi ${result.rssi}")
             val dev = DiscoveredDevice(
                 address = address,
-                name = name.ifBlank { if (com.otidotid.alke.helio.HelioLab.enabled) "Unnamed HR sensor" else (brand?.displayBrand ?: "Unknown device") },
+                name = name.ifBlank { if (com.otidotid.alke.helio.HelioLab.enabled) "Unnamed BLE candidate (verify address)" else (brand?.displayBrand ?: "Unknown device") },
                 rssi = result.rssi,
             )
             val list = _discovered.value.toMutableList()

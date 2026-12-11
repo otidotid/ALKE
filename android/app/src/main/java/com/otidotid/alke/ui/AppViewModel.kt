@@ -978,10 +978,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // so a disconnect cannot blend the last WHOOP samples into a new Helio reading.
         viewModelScope.launch {
             var previousProvider: com.otidotid.alke.helio.HelioWearablePolicy.Provider? = null
-            combine(whoopLive, helioLive, _activeWorkout, activeStrapIdFlow) { whoop, helio, workout, activeId ->
+            combine(whoopLive, helioLive, _activeWorkout.map { it != null }.distinctUntilChanged(), activeStrapIdFlow) { whoop, helio, workout, activeId ->
                 val useHelio = com.otidotid.alke.helio.HelioLab.enabled &&
                     (activeId == com.otidotid.alke.helio.HelioLab.ID || activeIsWhoop.value)
-                if (useHelio) com.otidotid.alke.helio.HelioWearablePolicy.selectHr(whoop, helio, workout != null)
+                if (useHelio) com.otidotid.alke.helio.HelioWearablePolicy.selectHr(whoop, helio, workout)
                 else whoop.heartRate?.let { com.otidotid.alke.helio.HelioWearablePolicy.SelectedHr(
                     com.otidotid.alke.helio.HelioWearablePolicy.Provider.WHOOP, it) }
             }.collect { selected ->

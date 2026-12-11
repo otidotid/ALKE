@@ -2364,6 +2364,16 @@ class WhoopRepository(
             .sortedBy { it.day }
     }
 
+    /** Preserve the normal scored WHOOP row, fill only missing compatible fields.
+     *  Do not add step totals or stage minutes, and do not import vendor recovery/strain. */
+    private fun withHelioFallback(base: List<DailyMetric>, helio: List<DailyMetric>): List<DailyMetric> =
+        if (!com.otidotid.alke.helio.HelioLab.enabled || helio.isEmpty()) base
+        else unionByDay(listOf(base, helio.map { it.copy(
+            recovery = null, strain = null, activeKcalEst = null,
+            spo2Red = null, spo2Ir = null,
+            spo2Pct = com.otidotid.alke.helio.HelioWearablePolicy.validSpo2(it.spo2Pct)
+        ) })).sortedBy { it.day }
+
     suspend fun daysMerged(deviceId: String): List<DailyMetric> {
         val imported = unionByDay(importedSourceIds(deviceId).map { dao.days(it) })
         val computed = unionByDay(computedSourceIds(deviceId).map { dao.days(it) })
@@ -2372,10 +2382,11 @@ class WhoopRepository(
         // those days the computed sleep fields win over a re-imported night. Pool the edited sessions across
         // every computed source in the union so a re-add doesn't lose an earlier-id edit's precedence.
         val editedSessions = computedSourceIds(deviceId).flatMap { dao.editedSleepSessions(it) }
-        return mergeActivityFileSteps(
+        val base = mergeActivityFileSteps(
             mergeDaily(imported = imported, computed = computed, userEditedDays = userEditedDays(editedSessions)),
             activityFile,
         )
+        return withHelioFallback(base, dao.days(com.otidotid.alke.helio.HelioLab.ID))
     }
 
     /**
@@ -2397,10 +2408,12 @@ class WhoopRepository(
         })
         val activityFile = dao.dailyMetricsRange(ACTIVITY_FILE_SOURCE, day, day)
         val edited = computedSourceIds(deviceId).flatMap { dao.editedSleepSessions(it) }
-        return mergeActivityFileSteps(
+        val base = mergeActivityFileSteps(
             mergeDaily(imported = imported, computed = computed, userEditedDays = userEditedDays(edited)),
             activityFile,
-        ).singleOrNull { it.day == day }
+        )
+        return withHelioFallback(base, dao.dailyMetricsRange(com.otidotid.alke.helio.HelioLab.ID, day, day))
+            .singleOrNull { it.day == day }
     }
 
     /** Resolve the exact Rest input of the computed Charge selected by the daily merge. */
@@ -2456,6 +2469,8 @@ class WhoopRepository(
                 mergeDaily(imported = imported, computed = computed, userEditedDays = userEditedDays(edited)),
                 activityFile,
             )
+        }.combine(dao.daysFlow(com.otidotid.alke.helio.HelioLab.ID)) { base, helio ->
+            withHelioFallback(base, helio)
         }
 
     /**
@@ -2487,6 +2502,8 @@ class WhoopRepository(
                 mergeDaily(imported = imported, computed = computed, userEditedDays = userEditedDays(edited)),
                 activityFile,
             )
+        }.combine(dao.recentDaysFlow(com.otidotid.alke.helio.HelioLab.ID, RECENT_DAYS_CAP)) { base, helio ->
+            withHelioFallback(base, helio)
         }
 
     /** Pooled user-edited sleep sessions across every computed source in the active∪canonical union, so a
@@ -2675,7 +2692,12 @@ class WhoopRepository(
         to: String,
         strapDeviceId: String = "my-whoop",
     ): MetricSeriesResolution {
-        val candidates = sourceCandidates(key, preferredSource, strapDeviceId)
+        val baseCandidates = sourceCandidates(key, preferredSource, strapDeviceId)
+        val candidates = if (com.otidotid.alke.helio.HelioLab.enabled &&
+            (preferredSource == WHOOP_SOURCE || preferredSource == strapDeviceId) &&
+            key in setOf("hrv","rhr","resting_hr","spo2","resp_rate","steps","sleep_total_min","asleep_min","sleep_efficiency","sleep_deep_min","deep_min","sleep_light_min","core_min","sleep_rem_min","rem_min"))
+            (baseCandidates + MetricSourceCandidate(com.otidotid.alke.helio.HelioLab.ID, key)).distinct()
+        else baseCandidates
         // First candidate wins per day; later candidates only fill days no earlier one covered.
         // #993 exception inside [resolveFirstWins]: a day held only by a WEAK sleep-total (the bare
         // Health Connect aggregate under "my-whoop" , on the reporter's Pixel a constant 450-min

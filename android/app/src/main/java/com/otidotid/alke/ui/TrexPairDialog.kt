@@ -52,6 +52,7 @@ internal fun TrexPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
     var key by remember { mutableStateOf("") }
     var showZepp by remember { mutableStateOf(false) }
     var zeppAddress by remember { mutableStateOf<String?>(null) }
+    var cloudChoice by remember { mutableStateOf<TrexChoice?>(null) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val requestScan = rememberRequestScan {
@@ -76,17 +77,22 @@ internal fun TrexPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
             } finally { scanning = false }
         }
     }
-    val choices = (existing + found).distinctBy { it.address }
+    val localChoices = (found + existing).distinctBy { it.address.uppercase(java.util.Locale.ROOT) }
+    val choices = (localChoices + listOfNotNull(cloudChoice)).distinctBy { it.address.uppercase(java.util.Locale.ROOT) }
     if (showZepp) {
         TrexZeppSignIn(onDismiss = { showZepp = false }, onSelect = { device ->
             val auth = device.authKey
             if (auth != null) {
-                found = found.filterNot { it.address == device.macAddress } + TrexChoice(device.macAddress, "T-Rex Ultra 2", "Zepp account · verified device")
-                selected = device.macAddress
+                val cloud = TrexChoice(device.macAddress, "T-Rex Ultra 2", "Zepp account")
+                cloudChoice = cloud
+                val local = localChoices.firstOrNull { it.address.equals(device.macAddress, ignoreCase = true) }
+                val previous = selected
+                selected = local?.address ?: device.macAddress
                 zeppAddress = device.macAddress
                 key = auth
                 fullSync = true
-                error = ""
+                error = if (previous.isNotBlank() && !previous.equals(device.macAddress, ignoreCase = true))
+                    "Zepp address differs from the selected Bluetooth device. Verify the address before connecting." else ""
             }
             showZepp = false
         })
@@ -121,16 +127,16 @@ internal fun TrexPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
         title = { Text("Connect T-Rex Ultra 2") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Sign in to Zepp to sync your T-Rex Ultra 2. Keep the watch paired in Zepp.")
+                Text("Find your T-Rex over Bluetooth first, then link Zepp for health history. Keep the watch paired in Zepp.")
                 TextButton(onClick = { requestScan() }, enabled = !busy && !scanning) { Text(if (scanning) "Searching…" else "Find T-Rex Ultra 2") }
                 choices.forEach { device ->
                     TextButton(onClick = {
-                        if (selected != device.address) { key = ""; zeppAddress = null }
+                        if (!selected.equals(device.address, ignoreCase = true) && !device.address.equals(zeppAddress, ignoreCase = true)) { key = ""; zeppAddress = null }
                         selected = device.address
                     }, enabled = !busy) {
                         Column {
                             Text(device.name + if (selected == device.address) "  ✓" else "")
-                            Text(if (device.origin.startsWith("Zepp")) "Zepp account" else "Nearby device", style = MaterialTheme.typography.bodySmall)
+                            Text("${device.origin} · ${device.address.takeLast(5)}", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -141,7 +147,7 @@ internal fun TrexPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
                 }
                 if (fullSync) {
                     Button(onClick = { scanning = false; showZepp = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Sign in with Zepp") }
-                    if (zeppAddress == selected && zeppAddress != null) Text("T-Rex is ready to connect.")
+                    if (zeppAddress != null && selected.equals(zeppAddress, ignoreCase = true)) Text(if (localChoices.any { it.address.equals(selected, ignoreCase = true) }) "Bluetooth address matches Zepp. Ready to connect." else "Key found. Bluetooth address not yet verified. Tap Find T-Rex to check.")
                     else {
                         Text("Or enter your existing device key. Leave blank to reuse a saved key.")
                         OutlinedTextField(value = key, onValueChange = { key = it }, label = { Text("Zepp authentication key") }, singleLine = true, visualTransformation = PasswordVisualTransformation())

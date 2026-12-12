@@ -79,6 +79,21 @@ class HelioNativeIntegrationTest {
         } finally { db.close() }
     }
 
+    @Test fun trexLastContactRequiresConfirmedResponseAndIsAddressScoped() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val first = "00:11:22:33:44:55"
+        val second = "00:11:22:33:44:66"
+        ctx.getSharedPreferences("trex_contact", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+        HelioLab.loadContact(ctx, first)
+        assertEquals(0L, HelioLab.lastContactAt.value)
+        HelioLab.markContact(ctx, first)
+        assertTrue(HelioLab.lastContactAt.value > 0L)
+        HelioLab.loadContact(ctx, second)
+        assertEquals(0L, HelioLab.lastContactAt.value)
+        HelioLab.loadContact(ctx, first)
+        assertTrue(HelioLab.lastContactAt.value > 0L)
+    }
+
     @Test fun helioBatteryUsesOnlyReportedPercentage() {
         assertTrue(HelioLab.enabled)
         assertEquals(HeaderBatteryDisplay.State.Charge(72.0,false),

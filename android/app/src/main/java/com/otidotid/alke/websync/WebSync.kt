@@ -252,6 +252,11 @@ internal object WebSync {
                 val active = db.whoopDao().activeDeviceId() ?: "my-whoop"
                 val repository = WhoopRepository(db, ctx)
                 val rows = repository.daysMerged(active)
+                val resolvedSteps = if (rows.isNotEmpty() && com.otidotid.alke.helio.HelioLab.enabled &&
+                    repository.pairedDevices().any { it.id == com.otidotid.alke.helio.HelioLab.ID })
+                    repository.resolvedDailySteps(active,rows.minOf { it.day },rows.maxOf { it.day })
+                    else emptyMap()
+
                 val state = read(ledger(ctx))
                 val batch = JSONArray()
                 val pending = mutableListOf<String>()
@@ -308,7 +313,11 @@ internal object WebSync {
                         number("avgHrv", d.avgHrv); number("recovery", d.recovery); number("strain", d.strain)
                         number("exerciseCount", d.exerciseCount); number("spo2Pct", d.spo2Pct)
                         number("skinTempDevC", d.skinTempDevC); number("respRateBpm", d.respRateBpm)
-                        number("steps", d.steps); number("activeKcalEst", d.activeKcalEst)
+                        // The existing snapshot schema has no partial/coverage field.
+                        // Do not publish an incomplete wear candidate as a full daily total.
+                        val selectedSteps = resolvedSteps[d.day]
+                        number("steps", if (selectedSteps != null) selectedSteps.value.takeUnless { selectedSteps.partial } else d.steps)
+                        number("activeKcalEst", d.activeKcalEst)
                         number("avgSdnn", d.avgSdnn); number("skinTempC", d.skinTempC)
                     }
                     queue("daily", "daily:" + d.day, d.day, payload)

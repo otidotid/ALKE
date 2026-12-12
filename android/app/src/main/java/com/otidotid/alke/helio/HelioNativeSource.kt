@@ -354,9 +354,9 @@ class HelioNativeSource(
                         is GdspFetch.Failed -> { failures++; log("T-Rex history type ${spec.code}: refused/incomplete"); break }
                         is GdspFetch.Chunk -> {
                             val parser = spec.parser ?: break
-                            val context = ParseContext(chunk.headerTime,
+                            val parseContext = ParseContext(chunk.headerTime,
                                 activityRecordSize = if (spec.code == 1) ActivityLayout.recordSize(chunk.payload, chunk.sizeField, s.features) else 4)
-                            when (val parsed = parser.parse(chunk.payload, context)) {
+                            when (val parsed = parser.parse(chunk.payload, parseContext)) {
                                 is ParseResult.Failure -> { failures++; log("T-Rex history type ${spec.code}: decode failed"); break }
                                 is ParseResult.Success -> {
                                     store.accept(parsed.records)

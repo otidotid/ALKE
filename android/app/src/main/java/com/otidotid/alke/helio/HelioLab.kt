@@ -19,6 +19,22 @@ object HelioLab {
     val hrStatus = MutableStateFlow("No samples")
     val batteryStatus = MutableStateFlow("Not read")
     val historyStatus = MutableStateFlow("Not synced")
+    // A registry entry or GATT link alone is not evidence of communication.
+    val lastContactAt = MutableStateFlow(0L)
+    fun loadContact(context: Context, address: String) {
+        lastContactAt.value = context.getSharedPreferences("trex_contact", Context.MODE_PRIVATE)
+            .getLong(address.uppercase(java.util.Locale.ROOT), 0L)
+    }
+    @Synchronized fun markContact(context: Context, address: String) {
+        val now = System.currentTimeMillis() / 1000L
+        val before = lastContactAt.value
+        lastContactAt.value = now
+        // Throttle disk writes; the in-memory time is always current.
+        if (now / 30L != before / 30L) {
+            context.getSharedPreferences("trex_contact", Context.MODE_PRIVATE).edit()
+                .putLong(address.uppercase(java.util.Locale.ROOT), now).apply()
+        }
+    }
     fun liveOnly(context: Context): Boolean = context.getSharedPreferences("alke_helio_mode", Context.MODE_PRIVATE).getBoolean("live_only", true)
     fun setLiveOnly(context: Context, value: Boolean) { context.getSharedPreferences("alke_helio_mode", Context.MODE_PRIVATE).edit().putBoolean("live_only", value).apply() }
     private val keyRevisionCounter = java.util.concurrent.atomic.AtomicLong(0)

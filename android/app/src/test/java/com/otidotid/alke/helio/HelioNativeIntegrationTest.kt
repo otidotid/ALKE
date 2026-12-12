@@ -99,6 +99,18 @@ class HelioNativeIntegrationTest {
             val repo = WhoopRepository(db)
             repo.upsertDevice("my-whoop", null, "WHOOP fixture")
             repo.upsertDevice(HelioLab.ID, null, "Helio fixture")
+            // Raw device rows alone are not paired registry entries. Model the actual
+            // user's simultaneous registered WHOOP + Helio configuration.
+            db.whoopDao().upsertPairedDevice(PairedDeviceRow(
+                id = "my-whoop", brand = "WHOOP", model = "4.0", nickname = null,
+                sourceKind = SourceKind.liveBLE.name, capabilities = "hr",
+                status = DeviceStatus.active.name, addedAt = 100, lastSeenAt = 100,
+            ))
+            db.whoopDao().upsertPairedDevice(PairedDeviceRow(
+                id = HelioLab.ID, brand = "Amazfit", model = "Helio Strap", nickname = null,
+                sourceKind = SourceKind.liveBLE.name, capabilities = "hr",
+                status = DeviceStatus.paired.name, addedAt = 200, lastSeenAt = 200,
+            ))
             val now = 1800000000L
             repo.insertHr(listOf(
                 HrSample(deviceId = "my-whoop", ts = now - 7200L, bpm = 65),

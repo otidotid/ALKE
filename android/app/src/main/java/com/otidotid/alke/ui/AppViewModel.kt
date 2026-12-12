@@ -290,7 +290,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun archivePairedDevice(id: String) {
         val devices = runCatching { alkeApp.deviceRegistry.all() }.getOrDefault(emptyList())
         alkeApp.deviceRegistry.archive(id)
-        if (id == com.otidotid.alke.helio.HelioLab.ID) alkeApp.sourceCoordinator.refreshHelioRegistration()
+        if (com.otidotid.alke.helio.HelioWearablePolicy.isAmazfit(id)) alkeApp.sourceCoordinator.refreshHelioRegistration()
         if (com.otidotid.alke.ble.SourceCoordinator.isWhoop(id, devices)) ble.releaseStrap()
     }
 
@@ -453,7 +453,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     suspend fun registerDevice(device: com.otidotid.alke.data.PairedDeviceRow, makeActive: Boolean) {
         addPairedDevice(device)
-        if (device.id == com.otidotid.alke.helio.HelioLab.ID) {
+        if (com.otidotid.alke.helio.HelioWearablePolicy.isAmazfit(device.id)) {
             alkeApp.sourceCoordinator.refreshHelioRegistration()
             refreshActiveDeviceName()
         } else if (makeActive) setActiveDevice(device.id)
@@ -554,12 +554,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _activeWorkout = MutableStateFlow<ActiveWorkout?>(null)
     val whoopLive: StateFlow<LiveState> = ble.state
     val helioLive: StateFlow<LiveState> = com.otidotid.alke.helio.HelioLab.liveState
-    val live: StateFlow<LiveState> = combine(whoopLive, helioLive, activeStrapIdFlow) { whoop, helio, activeId ->
-        if (activeId == com.otidotid.alke.helio.HelioLab.ID) helio
-        else whoop.copy(
-            // Sync indicator reflects either radio; retain WHOOP connection/battery identity.
-            backfilling = whoop.backfilling || helio.backfilling,
-            lastSyncAt = listOfNotNull(whoop.lastSyncAt, helio.lastSyncAt).maxOrNull()
+    val trexLive: StateFlow<LiveState> = com.otidotid.alke.trex.TrexLab.liveState
+    val live: StateFlow<LiveState> = combine(whoopLive, helioLive, trexLive, activeStrapIdFlow) { whoop, helio, trex, activeId ->
+        val anchor = when (activeId) {
+            com.otidotid.alke.helio.HelioLab.ID -> helio
+            com.otidotid.alke.trex.TrexLab.ID -> trex
+            else -> whoop
+        }
+        anchor.copy(
+            backfilling = whoop.backfilling || helio.backfilling || trex.backfilling,
+            lastSyncAt = listOfNotNull(whoop.lastSyncAt, helio.lastSyncAt, trex.lastSyncAt).maxOrNull()
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, ble.state.value)
     /** Low-frequency projection for history consumers that need to refresh after an offload without
@@ -983,14 +987,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (!syncing && lastSync != null) analyzeKick.trySend(Unit)
             }
         }
+        viewModelScope.launch {
+            trexLive.map { it.lastSyncAt to it.backfilling }.distinctUntilChanged().collect { (lastSync, syncing) ->
+                if (!syncing && lastSync != null) analyzeKick.trySend(Unit)
+            }
+        }
         // Keep one live HR sample stream. Clear median history when the provider changes,
         // so a disconnect cannot blend the last WHOOP samples into a new Helio reading.
         viewModelScope.launch {
             var previousProvider: com.otidotid.alke.helio.HelioWearablePolicy.Provider? = null
-            combine(whoopLive, helioLive, _activeWorkout.map { it != null }.distinctUntilChanged(), activeStrapIdFlow) { whoop, helio, workout, activeId ->
+            combine(whoopLive, helioLive, trexLive, _activeWorkout.map { it != null }.distinctUntilChanged(), activeStrapIdFlow) { whoop, helio, trex, workout, activeId ->
                 val useHelio = com.otidotid.alke.helio.HelioLab.enabled &&
-                    (activeId == com.otidotid.alke.helio.HelioLab.ID || activeIsWhoop.value)
-                if (useHelio) com.otidotid.alke.helio.HelioWearablePolicy.selectHr(whoop, helio, workout)
+                    (com.otidotid.alke.helio.HelioWearablePolicy.isAmazfit(activeId) || activeIsWhoop.value)
+                if (useHelio) com.otidotid.alke.helio.HelioWearablePolicy.selectHr(whoop, helio, trex, workout)
                 else whoop.heartRate?.let { com.otidotid.alke.helio.HelioWearablePolicy.SelectedHr(
                     com.otidotid.alke.helio.HelioWearablePolicy.Provider.WHOOP, it) }
             }.collect { selected ->
@@ -2504,6 +2513,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // MARK: - Strap controls (thin pass-throughs to the BLE client)
 
     fun connect(promoteService: Boolean = true) {
+        if (activeStrapId == com.otidotid.alke.trex.TrexLab.ID) { reconnectTrex(); return }
         if (activeStrapId == com.otidotid.alke.helio.HelioLab.ID) {
             reconnectHelio()
             return
@@ -2529,7 +2539,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *  onboarding to defer the foreground notification until the flow completes. */
     fun promoteBackgroundConnectionIfActive() {
         if (!AlkePrefs.backgroundConnection(appContext)) return
-        if (ble.state.value.connected || ble.state.value.bonded || helioLive.value.connected) {
+        if (ble.state.value.connected || ble.state.value.bonded || helioLive.value.connected || trexLive.value.connected) {
             WhoopConnectionService.start(appContext)
         }
     }
@@ -2539,15 +2549,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (AlkePrefs.backgroundConnection(appContext)) WhoopConnectionService.start(appContext)
     }
     fun disconnectHelio() { alkeApp.sourceCoordinator.disconnectHelio() }
+    fun reconnectTrex() {
+        alkeApp.sourceCoordinator.reconnectTrex()
+        if (AlkePrefs.backgroundConnection(appContext)) WhoopConnectionService.start(appContext)
+    }
+    fun disconnectTrex() { alkeApp.sourceCoordinator.disconnectTrex() }
 
     fun disconnect() {
+        if (activeStrapId == com.otidotid.alke.trex.TrexLab.ID) { disconnectTrex(); return }
         if (activeStrapId == com.otidotid.alke.helio.HelioLab.ID) {
             disconnectHelio(); return
         }
         // User asked to disconnect: drop the foreground promotion first, then the link itself.
-        if (!helioLive.value.connected) WhoopConnectionService.stop(appContext)
+        if (!helioLive.value.connected && !trexLive.value.connected) WhoopConnectionService.stop(appContext)
         ble.disconnect()
-        if (!helioLive.value.connected) {
+        if (!helioLive.value.connected && !trexLive.value.connected) {
             hrWindow.clear()
             _bpm.value = null
         }
@@ -2799,7 +2815,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * protocol, so the UI shows an indeterminate indicator + live.syncChunksThisSession, never a percent. */
     fun syncNow() {
         alkeApp.sourceCoordinator.syncHelioNow()
-        if (activeStrapId != com.otidotid.alke.helio.HelioLab.ID) ble.syncNow()
+        alkeApp.sourceCoordinator.syncTrexNow()
+        if (!com.otidotid.alke.helio.HelioWearablePolicy.isAmazfit(activeStrapId)) ble.syncNow()
     }
 
     /** Force an immediate Fitness Age recompute from stored history , the not-ready card's refresh button.
@@ -3431,6 +3448,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // ViewModel and is reused by the next Activity.)
         if (!AlkePrefs.backgroundConnection(appContext)) {
             alkeApp.sourceCoordinator.disconnectHelio()
+            alkeApp.sourceCoordinator.disconnectTrex()
             ble.disconnect()
         }
         // Release the HR-broadcast radio when this ViewModel goes away — the broadcast is a foreground

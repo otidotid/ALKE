@@ -190,12 +190,15 @@ class SourceCoordinator(
     }
     fun syncTrexNow(): Boolean = if (trexPausedByUser) false else
         (secondaryTrex ?: activeSource as? com.otidotid.alke.trex.TrexNativeSource)?.let { it.syncNow(); true } ?: false
-    fun reconnectTrex(): Boolean {
+    fun reconnectTrex(force: Boolean = true): Boolean {
         trexPausedByUser = false
-        scope.launch { refreshHelioRegistration() }
-        val source = secondaryTrex ?: activeSource as? com.otidotid.alke.trex.TrexNativeSource
-        source?.reconnect(force = true)
-        return source != null
+        val previous = secondaryTrex ?: activeSource as? com.otidotid.alke.trex.TrexNativeSource
+        scope.launch {
+            refreshHelioRegistration()
+            val current = secondaryTrex ?: activeSource as? com.otidotid.alke.trex.TrexNativeSource
+            if (force && current != null && current === previous) current.reconnect(force = true)
+        }
+        return previous != null
     }
     fun disconnectTrex() {
         trexPausedByUser = true

@@ -240,14 +240,14 @@ private fun AlkeHeader(
         Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
             if (showWhoop) {
                 AlkeWearableBattery("WHOOP", whoop.connected, whoop.batteryPct,
-                    A.cyan, helioShape = false, charging = whoop.charging == true)
+                    A.cyan, helioShape = false, charging = whoop.charging == true, offBody = whoop.wearDetected == false || whoop.autoWearPowerSaving)
             }
             if (showHelio) {
                 AlkeWearableBattery("Helio", helio.connected, helio.batteryPct,
-                    A.gold, helioShape = true)
+                    A.gold, helioShape = true, offBody = helio.wearDetected == false)
             }
             if (showTrex) {
-                AlkeWearableBattery("T-Rex", trex.connected, trex.batteryPct, A.white, helioShape = false, watchShape = true)
+                AlkeWearableBattery("T-Rex", trex.connected, trex.batteryPct, A.white, helioShape = false, watchShape = true, offBody = trex.wearDetected == false)
             }
             if (!showWhoop && !showHelio && !showTrex && live.connected && !activeIsWhoop &&
                 !com.otidotid.alke.helio.HelioWearablePolicy.isAmazfit(activeId)) {
@@ -350,14 +350,15 @@ private fun AlkeHeader(
 @Composable
 private fun AlkeWearableBattery(
     name: String, connected: Boolean, reportedPct: Double?, accent: Color,
-    helioShape: Boolean, charging: Boolean = false, watchShape: Boolean = false,
+    helioShape: Boolean, charging: Boolean = false, watchShape: Boolean = false, offBody: Boolean = false,
 ) {
     if (!connected) return
     val pct = reportedPct?.takeIf { it.isFinite() && it in 0.0..100.0 }?.roundToInt()
-    val tint = accent
+    val tint = if (offBody) A.muted.copy(alpha = 0.75f) else accent
     Column(
         modifier = Modifier.width(37.dp).semantics {
             stateDescription = when {
+                offBody -> "$name off body, battery ${pct?.let { "$it percent" } ?: "unavailable"}"
                 pct == null -> "$name battery unavailable"
                 charging -> "$name battery $pct percent, charging"
                 else -> "$name battery $pct percent"

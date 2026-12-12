@@ -98,6 +98,36 @@ class WearAwareStepsFusionTest {
         assertEquals(12L,WearAwareStepsFusion.resolve(listOf(legacy),1,2).total)
     }
 
+    @Test fun partialHelioCannotReplaceLegacyWholeDayEstimate() {
+        val p = WearAwareStepsSelection
+        val partial = p.Candidate(924,120,700,120,0)
+        val estimate = p.Reading(11000,"my-whoop-alke",true)
+        val selected = p.choose(partial,null,null,estimate,null)
+        assertEquals(11000,selected?.value)
+        assertFalse(selected!!.wearVerified)
+        assertTrue(selected.estimated)
+        assertEquals("On-device · legacy estimate",selected.source)
+    }
+
+    @Test fun completeFusionWinsWithoutAddingLegacyTotal() {
+        val p = WearAwareStepsSelection
+        val fused = p.Candidate(11000,700,700,300,400)
+        val estimate = p.Reading(10000,"my-whoop-alke",true)
+        val selected = p.choose(fused,null,null,estimate,null)
+        assertEquals(11000,selected?.value)
+        assertTrue(selected!!.wearVerified)
+        assertFalse(selected.partial)
+        assertTrue(selected.estimated)
+    }
+
+    @Test fun partialCandidateIsLabelledWhenNoFallbackExists() {
+        val p = WearAwareStepsSelection
+        val selected = p.choose(p.Candidate(924,120,700,120,0),null,null,null,null)
+        assertEquals(924,selected?.value)
+        assertTrue(selected!!.partial)
+        assertNull(p.choose(p.Candidate(924,800,700,120,0),null,null,null,null))
+    }
+
     @Test fun onlyRequestedMinutesAreIncludedAndEstimatesRoundOnce() {
         val r = WearAwareStepsFusion.resolve(listOf(h(-1,100.0),w(0,0.6),w(1,0.6),h(2,100.0)),0,2)
         assertEquals(1L,r.total)

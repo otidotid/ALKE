@@ -201,6 +201,7 @@ private fun AlkeHeader(
     val live by vm.live.collectAsStateWithLifecycle()
     val whoop by vm.whoopLive.collectAsStateWithLifecycle()
     val helio by vm.helioLive.collectAsStateWithLifecycle()
+    val trex by vm.trexLive.collectAsStateWithLifecycle()
     val activeId by vm.activeStrapIdFlow.collectAsStateWithLifecycle()
     val activeIsWhoop by vm.activeIsWhoop.collectAsStateWithLifecycle()
     val activeIsOura by vm.activeIsOura.collectAsStateWithLifecycle()
@@ -210,8 +211,9 @@ private fun AlkeHeader(
     // wearable occupies no space; reconnect restores its own icon automatically.
     val showHelio = com.otidotid.alke.helio.HelioLab.enabled && helio.connected
     val showWhoop = activeIsWhoop && whoop.connected
-    val syncing = whoop.backfilling || whoop.analyzingHistory || helio.backfilling || live.analyzingHistory
-    val hasSyncError = !syncing && (!live.lastSyncError.isNullOrBlank() || !helio.lastSyncError.isNullOrBlank())
+    val showTrex = com.otidotid.alke.trex.TrexLab.enabled && trex.connected
+    val syncing = whoop.backfilling || whoop.analyzingHistory || helio.backfilling || trex.backfilling || live.analyzingHistory
+    val hasSyncError = !syncing && (!live.lastSyncError.isNullOrBlank() || !helio.lastSyncError.isNullOrBlank() || !trex.lastSyncError.isNullOrBlank())
     var showSyncHub by remember { mutableStateOf(false) }
     // Header belongs to the parent Scaffold (outside NavHost): live sync motion never
     // restarts when switching modules. Never pause an active sync merely for navigation.
@@ -234,8 +236,8 @@ private fun AlkeHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Compact paired-device indicators. No background plates, no battery shortcuts.
-        // Cyan = WHOOP; warm gold = Helio. The existing logo remains the sync hub.
-        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Cyan = WHOOP; warm gold = Helio; neutral silver = T-Rex. Logo remains the sync hub.
+        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
             if (showWhoop) {
                 AlkeWearableBattery("WHOOP", whoop.connected, whoop.batteryPct,
                     A.cyan, helioShape = false, charging = whoop.charging == true)
@@ -244,8 +246,11 @@ private fun AlkeHeader(
                 AlkeWearableBattery("Helio", helio.connected, helio.batteryPct,
                     A.gold, helioShape = true)
             }
-            if (!showWhoop && !showHelio && live.connected && !activeIsWhoop &&
-                activeId != com.otidotid.alke.helio.HelioLab.ID) {
+            if (showTrex) {
+                AlkeWearableBattery("T-Rex", trex.connected, trex.batteryPct, A.white, helioShape = false, watchShape = true)
+            }
+            if (!showWhoop && !showHelio && !showTrex && live.connected && !activeIsWhoop &&
+                !com.otidotid.alke.helio.HelioWearablePolicy.isAmazfit(activeId)) {
                 AlkeWearableBattery(activeName ?: "Wearable", live.connected,
                     if (activeIsOura) ringBattery?.toDouble() else live.batteryPct,
                     A.muted, helioShape = activeIsOura)
@@ -311,7 +316,7 @@ private fun AlkeHeader(
                         live.analyzingHistory -> "Updating your health metrics"
                         live.backfilling -> "Syncing wearable history"
                         hasSyncError -> "Sync needs attention"
-                        live.connected -> "Wearable connected"
+                        live.connected || showHelio || showTrex || showWhoop -> "Wearable connected"
                         else -> "Wearable disconnected"
                     },
                     color = if (hasSyncError) A.gold else A.cyan,
@@ -326,7 +331,7 @@ private fun AlkeHeader(
                 if (!activeName.isNullOrBlank()) {
                     Text(activeName.orEmpty(), color = A.muted, fontSize = 12.sp)
                 }
-                if (live.connected && live.historyReady && !syncing) {
+                if ((whoop.connected && whoop.historyReady || helio.connected && helio.historyReady || trex.connected && trex.historyReady) && !syncing) {
                     TextButton(onClick = { vm.syncNow(); showSyncHub = false }) {
                         Text("Sync now", color = A.cyan)
                     }
@@ -345,13 +350,13 @@ private fun AlkeHeader(
 @Composable
 private fun AlkeWearableBattery(
     name: String, connected: Boolean, reportedPct: Double?, accent: Color,
-    helioShape: Boolean, charging: Boolean = false,
+    helioShape: Boolean, charging: Boolean = false, watchShape: Boolean = false,
 ) {
     if (!connected) return
     val pct = reportedPct?.takeIf { it.isFinite() && it in 0.0..100.0 }?.roundToInt()
     val tint = accent
     Column(
-        modifier = Modifier.width(43.dp).semantics {
+        modifier = Modifier.width(37.dp).semantics {
             stateDescription = when {
                 pct == null -> "$name battery unavailable"
                 charging -> "$name battery $pct percent, charging"
@@ -364,11 +369,11 @@ private fun AlkeWearableBattery(
         Canvas(Modifier.size(width = 23.dp, height = 25.dp)) {
             val w = size.width
             val h = size.height
-            val bodyWidth = w * if (helioShape) 0.65f else 0.48f
-            val bodyHeight = h * if (helioShape) 0.67f else 0.76f
+            val bodyWidth = w * if (watchShape) 0.88f else if (helioShape) 0.65f else 0.48f
+            val bodyHeight = h * if (watchShape) 0.76f else if (helioShape) 0.67f else 0.76f
             val left = (w - bodyWidth) / 2f
             val top = (h - bodyHeight) / 2f
-            val radius = androidx.compose.ui.geometry.CornerRadius(w * if (helioShape) 0.24f else 0.12f)
+            val radius = androidx.compose.ui.geometry.CornerRadius(w * if (watchShape) 0.38f else if (helioShape) 0.24f else 0.12f)
             val strapWidth = bodyWidth * 0.62f
             val strapRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.07f)
             val strapLeft = (w - strapWidth) / 2f

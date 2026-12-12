@@ -1805,6 +1805,12 @@ class WhoopRepository(
     suspend fun events(deviceId: String, from: Long, to: Long, limit: Int = DEFAULT_LIMIT) =
         dao.events(deviceId, from, to, limit)
 
+    internal suspend fun stepEvidenceEvents(deviceId: String, kind: String, from: Long, to: Long, limit: Int) =
+        dao.eventsByKind(deviceId, kind, from, to, limit)
+
+    internal suspend fun stepWearEvents(deviceId: String, from: Long, to: Long, limit: Int) =
+        dao.stepWearEvents(deviceId, from, to, limit)
+
     /** Standard-BLE contact readings only; legacy HR rows have no companion event and stay absent. */
     suspend fun standardHrContacts(
         deviceId: String,

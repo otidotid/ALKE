@@ -32,6 +32,24 @@ internal class TrexRfcommLink(private val device: BluetoothDevice) : StrapLink, 
         private set
     private val control = MutableSharedFlow<ByteArray>(extraBufferCapacity = 64)
     private val data = MutableSharedFlow<ByteArray>(extraBufferCapacity = 64)
+    private val historyControl = MutableSharedFlow<ByteArray>(extraBufferCapacity = 64)
+    private val historyData = MutableSharedFlow<ByteArray>(extraBufferCapacity = 128)
+    private val historyControlUuid = UUID.fromString("00000004-0000-3512-2118-0009af100700")
+    private val historyDataUuid = UUID.fromString("00000005-0000-3512-2118-0009af100700")
+    val historyControlNotifications: Flow<ByteArray> = historyControl
+    val historyDataNotifications: Flow<ByteArray> = historyData
+    fun hasHistoryControl() = historyControlUuid in channels.values
+    fun hasHistoryData() = historyDataUuid in channels.values
+    suspend fun writeHistoryControl(bytes: ByteArray) = write(historyControlUuid, bytes)
+    @Volatile var endReason = "Session ended"
+        private set
+    @Volatile var lastTraffic = 0L
+        private set
+    val active: Boolean get() = !ended.isCompleted
+    suspend fun keepAlive() {
+        if (session >= 0 && active) send(9, byteArrayOf(session.toByte(),0,0,0))
+    }
+
     override val controlNotifications: Flow<ByteArray> = control
     override val dataNotifications: Flow<ByteArray> = data
     val ended = CompletableDeferred<Unit>()
@@ -75,9 +93,17 @@ internal class TrexRfcommLink(private val device: BluetoothDevice) : StrapLink, 
         reader = scope.launch(Dispatchers.IO) {
             try {
                 val input = BufferedInputStream(socket.inputStream)
-                while (isActive) frames.send(TrexRfcommCodec.read(input))
+                while (isActive) {
+                    val frame = TrexRfcommCodec.read(input)
+                    lastTraffic = android.os.SystemClock.elapsedRealtime()
+                    frames.send(frame)
+                }
             } catch (e: Exception) {
-                if (isActive) frames.close(e)
+                if (isActive) {
+                    endReason = "Socket read: " + TrexDiagnostics.socketError(e)
+                    TrexDiagnostics.add(endReason)
+                    frames.close(e)
+                }
             } finally {
                 frames.close()
                 ended.complete(Unit)
@@ -88,6 +114,7 @@ internal class TrexRfcommLink(private val device: BluetoothDevice) : StrapLink, 
         channels = TrexRfcommCodec.channels(directory.payload)
         require(StrapUuids.CHANNEL_CONTROL in channels.values && StrapUuids.CHANNEL_DATA in channels.values) { "Zepp channel pair missing" }
         status("RFCOMM · ${channels.size} channels discovered")
+        TrexDiagnostics.add("Logical history control=${hasHistoryControl()}, history data=${hasHistoryData()}")
         val nonce = ByteArray(4).also { SecureRandom().nextBytes(it) }
         send(3, nonce)
         val response = TrexRfcommCodec.session(await(4).payload, nonce)
@@ -100,7 +127,11 @@ internal class TrexRfcommLink(private val device: BluetoothDevice) : StrapLink, 
                 for (frame in frames) {
                     val p = frame.payload
                     when (frame.command) {
-                        5 -> if (p.isNotEmpty() && TrexRfcommCodec.u8(p[0]) == session) break
+                        5 -> if (p.isNotEmpty() && TrexRfcommCodec.u8(p[0]) == session) {
+                            endReason = "Watch ended RFCOMM session"
+                            TrexDiagnostics.add(endReason)
+                            break
+                        }
                         7 -> {
                             if (p.size < 4 || TrexRfcommCodec.u8(p[0]) != session) continue
                             val uuid = channels[TrexRfcommCodec.u16(p,1)] ?: continue
@@ -109,6 +140,8 @@ internal class TrexRfcommLink(private val device: BluetoothDevice) : StrapLink, 
                             when (uuid) {
                                 StrapUuids.CHANNEL_CONTROL -> control.emit(body)
                                 StrapUuids.CHANNEL_DATA -> data.emit(body)
+                                historyControlUuid -> historyControl.emit(body)
+                                historyDataUuid -> historyData.emit(body)
                             }
                         }
                         9 -> if (p.isNotEmpty() && TrexRfcommCodec.u8(p[0]) == session)
@@ -117,6 +150,8 @@ internal class TrexRfcommLink(private val device: BluetoothDevice) : StrapLink, 
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
+                endReason = "Frame router: " + e.javaClass.simpleName
+                TrexDiagnostics.add(endReason)
             } finally { ended.complete(Unit) }
         }
     }

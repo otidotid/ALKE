@@ -3230,7 +3230,11 @@ internal suspend fun buildSeriesVitalDetail(vm: AppViewModel, key: String): Vita
             title = uiString(R.string.l10n_health_screen_steps_cdde4f20),
             unit = uiString(R.string.steps_unit),
             color = Palette.metricCyan,
-            readings = mergeStepsReadings(real, imported, est),
+            readings = if (com.otidotid.alke.helio.HelioLab.enabled &&
+                vm.pairedDevices().any { it.id == com.otidotid.alke.helio.HelioLab.ID })
+                vm.repo.resolvedDailySteps(vm.activeStrapId,"0000-00-00","9999-99-99")
+                    .map { (day,reading) -> VitalReading(day,reading.value.toDouble(),reading.source) }
+                else mergeStepsReadings(real, imported, est),
             format = { java.text.NumberFormat.getIntegerInstance().format(it.roundToInt()) },
         )
     }

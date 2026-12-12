@@ -1,0 +1,154 @@
+name: ALKE Personal v698 Helio stable rollback validation
+on:
+  push:
+    branches: [alke/v698-helio-stable-rollback]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: alke-v698-helio-stable-rollback
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: sayed0am/unstrap
+          ref: 0d323c9bfb74f5374e49f90013888fb0e57fdc57
+          path: helio-upstream
+          persist-credentials: false
+      - name: Prepare pinned protocol sources and licenses
+        run: python3 android/tools/prepare_helio_native.py helio-upstream
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Prepare protocol regression fixtures
+        run: |
+          set -euo pipefail
+          root=helio-upstream/protocol/src/test
+          dst=android/app/src/test/java
+          for f in org/openstrap/protocol/auth/AuthHandshakeTest.kt org/openstrap/protocol/history/GdspClientTest.kt org/openstrap/protocol/history/RecordParsersTest.kt org/openstrap/protocol/services/ServicesTest.kt; do
+            mkdir -p "$dst/$(dirname "$f")"
+            cp "$root/kotlin/$f" "$dst/$f"
+          done
+          mkdir -p "$dst/org/openstrap/app/zepp"
+          cp helio-upstream/app/src/test/kotlin/org/openstrap/app/zepp/ZeppCloudTest.kt "$dst/org/openstrap/app/zepp/"
+          # Kotlin 1.9 cannot smart-cast a nullable property declared in the main module.
+          # Preserve both upstream assertions, including the explicit non-null requirement.
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("android/app/src/test/java/org/openstrap/protocol/history/RecordParsersTest.kt")
+          s=p.read_text()
+          old="assertEquals(4, s.v2.extend.size)"
+          assert s.count(old)==1
+          p.write_text(s.replace(old,"assertEquals(4, requireNotNull(s.v2).extend.size)"))
+          PY
+          mkdir -p android/app/src/test/resources/workout
+          cp "$root/resources/workout/"*.bin android/app/src/test/resources/workout/
+      - name: Cache pinned Robolectric Android 5 and 14 runtimes
+        uses: actions/cache@v4
+        with:
+          path: .ci-robolectric
+          key: robolectric-runtime-21-34-i6-v2
+      - name: Prepare verified Robolectric runtime before regression gate
+        env:
+          ALKE_ROBOLECTRIC_DIR: ${{ github.workspace }}/.ci-robolectric
+        run: |
+          set -euo pipefail
+          for version in 14-robolectric-10818077-i6 5.0.2_r3-robolectric-r0-i6; do
+            jar=android-all-instrumented-$version.jar
+            artifact=org/robolectric/android-all-instrumented/$version/$jar
+            dir="$ALKE_ROBOLECTRIC_DIR"
+            mkdir -p "$dir"
+            verified() {
+              test -s "$dir/$jar" && test -s "$dir/$jar.sha1" &&
+                (cd "$dir" && sha1sum --check --status "$jar.sha1") &&
+                unzip -tq "$dir/$jar" >/dev/null
+            }
+            if ! verified; then
+              rm -f "$dir/$jar" "$dir/$jar.sha1"
+              for mirror in https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2; do
+                echo "Fetching pinned Robolectric SDK from $mirror"
+                rm -f "$dir/$jar.part" "$dir/checksum.part"
+                if curl --fail --silent --show-error --location --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 300 "$mirror/$artifact.sha1" -o "$dir/checksum.part" &&
+                   curl --fail --silent --show-error --location --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 300 "$mirror/$artifact" -o "$dir/$jar.part"; then
+                  digest=$(awk 'NR==1 { print $1 }' "$dir/checksum.part")
+                  if [[ "$digest" =~ ^[[:xdigit:]]{40}$ ]]; then
+                    mv "$dir/$jar.part" "$dir/$jar"
+                    printf '%s  %s\n' "$digest" "$jar" > "$dir/$jar.sha1"
+                    if verified; then break; fi
+                  fi
+                  rm -f "$dir/$jar" "$dir/$jar.sha1"
+                fi
+              done
+            fi
+            rm -f "$dir/"*.part
+            verified
+            echo "Verified pinned Robolectric runtime: $version"
+          done
+      - name: Run Helio protocol, database and ALKE regression gate
+        working-directory: android
+        env:
+          ALKE_ROBOLECTRIC_DIR: ${{ github.workspace }}/.ci-robolectric
+        run: |
+          chmod +x gradlew
+          ./gradlew -PstagingRelease --no-daemon :app:testPersonalDebugUnitTest \
+            --tests 'org.openstrap.app.zepp.ZeppCloudTest' \
+            --tests 'org.openstrap.protocol.auth.AuthHandshakeTest' \
+            --tests 'org.openstrap.protocol.history.GdspClientTest' \
+            --tests 'org.openstrap.protocol.history.RecordParsersTest' \
+            --tests 'org.openstrap.protocol.services.*Test' \
+            --tests 'com.otidotid.alke.helio.HelioNativeIntegrationTest' \
+            --tests 'com.otidotid.alke.helio.HelioWearablePolicyTest' \
+            --tests 'com.otidotid.alke.ble.StandardHeartRateTest' \
+            --tests 'com.otidotid.alke.ble.WhoopAutoWearPowerTest' \
+            --tests 'com.otidotid.alke.analytics.AnalyticsEngineProvidedSleepTest' \
+            --tests 'com.otidotid.alke.analytics.WearableScoringInputTest' \
+            --tests 'com.otidotid.alke.ai.CloudActivityContractTest' \
+            --tests 'com.otidotid.alke.ai.CloudSleepContractTest' \
+            --tests 'com.otidotid.alke.ai.CloudSleepEvidenceTest' \
+            --tests 'com.otidotid.alke.data.SleepSessionUpsertPolicyTest' \
+            --tests 'com.otidotid.alke.data.WhoopRepositoryTransactionTest'
+      - name: Upload test evidence even if regression gate fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ALKE-v698-regression-evidence
+          path: |
+            android/app/build/test-results/testPersonalDebugUnitTest/
+            android/app/build/reports/tests/testPersonalDebugUnitTest/
+          if-no-files-found: warn
+      - name: Assemble Personal integration candidate
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew -PstagingRelease --no-daemon :app:assemblePersonalDebug
+      - name: Validate unchanged Personal package
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/personal/debug/app-personal-debug.apk
+          bt="$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)"
+          mkdir -p helio-native-output
+          "$bt/aapt" dump badging "$apk" > helio-native-output/badging.txt
+          grep -F "name='com.otidotid.alke.personal.debug'" helio-native-output/badging.txt
+          grep -F "versionCode='698'" helio-native-output/badging.txt
+          ! grep -F "application-label:'ALKE - HELIO'" helio-native-output/badging.txt
+          unzip -t "$apk" >/dev/null
+          ! unzip -Z1 "$apk" | grep -Eq '(\.p12$|\.jks$|\.keystore$|\.noopbak$|\.alkebak$)'
+          unzip -Z1 "$apk" | grep -F 'assets/helio-protocol-license/SOURCE.txt'
+          "$bt/apksigner" verify --print-certs "$apk"
+          cp "$apk" helio-native-output/ALKE-v698-integration-candidate-staging.apk
+          cp "$bt/lib/apksigner.jar" helio-native-output/
+          (cd helio-native-output && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ALKE-v698-integration-candidate
+          path: helio-native-output/
+          if-no-files-found: error

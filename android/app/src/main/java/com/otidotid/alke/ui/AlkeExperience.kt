@@ -734,22 +734,34 @@ private fun readinessText(score: Double?): String = when {
  */
 @Composable
 private fun AlkeHeartRatePreview(vm: AppViewModel, onOpen: () -> Unit) {
-    val live by vm.live.collectAsStateWithLifecycle()
-    val activeId = vm.activeStrapId
+    val whoop by vm.whoopLive.collectAsStateWithLifecycle()
+    val helio by vm.helioLive.collectAsStateWithLifecycle()
+    val activeIdState by vm.activeStrapIdFlow.collectAsStateWithLifecycle()
+    val activeIsWhoop by vm.activeIsWhoop.collectAsStateWithLifecycle()
+    val activeId = activeIdState ?: vm.activeStrapId
+    val helioId = com.otidotid.alke.helio.HelioLab.ID
+    val allowHelio = com.otidotid.alke.helio.HelioLab.enabled &&
+        (activeId == helioId || activeIsWhoop)
     val stored by produceState<HrSample?>(initialValue = null, key1 = activeId) {
+        value = null
         while (true) {
-            value = runCatching {
-                listOfNotNull(
-                    vm.repo.latestHr(activeId),
-                    if (activeId != "my-whoop") vm.repo.latestHr("my-whoop") else null,
-                ).maxByOrNull { it.ts }
-            }.getOrNull()
+            value = try {
+                vm.repo.latestValidTodayHr(activeId, System.currentTimeMillis() / 1000L)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                value
+            }
             delay(15_000L)
         }
     }
-    // "Live" is truthful only when the device is really connected.
-    val currentBpm = if (live.connected) live.heartRate?.takeIf { it in 35..220 } else null
-    val shownBpm = currentBpm ?: stored?.bpm?.takeIf { it in 35..220 }
+    // A connected off-wrist WHOOP must not mask a valid Helio stream.
+    val currentBpm = if (allowHelio && activeId == helioId)
+        TodayHrReadout.liveBpm(helio, whoop.takeIf { activeIsWhoop },
+            alternateOffWrist = whoop.autoWearPowerSaving)
+    else TodayHrReadout.liveBpm(whoop, helio.takeIf { allowHelio },
+        primaryOffWrist = whoop.autoWearPowerSaving)
+    val shownBpm = currentBpm ?: stored?.bpm
     val label = when {
         currentBpm != null -> "LIVE · WEARABLE CONNECTED"
         stored != null -> "LAST RECORDED · " +

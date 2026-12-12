@@ -5,69 +5,77 @@ import com.otidotid.alke.analytics.WearAwareStepsFusion.Provider
 import com.otidotid.alke.analytics.WearAwareStepsFusion.Sample
 import com.otidotid.alke.analytics.WearAwareStepsFusion.Wear
 
-/** Converts stored timestamped evidence to source-specific minute increments.
- * Keep WHOOP's calibrated motion model; never apportion an already aggregated day.
- */
+/** Timestamped wear evidence -> source-specific increments. No daily-total prorating. */
 internal object WearAwareStepsInputs {
     data class WearEvent(val ts: Long, val wear: Wear)
-    // Sparse WHOOP motion is normally around one record per minute.
-    // A gap larger than this is missing coverage, not a movement increment.
+    // WHOOP 4 motion is sparse (approximately minute granularity). Beyond two minutes
+    // there is no reliable local attribution; leave the interval uncovered.
     private const val MAX_MOTION_GAP_SECONDS = 120L
 
     fun whoop(
         gravity: List<GravitySample>,
         wearEvents: List<WearEvent>,
         calibration: StepsEstimateEngine.Calibration?,
+        fromMinute: Long,
+        endExclusiveMinute: Long,
+        helioSelectedMinutes: Set<Long> = emptySet(),
     ): List<Sample> {
+        require(endExclusiveMinute >= fromMinute && endExclusiveMinute - fromMinute <= 1500)
+        if (wearEvents.isEmpty()) return emptyList()
         val coefficient = calibration?.coefficient?.takeIf { it.isFinite() && it > 0.0 }
         val events = wearEvents.groupBy { it.ts }.map { (ts, rows) ->
             WearEvent(ts, rows.map { it.wear }.distinct().singleOrNull() ?: Wear.UNKNOWN)
         }.sortedBy { it.ts }
-        val sorted = gravity.sortedBy { it.ts }.distinctBy { it.ts }
-        if (events.isEmpty()) return emptyList()
         var index = 0
         var state = Wear.UNKNOWN
-        var generation = 0
-        var previous: GravitySample? = null
-        var previousGeneration = -1
-        val motion = linkedMapOf<Long, Double>()
-        val minuteWear = linkedMapOf<Long, MutableSet<Wear>>()
-        for (sample in sorted) {
-            while (index < events.size && events[index].ts <= sample.ts) {
+        val minuteWear = linkedMapOf<Long, Wear>()
+        for (minute in fromMinute until endExclusiveMinute) {
+            val start = minute * 60L
+            while (index < events.size && events[index].ts <= start) state = events[index++].wear
+            var stable = state
+            while (index < events.size && events[index].ts < start + 60L) {
                 val next = events[index++].wear
-                if (next != state) { state = next; generation++ }
+                if (next != state) stable = Wear.UNKNOWN
+                state = next
             }
-            val minute = Math.floorDiv(sample.ts, 60L)
-            minuteWear.getOrPut(minute) { linkedSetOf() }.add(state)
-            val prev = previous
-            if (state == Wear.WORN && previousGeneration == generation && prev != null &&
-                sample.ts - prev.ts in 1L..MAX_MOTION_GAP_SECONDS &&
-                prev.deviceId == sample.deviceId) {
-                val delta = StepsEstimateEngine.dayMotionIntensity(listOf(prev, sample))
-                if (delta.isFinite() && delta >= 0.0) motion[minute] = (motion[minute] ?: 0.0) + delta
+            minuteWear[minute] = stable
+        }
+        val sorted = gravity.filter { Math.floorDiv(it.ts, 60L) in fromMinute until endExclusiveMinute }
+            .sortedBy { it.ts }.distinctBy { it.ts }
+        val motion = linkedMapOf<Long, Double>()
+        val blocked = hashSetOf<Long>()
+        for ((prev, sample) in sorted.zipWithNext()) {
+            val first = Math.floorDiv(prev.ts, 60L)
+            val last = Math.floorDiv(sample.ts, 60L)
+            if (last in helioSelectedMinutes || minuteWear[last] != Wear.WORN) continue
+            val eligible = sample.ts - prev.ts in 1L..MAX_MOTION_GAP_SECONDS &&
+                prev.deviceId == sample.deviceId &&
+                (first..last).all { minuteWear[it] == Wear.WORN && it !in helioSelectedMinutes }
+            if (!eligible) {
+                // A delta spanning a device/wear boundary cannot be attributed to WHOOP
+                // without potentially recounting Helio steps. Leave it unknown.
+                blocked += last
+                continue
             }
-            previous = sample
-            previousGeneration = generation
+            val delta = StepsEstimateEngine.dayMotionIntensity(listOf(prev, sample))
+            if (delta.isFinite() && delta >= 0.0) motion[last] = (motion[last] ?: 0.0) + delta
+            else blocked += last
         }
-        // An off-body transition inside the minute invalidates attribution for that minute.
-        for (event in events) {
-            minuteWear[Math.floorDiv(event.ts, 60L)]?.add(event.wear)
-        }
+        blocked.forEach { motion.remove(it) }
         val raw = motion.values.sum()
         val total = if (coefficient != null && raw >= StepsEstimateEngine.MIN_MOTION_FOR_FIT)
             raw * coefficient else null
         val scale = if (total != null && total > StepsEstimateEngine.MAX_DAILY_STEPS)
             StepsEstimateEngine.MAX_DAILY_STEPS.toDouble() / total else 1.0
-        return minuteWear.map { (minute, states) ->
-            val wear = states.singleOrNull() ?: Wear.UNKNOWN
+        return minuteWear.map { (minute, wear) ->
             val count = if (wear == Wear.WORN && total != null && coefficient != null)
                 motion[minute]?.times(coefficient)?.times(scale) else null
             Sample(minute, Provider.WHOOP, wear, count)
         }
     }
 
-    /** Legacy minute_steps were persisted only when ActivitySample.isWorn was true.
-     * A newer explicit off-body record overrides that old implicit evidence.
+    /** Legacy minute_steps were stored only if the actual ActivitySample.isWorn was true.
+     * Explicit off-body overrides legacy implicit worn evidence at that timestamp.
      */
     fun helio(ts: Long, steps: Double?, observedWear: Wear?): Sample =
         Sample(Math.floorDiv(ts, 60L), Provider.HELIO,

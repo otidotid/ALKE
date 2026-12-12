@@ -1,0 +1,65 @@
+package com.otidotid.alke.analytics
+
+import com.otidotid.alke.analytics.WearAwareStepsFusion.Provider
+import com.otidotid.alke.analytics.WearAwareStepsFusion.Sample
+import com.otidotid.alke.analytics.WearAwareStepsFusion.Wear
+import org.junit.Assert.*
+import org.junit.Test
+
+class WearAwareStepsFusionTest {
+    private fun h(t: Long, n: Double?, wear: Wear = Wear.WORN) = Sample(t, Provider.HELIO, wear, n)
+    private fun w(t: Long, n: Double?, wear: Wear = Wear.WORN) = Sample(t, Provider.WHOOP, wear, n)
+
+    @Test fun rotationAddsDisjointMinutesNotOverlappingDevices() {
+        val rows = listOf(
+            h(0, 80.0), w(0, 200.0, Wear.OFF_BODY),
+            h(1, 100.0, Wear.OFF_BODY), w(1, 70.0),
+            h(2, 90.0), w(2, 120.0),
+            w(3, 50.0), h(3, 90.0, Wear.OFF_BODY)
+        )
+        val r = WearAwareStepsFusion.resolve(rows, 0, 4)
+        assertEquals(290L, r.total)
+        assertEquals(4, r.coveredMinutes)
+        assertEquals(listOf(Provider.HELIO,Provider.WHOOP,Provider.HELIO,Provider.WHOOP),r.minutes.map { it.selected })
+    }
+
+    @Test fun allOrderedPairsOfWearConditionsAreSupported() {
+        for (a in 1..3) for (b in 1..3) {
+            fun rows(t: Long, state: Int) = listOf(
+                h(t, 10.0, if (state == 2) Wear.OFF_BODY else Wear.WORN),
+                w(t, 20.0, if (state == 1) Wear.OFF_BODY else Wear.WORN)
+            )
+            val r = WearAwareStepsFusion.resolve(rows(0,a)+rows(1,b),0,2)
+            assertEquals((if(a==2)20L else 10L)+(if(b==2)20L else 10L),r.total)
+        }
+    }
+
+    @Test fun repeatedBothWornSamplesNeverDoubleCount() {
+        val rows = listOf(h(0,30.0),w(0,50.0),h(1,40.0),w(1,60.0))
+        assertEquals(70L,WearAwareStepsFusion.resolve(rows+rows,0,2).total)
+    }
+
+    @Test fun validMeasuredZeroWinsButMissingHelioFallsBack() {
+        val r = WearAwareStepsFusion.resolve(listOf(h(0,0.0),w(0,50.0),h(1,null),w(1,25.0)),0,2)
+        assertEquals(25L,r.total)
+        assertEquals(listOf(Provider.HELIO,Provider.WHOOP),r.minutes.map { it.selected })
+    }
+
+    @Test fun unknownAndOffBodyAreNotProofOfWearOrZeroSteps() {
+        val r = WearAwareStepsFusion.resolve(listOf(h(0,10.0,Wear.UNKNOWN),w(0,20.0,Wear.OFF_BODY)),0,2)
+        assertNull(r.total)
+        assertEquals(2,r.unresolvedMinutes)
+    }
+
+    @Test fun conflictingSameMinuteRecordsCannotInflateCount() {
+        val r = WearAwareStepsFusion.resolve(listOf(h(0,30.0),h(0,40.0),w(0,25.0),h(1,30.0),h(1,30.0,Wear.OFF_BODY)),0,2)
+        assertEquals(25L,r.total)
+        assertEquals(1,r.unresolvedMinutes)
+    }
+
+    @Test fun onlyRequestedMinutesAreIncludedAndEstimatesRoundOnce() {
+        val r = WearAwareStepsFusion.resolve(listOf(h(-1,100.0),w(0,0.6),w(1,0.6),h(2,100.0)),0,2)
+        assertEquals(1L,r.total)
+        assertEquals(2,r.coveredMinutes)
+    }
+}

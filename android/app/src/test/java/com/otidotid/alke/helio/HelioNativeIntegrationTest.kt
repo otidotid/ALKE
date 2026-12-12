@@ -57,6 +57,19 @@ class HelioNativeIntegrationTest {
             repeat(2) { mapper.accept(records); mapper.refreshDays() }
             val row=repo.dailyMetrics(id,day.toString(),day.toString()).single()
             assertEquals(42,row.steps)
+            val wear = repo.stepEvidenceEvents(id,"helio_minute_wear",midnight,midnight+300,20)
+            assertEquals(3,wear.size)
+            assertEquals(listOf(1,1,0),wear.map { org.json.JSONObject(it.payloadJSON).getInt("value") })
+            val key = day.toString()
+            val partial = repo.resolvedDailySteps("my-whoop",key,key)[key]
+            assertEquals(42,partial?.value)
+            assertTrue(partial!!.partial)
+            repo.upsertDevice("my-whoop-alke",null,"WHOOP estimate fixture")
+            repo.upsertMetricSeries(listOf(MetricSeriesRow("my-whoop-alke",key,"steps_est",1000.0)))
+            val fallback = repo.resolvedDailySteps("my-whoop",key,key)[key]
+            assertEquals(1000,fallback?.value)
+            assertTrue(fallback!!.estimated)
+            assertFalse(fallback.partial)
             assertEquals(55,row.restingHr)
             assertEquals(45.0,row.avgHrv!!,0.001)
             assertEquals(56.0,row.avgSdnn!!,0.001)

@@ -19,8 +19,8 @@ import java.util.UUID
  * Uses Android's secure, UUID-based socket (SDP), not a hard-coded RFCOMM channel.
  */
 @SuppressLint("MissingPermission")
-internal class TrexRfcommLink(device: BluetoothDevice) : StrapLink, AutoCloseable {
-    private val socket: BluetoothSocket = device.createRfcommSocketToServiceRecord(TrexRfcommCodec.service)
+internal class TrexRfcommLink(private val device: BluetoothDevice) : StrapLink, AutoCloseable {
+    private lateinit var socket: BluetoothSocket
     private val frames = Channel<TrexRfcommCodec.Frame>(64)
     private val writeLock = Mutex()
     private var sequence = 0
@@ -37,14 +37,40 @@ internal class TrexRfcommLink(device: BluetoothDevice) : StrapLink, AutoCloseabl
     val ended = CompletableDeferred<Unit>()
 
     suspend fun open(scope: CoroutineScope, status: (String) -> Unit) {
-        withTimeout(30_000L) {
-            suspendCancellableCoroutine<Unit> { continuation ->
-                continuation.invokeOnCancellation { runCatching { socket.close() } }
-                Thread({
-                    continuation.resumeWith(runCatching { socket.connect() })
-                }, "trex-rfcomm-connect").apply { isDaemon = true }.start()
+        var connected = false
+        var lastError = "No socket attempt"
+        for (secure in listOf(true, false)) {
+            val method = if (secure) "Secure RFCOMM" else "Insecure RFCOMM fallback"
+            status("$method · connecting")
+            val begin = android.os.SystemClock.elapsedRealtime()
+            var candidate: BluetoothSocket? = null
+            try {
+                // Only the selected, existing bonded device; application auth is still mandatory.
+                check(device.bondState == BluetoothDevice.BOND_BONDED) { "Bond no longer present" }
+                val attempt = if (secure) device.createRfcommSocketToServiceRecord(TrexRfcommCodec.service)
+                    else device.createInsecureRfcommSocketToServiceRecord(TrexRfcommCodec.service)
+                candidate = attempt
+                withTimeout(25_000L) {
+                    suspendCancellableCoroutine<Unit> { continuation ->
+                        continuation.invokeOnCancellation { runCatching { attempt.close() } }
+                        Thread({
+                            continuation.resumeWith(runCatching { attempt.connect() })
+                        }, "trex-rfcomm-connect").apply { isDaemon = true }.start()
+                    }
+                }
+                socket = attempt
+                connected = true
+                TrexDiagnostics.add("$method: connected in ${android.os.SystemClock.elapsedRealtime()-begin} ms")
+                break
+            } catch (e: Exception) {
+                runCatching { candidate?.close() }
+                if (!currentCoroutineContext().isActive) throw e
+                lastError = "$method: ${TrexDiagnostics.socketError(e)}"
+                TrexDiagnostics.add("$lastError (${android.os.SystemClock.elapsedRealtime()-begin} ms)")
+                if (secure) delay(1200)
             }
         }
+        check(connected) { lastError }
         status("RFCOMM socket connected · discovering channels")
         reader = scope.launch(Dispatchers.IO) {
             try {
@@ -112,7 +138,7 @@ internal class TrexRfcommLink(device: BluetoothDevice) : StrapLink, AutoCloseabl
     override suspend fun writeControl(data: ByteArray) = write(StrapUuids.CHANNEL_CONTROL,data)
     override suspend fun writeData(data: ByteArray) = write(StrapUuids.CHANNEL_DATA,data)
     override fun close() {
-        runCatching { socket.close() }
+        if (::socket.isInitialized) runCatching { socket.close() }
         reader?.cancel()
         router?.cancel()
         frames.cancel()

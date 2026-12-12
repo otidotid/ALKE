@@ -825,6 +825,16 @@ private fun DeviceCard(
     autoWearPowerSaving: Boolean = false,
 ) {
     val profile = deviceProfile(device)
+    val isTrex = device.id == com.otidotid.alke.helio.HelioLab.ID && device.status != DeviceStatus.archived.name
+    val trex = com.otidotid.alke.helio.HelioLab
+    val trexStatus by trex.status.collectAsStateWithLifecycle()
+    val trexAuth by trex.authStatus.collectAsStateWithLifecycle()
+    val trexHr by trex.hrStatus.collectAsStateWithLifecycle()
+    val trexBattery by trex.batteryStatus.collectAsStateWithLifecycle()
+    val trexHistory by trex.historyStatus.collectAsStateWithLifecycle()
+    val trexFailure by trex.linkFailure.collectAsStateWithLifecycle()
+    val trexContact by trex.lastContactAt.collectAsStateWithLifecycle()
+    val trexLive by trex.liveState.collectAsStateWithLifecycle()
     // The per-device actions menu's open state is hoisted here so the WHOLE card is a tap target that opens
     // the same menu the trailing ⋮ button does — additive, non-destructive (the menu still gates every
     // action + confirm), and it gives the card a real `clickable` to drive `liquidPress`.
@@ -869,7 +879,18 @@ private fun DeviceCard(
                     StatePill("Beta", tone = StrandTone.Warning, showsDot = false)
                     Spacer(Modifier.width(6.dp))
                 }
-                StatePill(device, isActive, isLiveConnected, bondRefused, isReconnecting)
+                if (isTrex) {
+                    Text(
+                        when {
+                            trexLive.connected && trexLive.streamingLiveHR && trexLive.heartRate != null -> "HR streaming"
+                            trexLive.connected && trexAuth == "Authenticated" -> "Authenticated"
+                            trexLive.connected -> "BLE only"
+                            else -> "Offline"
+                        },
+                        style = AlkeType.footnote,
+                        color = Palette.textSecondary
+                    )
+                } else StatePill(device, isActive, isLiveConnected, bondRefused, isReconnecting)
             }
 
             // Honest local-takeover state row for an adopted Oura ring that is paired but not the
@@ -885,6 +906,17 @@ private fun DeviceCard(
 
             // What this device CAPTURES — honest, per-model (not the generic stored set, which would
             // mislabel e.g. a "Blood oxygen" chip when no SpO₂ % ever comes off the strap).
+            if (isTrex) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("Link: $trexStatus", style = AlkeType.footnote, color = Palette.textSecondary)
+                    Text("Auth: $trexAuth", style = AlkeType.footnote, color = Palette.textSecondary)
+                    Text("HR: $trexHr", style = AlkeType.footnote, color = Palette.textSecondary)
+                    Text("Battery: $trexBattery", style = AlkeType.footnote, color = Palette.textSecondary)
+                    Text("History: $trexHistory", style = AlkeType.footnote, color = Palette.textSecondary)
+                    if (trexFailure != "None") Text("Retry: $trexFailure", style = AlkeType.footnote, color = Palette.statusWarning)
+                    TextButton(onClick = { onConnect?.invoke() }, enabled = onConnect != null) { Text("Retry connection") }
+                }
+            }
             CapabilityInfoRow(Icons.Filled.FavoriteBorder, profile.captures)
             // What ALKE USES it for — the scores / screens this device drives.
             CapabilityInfoRow(Icons.Filled.Bolt, profile.powers)
@@ -923,7 +955,9 @@ private fun DeviceCard(
             else ""
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    lastSeenLine(device, isLiveConnected, bondRefused) +
+                    (if (isTrex) {
+                        if (trexContact > 0L) "Last response ${relativeAgo(trexContact)}" else "No verified device response yet"
+                    } else lastSeenLine(device, isLiveConnected, bondRefused)) +
                         (liveFirmware?.let { " · FW $it" } ?: "") +
                         voltsSuffix +
                         packSuffix +

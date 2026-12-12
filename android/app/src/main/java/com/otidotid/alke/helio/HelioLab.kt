@@ -47,6 +47,12 @@ object HelioLab {
         if (saved) keyRevisionCounter.incrementAndGet()
         return saved
     }
+    fun hasAddressBoundKey(context: Context, address: String): Boolean = runCatching {
+        val prefs = SecurePrefs.of(context, "alke_helio_key")
+        val saved = prefs.getString("address", null)
+        saved != null && saved.equals(address, ignoreCase = true) &&
+            prefs.getString("auth", null)?.let { Regex("[0-9a-f]{32}").matches(it) } == true
+    }.getOrDefault(false)
     fun key(context: Context, address: String? = null): ByteArray? {
         val prefs = SecurePrefs.of(context, "alke_helio_key")
         val savedAddress = prefs.getString("address", null)

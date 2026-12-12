@@ -2923,6 +2923,9 @@ class WhoopRepository(
     suspend fun latestHrSampleTs(deviceId: String): Long? = dao.latestHrSampleTs(deviceId)
     suspend fun latestWearableHr(activeDeviceId: String): HrSample? =
         wearableReadIds(activeDeviceId).mapNotNull { dao.latestHr(it) }.maxByOrNull { it.ts }
+    /** Display-only newest valid measured HR from the existing registered wearable union. */
+    suspend fun latestValidTodayHr(activeDeviceId: String, now: Long): HrSample? =
+        wearableReadIds(activeDeviceId).mapNotNull { dao.latestValidTodayHr(it, now) }.maxByOrNull { it.ts }
     suspend fun latestHr(deviceId: String): HrSample? = dao.latestHr(deviceId)
     suspend fun latestBattery(deviceId: String): BatterySample? = dao.latestBattery(deviceId)
 

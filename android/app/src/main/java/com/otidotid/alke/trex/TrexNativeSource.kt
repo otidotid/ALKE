@@ -107,7 +107,7 @@ class TrexNativeSource(
     private suspend fun refreshExactAdvertisement(address: String) {
         try {
             val seen = withTimeoutOrNull(8_000L) {
-                TrexBleScanner(context).scan().first { it.address.equals(address, ignoreCase = true) }
+                TrexBleScanner(context).scan(expectedAddress = address).first { it.address.equals(address, ignoreCase = true) }
             }
             say(if (seen != null) "Registered T-Rex seen · reconnecting" else "Registered T-Rex not advertising · trying saved address")
         } catch (e: CancellationException) {

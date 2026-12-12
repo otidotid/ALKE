@@ -35,7 +35,13 @@ class RegistryDayOwnerSource(private val registry: DeviceRegistry) : Intelligenc
                     else -> 1
                 }
                 d.id to priority
-            }
+            }.sortedWith(compareBy<Pair<String, Int>> { it.second }.thenBy {
+                when (it.first) {
+                    com.otidotid.alke.helio.HelioLab.ID -> 1
+                    com.otidotid.alke.trex.TrexLab.ID -> 2
+                    else -> 0
+                }
+            })
     }
 
     // Any dayOwnership override wins outright, regardless of its `locked` flag — matching the Swift

@@ -34,7 +34,7 @@ internal object TrexDiagnostics {
         }
         return sanitize(details)
     }
-    fun report(): String = "ALKE - TREX R6 · Bluetooth connection diagnostics\n" +
+    fun report(): String = "ALKE - TREX R7 · Bluetooth connection diagnostics\n" +
         "Android API ${android.os.Build.VERSION.SDK_INT}\n" +
         "No auth keys, raw Bluetooth payloads, or individual health readings included; sync counts and status only.\n" +
         lines.value.joinToString("\n", postfix = "\n")

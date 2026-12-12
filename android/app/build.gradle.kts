@@ -45,8 +45,8 @@ android {
         minSdk = 26
         targetSdk = 34
         // ALKE Alpha 1: user-test build; no production signing or data migration changes.
-        versionCode = 696
-        versionName = "1.0.0-alpha.23.06-source-neutral-scoring"
+        versionCode = 697
+        versionName = "1.0.0-alpha.23.07-multi-wearable"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "CLOUD_COACH_BASE_URL", "\"${cloudCoachBaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
@@ -279,6 +279,7 @@ tasks.withType<Test>().configureEach {
     // schema being materialised) and a stable, singly-owned directory to read.
     dependsOn(syncRoomSchemaSnapshot)
     systemProperty("room.schemaLocation", roomSchemaSnapshotDir.get().asFile.absolutePath)
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
     // Gradle 8.7 validates a directory input before tests run, even when optional() is set.
     // The Sync task can legitimately have no output on cache hits / after clean; tracking
     // the task's output FILE COLLECTION avoids an invalid missing-directory input while

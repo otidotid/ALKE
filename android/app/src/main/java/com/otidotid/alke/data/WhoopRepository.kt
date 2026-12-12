@@ -1,5 +1,9 @@
 package com.otidotid.alke.data
 
+import com.otidotid.alke.analytics.WearAwareStepsProjection
+import com.otidotid.alke.analytics.WearAwareStepsSelection
+import com.otidotid.alke.helio.HelioLab
+
 import android.content.Context
 import androidx.room.withTransaction
 import com.otidotid.alke.protocol.DroppedRtcEvent
@@ -2652,6 +2656,71 @@ class WhoopRepository(
     // [resolvedSeries] resolves a metric over an explicit precedence , imported WHOOP wins, ALKE-computed
     // fills the days it doesn't cover, and Apple Health only fills declared-compatible vitals on days
     // neither strap source has. Port of macOS Repository.resolvedSeries / sourceCandidates.
+
+    /** One calendar-day Steps selection for product surfaces. Whole-day fallback is
+     * never added to a wear-aware result. Raw and estimated values remain separate. */
+    internal suspend fun resolvedDailySteps(
+        deviceId: String, from: String, to: String,
+    ): Map<String, WearAwareStepsSelection.Reading> {
+        if (from > to) return emptyMap()
+        fun count(value: Double?): Int? = value?.takeIf {
+            it.isFinite() && it >= 0.0 && it <= Int.MAX_VALUE.toDouble()
+        }?.let { Math.round(it).toInt() }
+        val helioIds = setOf(HelioLab.ID, computedDeviceId(HelioLab.ID))
+        val baseCandidates = (sourceCandidates("steps", WHOOP_SOURCE, deviceId)
+            .filterNot { HelioLab.enabled && it.source in helioIds } +
+            MetricSourceCandidate(ACTIVITY_FILE_SOURCE, "steps")).distinct()
+        val real = resolveFirstWins(baseCandidates.map { it to resolvedRows(it, from, to) })
+            .mapNotNull { row -> count(row.value)?.let {
+                row.day to WearAwareStepsSelection.Reading(it,row.source,false)
+            } }.toMap()
+        val imported = linkedMapOf<String, WearAwareStepsSelection.Reading>()
+        for (row in appleDaily(APPLE_HEALTH_SOURCE,from,to) + appleDaily(HEALTH_CONNECT_SOURCE,from,to)) {
+            val value = row.steps?.takeIf { it >= 0 } ?: continue
+            imported.putIfAbsent(row.day,WearAwareStepsSelection.Reading(value,row.deviceId,false))
+        }
+        val estimate = resolvedSeries("steps_est", WHOOP_SOURCE,from,to,deviceId).points
+            .mapNotNull { row -> count(row.value)?.let {
+                row.day to WearAwareStepsSelection.Reading(it,row.source,true)
+            } }.toMap()
+        val helio = if (HelioLab.enabled)
+            resolvedRows(MetricSourceCandidate(HelioLab.ID,"steps"),from,to).mapNotNull { row ->
+                count(row.value)?.let { row.day to WearAwareStepsSelection.Reading(it,"Helio · partial",false,true) }
+            }.toMap() else emptyMap()
+        val fused = linkedMapOf<String, WearAwareStepsSelection.Candidate>()
+        if (HelioLab.enabled) withStepsTransaction {
+            val keys = listOf(WearAwareStepsProjection.TOTAL,WearAwareStepsProjection.COVERED,
+                WearAwareStepsProjection.EXPECTED,WearAwareStepsProjection.HELIO_MINUTES,
+                WearAwareStepsProjection.WHOOP_MINUTES)
+            val zone = java.time.ZoneId.systemDefault()
+            val now = System.currentTimeMillis()/1000L
+            for (id in computedSourceIds(deviceId)) {
+                // Every metadata row belongs to the SAME source and transaction.
+                val rows = keys.flatMap { dao.metricSeries(id,it,from,to) }.groupBy { it.day }
+                for ((day,values) in rows) {
+                    val m = values.associate { it.key to count(it.value) }
+                    val total = m[WearAwareStepsProjection.TOTAL] ?: continue
+                    val covered = m[WearAwareStepsProjection.COVERED] ?: continue
+                    val storedExpected = m[WearAwareStepsProjection.EXPECTED] ?: continue
+                    val h = m[WearAwareStepsProjection.HELIO_MINUTES] ?: continue
+                    val w = m[WearAwareStepsProjection.WHOOP_MINUTES] ?: continue
+                    val elapsed = runCatching {
+                        val date = java.time.LocalDate.parse(day)
+                        val start = date.atStartOfDay(zone).toEpochSecond()
+                        val stop = minOf(now,date.plusDays(1).atStartOfDay(zone).toEpochSecond())
+                        ((stop-start)/60L).coerceAtLeast(0L).toInt()
+                    }.getOrNull() ?: continue
+                    val candidate = WearAwareStepsSelection.Candidate(total,covered,maxOf(storedExpected,elapsed),h,w)
+                    if (candidate.valid()) fused.putIfAbsent(day,candidate)
+                }
+            }
+        }
+        return (real.keys + imported.keys + estimate.keys + helio.keys + fused.keys)
+            .filter { it in from..to }.sorted().mapNotNull { day ->
+                WearAwareStepsSelection.choose(fused[day],real[day],imported[day],estimate[day],helio[day])
+                    ?.let { day to it }
+            }.toMap()
+    }
 
     /** One day's resolved value plus the source that supplied it (so a caption can name it). */
     data class ResolvedMetricPoint(

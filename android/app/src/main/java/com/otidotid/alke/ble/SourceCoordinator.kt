@@ -197,7 +197,7 @@ class SourceCoordinator(
         helioPausedByUser = false
         scope.launch { refreshHelioRegistration() }
         val source = secondaryHelio ?: activeSource as? com.otidotid.alke.helio.HelioNativeSource
-        source?.reconnect()
+        source?.reconnect(force = true)
         return source != null
     }
     fun disconnectHelio() {

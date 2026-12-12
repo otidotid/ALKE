@@ -173,6 +173,35 @@ class SourceCoordinator(
     @Volatile private var secondaryHelio: com.otidotid.alke.helio.HelioNativeSource? = null
     @Volatile private var helioPausedByUser = false
     private val helioId = com.otidotid.alke.helio.HelioLab.ID
+    private val trexId = com.otidotid.alke.trex.TrexLab.ID
+    @Volatile private var secondaryTrex: com.otidotid.alke.trex.TrexNativeSource? = null
+    @Volatile private var trexPausedByUser = false
+    private suspend fun reconcileSecondaryTrex(primaryId: String, devices: List<PairedDeviceRow>) {
+        val address = devices.firstOrNull { it.id == trexId && it.status != DeviceStatus.archived.name }?.peripheralId
+        val ctx = context
+        val repo = repository
+        if (primaryId == trexId || (!isWhoop(primaryId, devices) && primaryId != helioId) ||
+            address.isNullOrBlank() || ctx == null || repo == null || !com.otidotid.alke.trex.TrexLab.enabled) {
+            secondaryTrex?.stopAndAwait(); secondaryTrex = null
+            return
+        }
+        val source = secondaryTrex ?: com.otidotid.alke.trex.TrexNativeSource(ctx, trexId, repo, { _, _ -> }, {}, straplog).also { secondaryTrex = it }
+        if (!trexPausedByUser) source.connect(address)
+    }
+    fun syncTrexNow(): Boolean = if (trexPausedByUser) false else
+        (secondaryTrex ?: activeSource as? com.otidotid.alke.trex.TrexNativeSource)?.let { it.syncNow(); true } ?: false
+    fun reconnectTrex(): Boolean {
+        trexPausedByUser = false
+        scope.launch { refreshHelioRegistration() }
+        val source = secondaryTrex ?: activeSource as? com.otidotid.alke.trex.TrexNativeSource
+        source?.reconnect(force = true)
+        return source != null
+    }
+    fun disconnectTrex() {
+        trexPausedByUser = true
+        secondaryTrex?.stop()
+        (activeSource as? com.otidotid.alke.trex.TrexNativeSource)?.stop()
+    }
 
     /** Reconcile independently of the primary radio. Never write Helio telemetry into the WHOOP client. */
     private suspend fun reconcileSecondaryHelio(primaryId: String, devices: List<PairedDeviceRow>) {
@@ -180,7 +209,7 @@ class SourceCoordinator(
         val ctx = context
         val repo = repository
         val address = row?.peripheralId
-        if (primaryId == helioId || !isWhoop(primaryId, devices) || address.isNullOrBlank() || ctx == null || repo == null || !com.otidotid.alke.helio.HelioLab.enabled) {
+        if (primaryId == helioId || (!isWhoop(primaryId, devices) && primaryId != trexId) || address.isNullOrBlank() || ctx == null || repo == null || !com.otidotid.alke.helio.HelioLab.enabled) {
             secondaryHelio?.stopAndAwait(); secondaryHelio = null
             return
         }
@@ -255,7 +284,7 @@ class SourceCoordinator(
      */
     suspend fun reconcileActiveDevice(id: String): Boolean =
         reconcileLock.withLock {
-            val effectiveId = if (com.otidotid.alke.helio.HelioLab.enabled && id == helioId)
+            val effectiveId = if (com.otidotid.alke.helio.HelioLab.enabled && (id == helioId || id == trexId))
                 registry.ensureWearableAnchor() ?: id else id
             reconcile(effectiveId).also { success ->
                 if (success) _activeDeviceId.value = effectiveId
@@ -339,7 +368,7 @@ class SourceCoordinator(
 
     private suspend fun reconcile(id: String): Boolean {
         if (id == lastSeenId) {
-            return try { reconcileSecondaryHelio(id, registry.all()); true }
+            return try { val devices = registry.all(); reconcileSecondaryHelio(id, devices); reconcileSecondaryTrex(id, devices); true }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { log("Helio registration reconciliation failed: ${e.javaClass.simpleName}"); false }
         }
@@ -355,8 +384,10 @@ class SourceCoordinator(
         return try {
             val devices = registry.all()
             if (id == helioId) { secondaryHelio?.stopAndAwait(); secondaryHelio = null }
+            if (id == trexId) { secondaryTrex?.stopAndAwait(); secondaryTrex = null }
             if (isWhoop(id, devices)) switchToWhoop(id, devices) else switchToStrap(id, devices)
             reconcileSecondaryHelio(id, devices)
+            reconcileSecondaryTrex(id, devices)
             true
         } catch (t: Throwable) {
             lastSeenId = null
@@ -467,6 +498,9 @@ class SourceCoordinator(
         // Non-null in production (set at the composition root); only the JVM-test paths that never reach a
         // strap switch leave it null. Fail loudly rather than silently no-op if that invariant breaks.
         val ctx = requireNotNull(context) { "SourceCoordinator.context is required to run a strap source" }
+        if (id == trexId && com.otidotid.alke.trex.TrexLab.enabled) {
+            return com.otidotid.alke.trex.TrexNativeSource(ctx, id, requireNotNull(repository), { _, _ -> }, {}, straplog)
+        }
         if (id == helioId && com.otidotid.alke.helio.HelioLab.enabled) {
             return com.otidotid.alke.helio.HelioNativeSource(ctx, id, requireNotNull(repository), { _, _ -> }, {}, straplog)
         }
@@ -700,7 +734,11 @@ class SourceCoordinator(
      *  the reference. Idempotent — exactly one source is ever live. */
     private suspend fun tearDownNonWhoopSource() {
         val source = activeSource
-        if (source is com.otidotid.alke.helio.HelioNativeSource) source.stopAndAwait() else source?.stop()
+        when (source) {
+            is com.otidotid.alke.helio.HelioNativeSource -> source.stopAndAwait()
+            is com.otidotid.alke.trex.TrexNativeSource -> source.stopAndAwait()
+            else -> source?.stop()
+        }
         activeSource = null
         // Stop mirroring the (now torn-down) Oura source and clear the mirrors so a stale adopt outcome /
         // needs-pairing message never outlives the source or drives a later wizard transition.

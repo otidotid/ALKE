@@ -152,9 +152,18 @@ internal object CoachDataContext {
         val startKey=w.day.minusDays((w.days-1).toLong()).toString()
         val endDay=now.toLocalDate()
         val dayRows=days.filter { it.day in startKey..key }.sortedByDescending { it.day }.take(90)
+        val stepReadings = attempt {
+            if (com.otidotid.alke.helio.HelioLab.enabled &&
+                repo.pairedDevices().any { it.id == com.otidotid.alke.helio.HelioLab.ID })
+                repo.resolvedDailySteps(device,startKey,key) else emptyMap()
+        }.orEmpty()
+        fun stepText(d: DailyMetric): String = stepReadings[d.day]?.let {
+            "${it.value} (${it.source}${if(it.partial) "; incomplete coverage" else ""})"
+        } ?: (d.steps?.toString() ?: "unknown")
+
         sections += if(dayRows.isEmpty()) "DATED DAILY METRICS: no merged daily row for $startKey..$key; this is not proof of absent sensor data."
         else "DATED DAILY METRICS (saved daily rows, not interval or live readings):\n"+dayRows.joinToString("\n"){d->
-            "${d.day}: charge ${num(d.recovery)}, effort ${num(d.strain)}, RHR ${d.restingHr ?: "unknown"} bpm, HRV ${num(d.avgHrv)} ms, sleep ${num(d.totalSleepMin)} min, efficiency ${num(d.efficiency)}, deep ${num(d.deepMin)} min, REM ${num(d.remMin)} min, light ${num(d.lightMin)} min, disturbances ${d.disturbances ?: "unknown"}, sleep SpO2 ${num(d.spo2Pct)}%, respiration ${num(d.respRateBpm)}/min, skin temperature absolute ${num(d.skinTempC)} C, stored skin temperature field ${num(d.skinTempDevC)} C (may be absolute or deviation by source), steps ${d.steps ?: "unknown"}"
+            "${d.day}: charge ${num(d.recovery)}, effort ${num(d.strain)}, RHR ${d.restingHr ?: "unknown"} bpm, HRV ${num(d.avgHrv)} ms, sleep ${num(d.totalSleepMin)} min, efficiency ${num(d.efficiency)}, deep ${num(d.deepMin)} min, REM ${num(d.remMin)} min, light ${num(d.lightMin)} min, disturbances ${d.disturbances ?: "unknown"}, sleep SpO2 ${num(d.spo2Pct)}%, respiration ${num(d.respRateBpm)}/min, skin temperature absolute ${num(d.skinTempC)} C, stored skin temperature field ${num(d.skinTempDevC)} C (may be absolute or deviation by source), steps ${stepText(d)}"
         }
         if(w.days==1 && (hrWanted || hrvWanted)) {
             val width=bucketSeconds(w.until-w.from)
@@ -246,14 +255,17 @@ internal object CoachDataContext {
                 val importedSteps=stepsForDay(apple,hc,key)
                 val measured=saved?.steps
                 val estimate=repo.metricSeriesComputedUnion(device,"steps_est",key,key).lastOrNull()?.value
-                val steps=measured ?: importedSteps ?: estimate?.roundToInt()
+                val wearChoice=stepReadings[key]
+                val steps=wearChoice?.value ?: measured ?: importedSteps ?: estimate?.roundToInt()
+                val stepProvenance=wearChoice?.let { it.source + if(it.partial) "; incomplete coverage" else "" }
+                    ?: if(measured!=null||importedSteps!=null) "stored measured/imported" else if(estimate!=null) "estimated" else "unavailable"
                 val importedActive=(apple+hc).firstNotNullOfOrNull{it.activeKcal?.takeIf{v->v>0}}
                 val localActive=repo.resolvedSeries("active_kcal","my-whoop",key,key,strapDeviceId=device).points.lastOrNull()?.value
                 val active=importedActive ?: localActive
                 val profile=ProfileStore.from(ctx)
                 val energy=TotalCaloriesEngine.breakdown(active,profile.weightKg,profile.heightCm,profile.age,profile.sex,
                     if(w.day==endDay) now.hour*60+now.minute else TotalCaloriesEngine.MINUTES_PER_DAY,true)
-                "ACTIVITY DAILY $key (not interval): steps ${steps ?: "unknown"} (${if(measured!=null||importedSteps!=null) "stored measured/imported" else if(estimate!=null) "estimated" else "unavailable"}); active energy ${num(active)} kcal; total expenditure ${if(active!=null&&energy.restingKcal>0) num(energy.totalKcal) else "unknown"} kcal (estimated, current day partial; do not add workout calories twice)."
+                "ACTIVITY DAILY $key (not interval): steps ${steps ?: "unknown"} ($stepProvenance); active energy ${num(active)} kcal; total expenditure ${if(active!=null&&energy.restingKcal>0) num(energy.totalKcal) else "unknown"} kcal (estimated, current day partial; do not add workout calories twice)."
             }
             sections += activity ?: "ACTIVITY DAILY: unavailable."
         }

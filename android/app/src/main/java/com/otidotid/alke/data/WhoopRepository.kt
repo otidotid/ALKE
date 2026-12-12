@@ -1540,7 +1540,7 @@ class WhoopRepository(
         List<HrSample> {
         val ids = wearableReadIds(activeDeviceId)
         val lists = ids.map { dao.hrSamples(it, from, to, limit) }
-        return if (com.otidotid.alke.helio.HelioLab.ID in ids)
+        return if (ids.any { com.otidotid.alke.helio.HelioWearablePolicy.isAmazfit(it) })
             com.otidotid.alke.analytics.WearableScoringInput.mergeHr(lists)
         else mergeHrByTs(lists)
     }
@@ -1789,17 +1789,20 @@ class WhoopRepository(
     ): List<RrInterval> = transactor.run {
         val activeWhoop5 = isWhoop5RrSource(activeDeviceId)
         // Preserve archived physical straps; guard only the ambiguous canonical alias's units.
-        val helioId = com.otidotid.alke.helio.HelioLab.ID
+        val policy = com.otidotid.alke.helio.HelioWearablePolicy
         val ids = wearableReadIds(activeDeviceId)
-        val primary = mergeRrByIdentity(ids.filterNot { it == helioId }.map {
+        val primary = mergeRrByIdentity(ids.filterNot { policy.isAmazfit(it) }.map {
             rrIntervalsForDevice(it, from, to, limit,
                 unlabelledAliasOfWhoop5 = activeWhoop5 && it == "my-whoop")
         })
-        if (helioId !in ids) return@run primary
         val coveredMinutes = primary.mapTo(HashSet()) { it.ts / 60L }
-        val fallback = rrIntervalsForDevice(helioId, from, to, limit)
-            .filter { it.ts / 60L !in coveredMinutes }
-        (primary + fallback).sortedBy { it.ts }
+        val selected = primary.toMutableList()
+        for (id in ids.filter { policy.isAmazfit(it) }) {
+            val fallback = rrIntervalsForDevice(id, from, to, limit).filter { it.ts / 60L !in coveredMinutes }
+            selected.addAll(fallback)
+            coveredMinutes.addAll(fallback.map { it.ts / 60L })
+        }
+        selected.sortedBy { it.ts }
     }
 
     suspend fun events(deviceId: String, from: Long, to: Long, limit: Int = DEFAULT_LIMIT) =
@@ -2074,10 +2077,11 @@ class WhoopRepository(
      *  gravity or WHOOP cumulative step-counter channels with Helio's calibrated records. */
     private suspend fun wearableReadIds(activeDeviceId: String): List<String> {
         val ids = rawWhoopSourceIds(activeDeviceId)
-        val helioId = com.otidotid.alke.helio.HelioLab.ID
-        if (!com.otidotid.alke.helio.HelioLab.enabled ||
-            dao.pairedDevices().none { it.id == helioId }) return ids
-        return com.otidotid.alke.helio.HelioWearablePolicy.dailyReadOrder(ids, helioId)
+        val policy = com.otidotid.alke.helio.HelioWearablePolicy
+        if (!com.otidotid.alke.helio.HelioLab.enabled) return ids
+        val available = dao.pairedDevices().map { it.id }.filter { policy.isAmazfit(it) }.toSet()
+        if (available.isEmpty()) return ids
+        return policy.dailyReadOrder(ids, available)
     }
 
     suspend fun sleepSessionsForDevice(deviceId: String, from: Long, to: Long, limit: Int = DEFAULT_LIMIT) =
@@ -2372,19 +2376,18 @@ class WhoopRepository(
 
     /** Preserve the normal scored WHOOP row, fill only missing compatible fields.
      *  Do not add step totals or stage minutes, and do not import vendor recovery/strain. */
-    private fun withHelioFallback(base: List<DailyMetric>, helio: List<DailyMetric>): List<DailyMetric> =
-        if (!com.otidotid.alke.helio.HelioLab.enabled || helio.isEmpty()) base
-        else {
-            val helioByDay = helio.associateBy { it.day }
-            unionByDay(listOf(base, helio.map { it.copy(
-                recovery = null, strain = null, activeKcalEst = null,
-                spo2Red = null, spo2Ir = null,
-                spo2Pct = com.otidotid.alke.helio.HelioWearablePolicy.validSpo2(it.spo2Pct)
-            ) })).map { row ->
-                row.copy(steps = com.otidotid.alke.helio.HelioWearablePolicy.selectSteps(
-                    helioByDay[row.day]?.steps, row.steps))
-            }.sortedBy { it.day }
-        }
+    private fun withWearableFallback(base: List<DailyMetric>, helio: List<DailyMetric>, trex: List<DailyMetric>): List<DailyMetric> {
+        if (!com.otidotid.alke.helio.HelioLab.enabled || (helio.isEmpty() && trex.isEmpty())) return base
+        val h = helio.associateBy { it.day }
+        val t = trex.associateBy { it.day }
+        val policy = com.otidotid.alke.helio.HelioWearablePolicy
+        fun clean(rows: List<DailyMetric>) = rows.map { it.copy(recovery = null, strain = null, activeKcalEst = null,
+            spo2Red = null, spo2Ir = null, spo2Pct = policy.validSpo2(it.spo2Pct)) }
+        return unionByDay(listOf(base, clean(helio), clean(trex))).map { row ->
+            row.copy(steps = policy.selectSteps(t[row.day]?.steps, h[row.day]?.steps, row.steps),
+                spo2Pct = policy.selectSpo2(t[row.day]?.spo2Pct, h[row.day]?.spo2Pct, row.spo2Pct))
+        }.sortedBy { it.day }
+    }
 
     suspend fun daysMerged(deviceId: String): List<DailyMetric> {
         val imported = unionByDay(importedSourceIds(deviceId).map { dao.days(it) })
@@ -2398,7 +2401,7 @@ class WhoopRepository(
             mergeDaily(imported = imported, computed = computed, userEditedDays = userEditedDays(editedSessions)),
             activityFile,
         )
-        return withHelioFallback(base, dao.days(com.otidotid.alke.helio.HelioLab.ID))
+        return withWearableFallback(base, dao.days(com.otidotid.alke.helio.HelioLab.ID), dao.days(com.otidotid.alke.trex.TrexLab.ID))
     }
 
     /**
@@ -2424,7 +2427,7 @@ class WhoopRepository(
             mergeDaily(imported = imported, computed = computed, userEditedDays = userEditedDays(edited)),
             activityFile,
         )
-        return withHelioFallback(base, dao.dailyMetricsRange(com.otidotid.alke.helio.HelioLab.ID, day, day))
+        return withWearableFallback(base, dao.dailyMetricsRange(com.otidotid.alke.helio.HelioLab.ID, day, day), dao.dailyMetricsRange(com.otidotid.alke.trex.TrexLab.ID, day, day))
             .singleOrNull { it.day == day }
     }
 
@@ -2481,9 +2484,10 @@ class WhoopRepository(
                 mergeDaily(imported = imported, computed = computed, userEditedDays = userEditedDays(edited)),
                 activityFile,
             )
-        }.combine(dao.daysFlow(com.otidotid.alke.helio.HelioLab.ID)) { base, helio ->
-            withHelioFallback(base, helio)
-        }
+        }.combine(dao.daysFlow(com.otidotid.alke.helio.HelioLab.ID)) { base, helio -> base to helio }
+            .combine(dao.daysFlow(com.otidotid.alke.trex.TrexLab.ID)) { pair, trex ->
+                withWearableFallback(pair.first, pair.second, trex)
+            }
 
     /**
      * #797: BOUNDED reactive merged daily metrics for the dashboard. Same per-day merge as
@@ -2514,9 +2518,10 @@ class WhoopRepository(
                 mergeDaily(imported = imported, computed = computed, userEditedDays = userEditedDays(edited)),
                 activityFile,
             )
-        }.combine(dao.recentDaysFlow(com.otidotid.alke.helio.HelioLab.ID, RECENT_DAYS_CAP)) { base, helio ->
-            withHelioFallback(base, helio)
-        }
+        }.combine(dao.recentDaysFlow(com.otidotid.alke.helio.HelioLab.ID, RECENT_DAYS_CAP)) { base, helio -> base to helio }
+            .combine(dao.recentDaysFlow(com.otidotid.alke.trex.TrexLab.ID, RECENT_DAYS_CAP)) { pair, trex ->
+                withWearableFallback(pair.first, pair.second, trex)
+            }
 
     /** Pooled user-edited sleep sessions across every computed source in the active∪canonical union, so a
      *  re-add doesn't drop an earlier-id night's edit precedence (#509 + HIGH-2). Single-source ⇒ the plain
@@ -2708,7 +2713,11 @@ class WhoopRepository(
         val candidates = if (com.otidotid.alke.helio.HelioLab.enabled &&
             (preferredSource == WHOOP_SOURCE || preferredSource == strapDeviceId) &&
             key in setOf("hrv","rhr","resting_hr","spo2","resp_rate","steps","sleep_total_min","asleep_min","sleep_efficiency","sleep_deep_min","deep_min","sleep_light_min","core_min","sleep_rem_min","rem_min"))
-            (baseCandidates + MetricSourceCandidate(com.otidotid.alke.helio.HelioLab.ID, key)).distinct()
+            (if (key == "spo2" || key == "steps") listOf(
+                MetricSourceCandidate(com.otidotid.alke.trex.TrexLab.ID, key),
+                MetricSourceCandidate(com.otidotid.alke.helio.HelioLab.ID, key)) + baseCandidates
+            else baseCandidates + listOf(MetricSourceCandidate(com.otidotid.alke.helio.HelioLab.ID, key),
+                MetricSourceCandidate(com.otidotid.alke.trex.TrexLab.ID, key))).distinct()
         else baseCandidates
         // First candidate wins per day; later candidates only fill days no earlier one covered.
         // #993 exception inside [resolveFirstWins]: a day held only by a WEAK sleep-total (the bare

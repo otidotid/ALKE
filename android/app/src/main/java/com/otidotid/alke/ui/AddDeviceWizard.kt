@@ -627,8 +627,7 @@ private fun FtmsPickStep(
     }
 }
 
- *  (while [isEmpty]) or the caller's discovered [rows]. Mirrors the iOS pick step's ScanStatusBar +
- *  SearchingCard. */
+/** Shared supported-device scan results and rescan controls. */
 @Composable
 private fun PickList(
     searching: Boolean,

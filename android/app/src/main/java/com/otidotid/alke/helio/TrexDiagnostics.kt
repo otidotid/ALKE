@@ -20,7 +20,7 @@ internal object TrexDiagnostics {
     val lines = MutableStateFlow<List<String>>(emptyList())
     @Synchronized fun add(message: String) {
         val line = "${Instant.now()}  ${sanitize(message)}"
-        lines.value = (lines.value + line).takeLast(120)
+        lines.value = (lines.value + line).takeLast(300)
     }
     fun sanitize(message: String): String = message
         .replace(Regex("(?i)(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}"), "[address]")
@@ -34,9 +34,9 @@ internal object TrexDiagnostics {
         }
         return sanitize(details)
     }
-    fun report(): String = "ALKE - TREX R4 · Bluetooth connection diagnostics\n" +
+    fun report(): String = "ALKE - TREX R5 · Bluetooth connection diagnostics\n" +
         "Android API ${android.os.Build.VERSION.SDK_INT}\n" +
-        "No auth keys, raw Bluetooth payloads, or health data included.\n" +
+        "No auth keys, raw Bluetooth payloads, or individual health readings included; sync counts and status only.\n" +
         lines.value.joinToString("\n", postfix = "\n")
 }
 

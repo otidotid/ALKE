@@ -846,7 +846,7 @@ private fun DeviceCard(
                 TextButton(onClick = {
                     try {
                         val directory = java.io.File(diagnosticContext.cacheDir, "logs").apply { mkdirs() }
-                        val file = java.io.File(directory, "ALKE-TREX-R4-diagnostics-${System.currentTimeMillis()}.txt")
+                        val file = java.io.File(directory, "ALKE-TREX-R5-diagnostics-${System.currentTimeMillis()}.txt")
                         file.writeText(com.otidotid.alke.helio.TrexDiagnostics.report())
                         val uri = androidx.core.content.FileProvider.getUriForFile(diagnosticContext,
                             diagnosticContext.packageName + ".fileprovider", file)
@@ -1352,7 +1352,7 @@ private fun WhoopFirstFooter() {
             modifier = Modifier.size(16.dp),
         )
         Text(
-            "T-Rex R4 tests connection and battery only. Existing WHOOP functionality is unchanged.",
+            "T-Rex native data sync is experimental. Existing WHOOP functionality is unchanged.",
             style = AlkeType.footnote,
             color = Palette.textTertiary,
         )
@@ -1957,9 +1957,9 @@ private data class DeviceCapabilityProfile(
 private fun deviceProfile(device: PairedDeviceRow): DeviceCapabilityProfile {
     if (device.id == com.otidotid.alke.helio.HelioLab.ID) return DeviceCapabilityProfile(
         displayModel = "Amazfit T-Rex Ultra 2",
-        captures = "Bluetooth Classic · Authentication · Battery test",
-        powers = "Connection diagnostics only",
-        footnote = "Live HR and health history are disabled in this validation build."
+        captures = "Live heart rate · Supported health history · Battery",
+        powers = "Native Zepp health and training data",
+        footnote = "Only device-advertised, validated data is imported. Unsupported types stay unavailable."
     )
     // FTMS gym machine: a live machine + (when reported) HR session, recorded via the existing
     // live-workout path. Effort-scored only when the machine actually reports heart rate.

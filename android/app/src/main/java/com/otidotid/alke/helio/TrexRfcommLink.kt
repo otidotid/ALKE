@@ -23,11 +23,16 @@ internal class TrexRfcommLink(private val device: BluetoothDevice) : StrapLink, 
     private lateinit var socket: BluetoothSocket
     private val frames = Channel<TrexRfcommCodec.Frame>(64)
     private val writeLock = Mutex()
+    private val dataWriteLock = Mutex()
+    private val ackGate = TrexRfcommAckGate()
+    private val txCount = java.util.concurrent.atomic.AtomicLong(0)
+    private val ackCount = java.util.concurrent.atomic.AtomicLong(0)
+    private val unmatchedAckCount = java.util.concurrent.atomic.AtomicLong(0)
     private var sequence = 0
     private var reader: Job? = null
     private var router: Job? = null
     private var channels: Map<Int, UUID> = emptyMap()
-    private var session = -1
+    @Volatile private var session = -1
     override var payloadMtu = 20
         private set
     private val control = MutableSharedFlow<ByteArray>(extraBufferCapacity = 64)
@@ -93,15 +98,22 @@ internal class TrexRfcommLink(private val device: BluetoothDevice) : StrapLink, 
                 while (isActive) {
                     val frame = TrexRfcommCodec.read(input)
                     lastTraffic = android.os.SystemClock.elapsedRealtime()
-                    frames.send(frame)
+                    if (frame.command == 8) {
+                        when (ackGate.accept(frame.payload)) {
+                            1 -> ackCount.incrementAndGet()
+                            -1 -> TrexDiagnostics.add("RFCOMM matching ACK rejected")
+                            else -> unmatchedAckCount.incrementAndGet()
+                        }
+                    } else frames.send(frame)
                 }
             } catch (e: Exception) {
                 if (isActive) {
-                    endReason = "Socket read: " + TrexDiagnostics.socketError(e)
+                    if (endReason == "Session ended") endReason = "Socket read: " + TrexDiagnostics.socketError(e)
                     TrexDiagnostics.add(endReason)
                     frames.close(e)
                 }
             } finally {
+                ackGate.fail()
                 frames.close()
                 ended.complete(Unit)
             }
@@ -149,7 +161,7 @@ internal class TrexRfcommLink(private val device: BluetoothDevice) : StrapLink, 
                 if (e is CancellationException) throw e
                 if (endReason == "Session ended") endReason = "Frame router: " + e.javaClass.simpleName
                 TrexDiagnostics.add("Frame router: " + e.javaClass.simpleName)
-            } finally { ended.complete(Unit) }
+            } finally { ackGate.fail(); ended.complete(Unit) }
         }
     }
     private suspend fun await(command: Int): TrexRfcommCodec.Frame = withTimeout(12_000L) {
@@ -165,12 +177,45 @@ internal class TrexRfcommLink(private val device: BluetoothDevice) : StrapLink, 
     private suspend fun write(uuid: UUID, bytes: ByteArray) {
         val number = channels.entries.firstOrNull { it.value == uuid }?.key ?: error("Logical channel unavailable")
         check(session >= 0)
-        send(7,TrexRfcommCodec.channelPayload(session,number,bytes))
+        dataWriteLock.withLock {
+            var waiting: TrexRfcommAckGate.Pending? = null
+            try {
+                check(active) { "RFCOMM session ended" }
+                writeLock.withLock {
+                    val seq = sequence
+                    val entry = ackGate.begin(session, seq)
+                    waiting = entry
+                    val frame = TrexRfcommCodec.encode(7, seq, TrexRfcommCodec.channelPayload(session,number,bytes))
+                    sequence = (sequence + 1) and 255
+                    txCount.incrementAndGet()
+                    withContext(Dispatchers.IO) { socket.outputStream.write(frame); socket.outputStream.flush() }
+                }
+                // No output lock is held during the ACK wait, so inbound control responses remain possible.
+                val entry = checkNotNull(waiting)
+                if (withTimeoutOrNull(5_000L) { entry.result.await(); true } != true) {
+                    throw java.io.IOException("RFCOMM ACK timeout")
+                }
+            } catch (e: Exception) {
+                if (waiting != null && active && endReason == "Session ended") {
+                    endReason = if (e is CancellationException) "RFCOMM write cancelled before completion"
+                        else "RFCOMM data write/ACK failed: " + e.javaClass.simpleName
+                    TrexDiagnostics.add(endReason)
+                    // Do not replay a possibly accepted data frame. Recover using a fresh authenticated session.
+                    if (::socket.isInitialized) runCatching { socket.close() }
+                    ended.complete(Unit)
+                }
+                throw e
+            } finally {
+                waiting?.let { ackGate.finish(it) }
+            }
+        }
     }
     override suspend fun writeControl(data: ByteArray) = write(StrapUuids.CHANNEL_CONTROL,data)
     override suspend fun writeData(data: ByteArray) = write(StrapUuids.CHANNEL_DATA,data)
     override fun close() {
         if (::socket.isInitialized) runCatching { socket.close() }
+        ackGate.fail()
+        TrexDiagnostics.add("RFCOMM flow summary: sent=${txCount.get()}; acked=${ackCount.get()}; unmatched=${unmatchedAckCount.get()}")
         reader?.cancel()
         router?.cancel()
         frames.cancel()

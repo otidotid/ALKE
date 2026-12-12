@@ -2549,8 +2549,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (AlkePrefs.backgroundConnection(appContext)) WhoopConnectionService.start(appContext)
     }
     fun disconnectHelio() { alkeApp.sourceCoordinator.disconnectHelio() }
-    fun reconnectTrex() {
-        alkeApp.sourceCoordinator.reconnectTrex()
+    fun reconnectTrex(force: Boolean = true) {
+        alkeApp.sourceCoordinator.reconnectTrex(force = force)
         if (AlkePrefs.backgroundConnection(appContext)) WhoopConnectionService.start(appContext)
     }
     fun disconnectTrex() { alkeApp.sourceCoordinator.disconnectTrex() }

@@ -69,12 +69,17 @@ class TrexNativeSource(
             var attempt = 0
             while (isActive) {
                 TrexLab.attemptCount.value++
-                try { connected(address, liveOnly); attempt = 0 }
+                try {
+                    // On retry, give Android a fresh observation of the exact registered BLE address.
+                    // Never substitute another nearby watch or change Zepp binding/credentials.
+                    if (attempt > 0) refreshExactAdvertisement(address)
+                    connected(address, liveOnly); attempt = 0
+                }
                 catch (e: Exception) {
                     if (!currentCoroutineContext().isActive) throw e
                     val message = e.message.orEmpty().replace(Regex("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}"),"[address]").take(160)
                     TrexLab.linkFailure.value = e.javaClass.simpleName + if(message.isBlank()) "" else ": $message"
-                    say("Link failed · retrying")
+                    say("Link failed · retrying: " + TrexLab.linkFailure.value)
                 } finally { connecting=false }
                 val backoff = longArrayOf(5, 15, 30, 60, 120, 300)
                 delay(backoff[minOf(attempt++, backoff.lastIndex)] * 1000L)
@@ -97,6 +102,20 @@ class TrexNativeSource(
     suspend fun stopAndAwait() {
         val old = synchronized(this) { runner.also { stop() } }
         old?.join()
+    }
+
+    private suspend fun refreshExactAdvertisement(address: String) {
+        try {
+            val seen = withTimeoutOrNull(8_000L) {
+                TrexBleScanner(context).scan().first { it.address.equals(address, ignoreCase = true) }
+            }
+            say(if (seen != null) "Registered T-Rex seen · reconnecting" else "Registered T-Rex not advertising · trying saved address")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Discovery is optional: an already connected/bonded watch may not advertise.
+            say("Discovery unavailable · trying saved address")
+        }
     }
 
     private suspend fun connected(addr: String, liveOnly: Boolean) = coroutineScope {
@@ -157,7 +176,10 @@ class TrexNativeSource(
                 throw SecurityException("Nearby devices permission is required")
             }
             say("Connecting using original Unstrap GATT · " + addr.takeLast(5))
-            withTimeout(30_000L) { gatt.connect() }
+            // GattClient already bounds CONNECT to 30s and DISCOVER to 10s.
+            // Keep a wider overall watchdog so discovery cannot be cut short.
+            // Initiate on Android's main dispatcher, matching the GATT close lifecycle.
+            withTimeout(45_000L) { withContext(Dispatchers.Main.immediate) { gatt.connect() } }
             connecting=false
             TrexLab.linkFailure.value="None"
             say("BLE connected · services discovered")

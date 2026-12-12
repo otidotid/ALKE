@@ -16,25 +16,30 @@ internal object WearableScoringInput {
     suspend fun nightOwner(repo: WhoopRepository, preferred: String,
                            candidates: List<Pair<String, Int>>, dayStart: Long,
                            from: Long, to: Long, locked: Boolean): String {
-        if (locked || !HelioLab.enabled || preferred == HelioLab.ID ||
-            candidates.none { it.first == HelioLab.ID && it.second < 4 }) return preferred
-        val night = repo.sleepSessionsForDevice(HelioLab.ID, from, to, 128)
-            .filter { it.endTs in dayStart..to && it.endTs - it.effectiveStartTs >= 5400L &&
-                it.avgHrv != null && it.restingHr != null }
-            .maxByOrNull { it.endTs - it.effectiveStartTs } ?: return preferred
-        val start = night.effectiveStartTs
-        val end = night.endTs
-        val third = (end - start) / 3
-        suspend fun coverage(id: String): Int {
-            var count = 0
-            for (i in 0..2) {
-                val lo = start + i * third
-                val hi = if (i == 2) end else lo + third - 1
-                if (repo.hasHrInWindow(id, lo, hi)) count++
+        if (locked || !HelioLab.enabled) return preferred
+        val alternates = listOf(HelioLab.ID, com.otidotid.alke.trex.TrexLab.ID)
+            .filter { id -> id != preferred && candidates.any { it.first == id && it.second < 4 } }
+        for (alternate in alternates) {
+            val night = repo.sleepSessionsForDevice(alternate, from, to, 128)
+                .filter { it.endTs in dayStart..to && it.endTs - it.effectiveStartTs >= 5400L &&
+                    it.avgHrv != null && it.restingHr != null }
+                .maxByOrNull { it.endTs - it.effectiveStartTs } ?: continue
+            val start = night.effectiveStartTs
+            val end = night.endTs
+            val third = (end - start) / 3
+            suspend fun coverage(id: String): Int {
+                var count = 0
+                for (i in 0..2) {
+                    val lo = start + i * third
+                    val hi = if (i == 2) end else lo + third - 1
+                    if (repo.hasHrInWindow(id, lo, hi)) count++
+                }
+                return count
             }
-            return count
+            val chosen = chooseNightOwner(preferred, alternate, true, coverage(preferred), coverage(alternate))
+            if (chosen != preferred) return chosen
         }
-        return chooseNightOwner(preferred, HelioLab.ID, true, coverage(preferred), coverage(HelioLab.ID))
+        return preferred
     }
 
     /** Select a single source per minute of compatible HR data. Earlier lists

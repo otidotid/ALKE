@@ -69,11 +69,12 @@ class HelioNativeSource(
             var attempt = 0
             while (isActive) {
                 HelioLab.attemptCount.value++
-                try { connectedClassic(address, liveOnly); attempt = 0 }
+                try { TrexDiagnostics.add("Connection attempt " + HelioLab.attemptCount.value); connectedClassic(address, liveOnly); attempt = 0 }
                 catch (e: Exception) {
                     if (!currentCoroutineContext().isActive) throw e
                     val message = e.message.orEmpty().replace(Regex("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}"),"[address]").take(160)
                     HelioLab.linkFailure.value = e.javaClass.simpleName + if(message.isBlank()) "" else ": $message"
+                    TrexDiagnostics.add("Attempt ended: " + HelioLab.linkFailure.value)
                     say("Link failed · retrying")
                 } finally { connecting=false }
                 val backoff = longArrayOf(5, 15, 30, 60, 120, 300)
@@ -103,9 +104,9 @@ class HelioNativeSource(
     @android.annotation.SuppressLint("MissingPermission")
     private suspend fun connectedClassic(addr: String, diagnosticOnly: Boolean) = coroutineScope {
         HelioLab.authStatus.value = "Not attempted"
-        HelioLab.hrStatus.value = "R3 · live HR not enabled"
+        HelioLab.hrStatus.value = "R4 · live HR not enabled"
         HelioLab.batteryStatus.value = "Not read"
-        HelioLab.historyStatus.value = "R3 · health history not enabled"
+        HelioLab.historyStatus.value = "R4 · health history not enabled"
         HelioLab.liveState.update { it.clearedBiometrics().copy(connected=false, historyReady=false, backfilling=false, batteryPct=null) }
         connecting = true
         if (android.os.Build.VERSION.SDK_INT >= 31 &&
@@ -116,15 +117,20 @@ class HelioNativeSource(
             ?: error("Bluetooth unavailable")
         check(adapter.isEnabled) { "Bluetooth is disabled" }
         val device = adapter.getRemoteDevice(addr)
+        TrexDiagnostics.add("Selected device: type=${device.type}; bond=${device.bondState}; name matches=${TrexIdentity.acceptsName(device.name.orEmpty())}")
+        TrexDiagnostics.add("Matching bonded T-Rex devices: " + adapter.bondedDevices.count { TrexIdentity.acceptsName(it.name.orEmpty()) })
+        check(device.type != android.bluetooth.BluetoothDevice.DEVICE_TYPE_LE) { "Selected device is LE-only; choose Android-bonded Classic T-Rex" }
         check(device.bondState == android.bluetooth.BluetoothDevice.BOND_BONDED) { "Use the T-Rex already paired in Android Bluetooth settings" }
         val transport = TrexRfcommLink(device)
         var session: ChannelSession? = null
         var stage = "RFCOMM socket"
         try {
-            say("Connecting via secure RFCOMM · " + addr.takeLast(5))
+            say("Checking Bluetooth Classic services")
+            TrexDiagnostics.add("Checking Bluetooth Classic service")
             // Discovery can delay Classic connection; never unpair or remove an existing bond.
             runCatching { adapter.cancelDiscovery() }
-            transport.open(this) { status -> stage = status; say(status) }
+            probeTrexSdp(context, device, TrexRfcommCodec.service)
+            transport.open(this) { status -> stage = status; say(status); TrexDiagnostics.add(status) }
             connecting = false
             HelioLab.linkFailure.value = "None"
             if (diagnosticOnly) {
@@ -151,6 +157,7 @@ class HelioNativeSource(
                 check(s.isAuthenticated) { "Zepp authentication not confirmed" }
             } finally { auth.fill(0) }
             HelioLab.authStatus.value = "Authenticated"
+            TrexDiagnostics.add("Zepp authentication confirmed")
             HelioLab.markContact(context, addr)
             HelioLab.liveState.update { it.copy(connected=true) }
             repo.upsertDevice(id, addr, "Amazfit T-Rex Ultra 2")
@@ -170,9 +177,11 @@ class HelioNativeSource(
                 battery(level)
                 repo.insert(StreamBatch(battery=listOf(BatteryRow(System.currentTimeMillis()/1000,level.toDouble(),null))),id)
                 say("RFCOMM authenticated · battery verified")
+                TrexDiagnostics.add("Battery response validated")
             } else {
                 HelioLab.batteryStatus.value = "No valid battery response"
                 say("RFCOMM authenticated · battery unavailable")
+                TrexDiagnostics.add("Battery response unavailable")
             }
             transport.ended.await()
         } catch (e: Exception) {
@@ -180,7 +189,8 @@ class HelioNativeSource(
             if (stage == "Zepp authentication") HelioLab.authStatus.value = "Failed: " + e.javaClass.simpleName
             HelioLab.linkFailure.value = stage + ": " + e.javaClass.simpleName
             // Do not include protocol exception payloads in diagnostics.
-            throw IllegalStateException(stage + " failed (" + e.javaClass.simpleName + ")")
+            val detail = if (stage.endsWith("· connecting")) TrexDiagnostics.socketError(e) else e.javaClass.simpleName
+            throw IllegalStateException(stage + " failed: " + detail)
         } finally {
             session?.stop()
             transport.close()

@@ -38,6 +38,17 @@ class HelioWearablePolicyTest {
         assertEquals(6000, HelioWearablePolicy.selectSteps(-1, 6000))
         assertNull(HelioWearablePolicy.selectSteps(null, null))
     }
+    @Test fun connectedOffBodyDeviceCannotOverrideWornOrUnknownValidHr() {
+        val p = HelioWearablePolicy
+        val t = LiveState(connected=true, heartRate=91, wearDetected=true)
+        val h = helio.copy(wearDetected=false)
+        assertEquals(HelioWearablePolicy.Provider.TREX, p.selectHr(whoop,h,t,true)?.provider)
+        assertEquals(HelioWearablePolicy.Provider.WHOOP, p.selectHr(whoop,h,t,false)?.provider)
+        assertEquals(HelioWearablePolicy.Provider.TREX, p.selectHr(whoop.copy(wearDetected=false),h,t,false)?.provider)
+        assertNull(p.selectHr(whoop.copy(wearDetected=false),h,t.copy(wearDetected=false),true))
+        // Missing wear evidence is not proof of removal.
+        assertEquals(HelioWearablePolicy.Provider.HELIO, p.selectHr(LiveState(),helio,LiveState(),false)?.provider)
+    }
     @Test fun allSevenWearableCombinationsHaveExactlyOneHrProvider() {
         val p = HelioWearablePolicy
         val trex = LiveState(connected=true, heartRate=99, streamingLiveHR=true)

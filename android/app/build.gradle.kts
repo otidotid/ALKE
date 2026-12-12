@@ -279,6 +279,8 @@ tasks.withType<Test>().configureEach {
     // schema being materialised) and a stable, singly-owned directory to read.
     dependsOn(syncRoomSchemaSnapshot)
     systemProperty("room.schemaLocation", roomSchemaSnapshotDir.get().asFile.absolutePath)
+    // Use the canonical Maven Central host for Robolectric runtime artifacts; repo1 returned HTTP 429 in CI.
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
     // Gradle 8.7 validates a directory input before tests run, even when optional() is set.
     // The Sync task can legitimately have no output on cache hits / after clean; tracking
     // the task's output FILE COLLECTION avoids an invalid missing-directory input while

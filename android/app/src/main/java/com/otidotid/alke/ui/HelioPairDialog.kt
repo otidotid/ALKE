@@ -108,7 +108,7 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
                     }
                     HelioLab.setLiveOnly(ctx, !fullSync)
                     val now = System.currentTimeMillis()/1000
-                    viewModel.registerDevice(PairedDeviceRow(id=HelioLab.ID,brand="Amazfit",model="T-Rex Ultra 2",nickname="T-Rex Ultra 2",peripheralId=selected,sourceKind=SourceKind.huami.name,capabilities=if(fullSync) "hr,sleep,hrv,spo2,steps,workouts,battery" else "hr,battery",status=DeviceStatus.paired.name,addedAt=now,lastSeenAt=now),makeActive=viewModel.pairedDevices().none { it.status == DeviceStatus.active.name && it.brand.equals("WHOOP", ignoreCase=true) })
+                    viewModel.registerDevice(PairedDeviceRow(id=HelioLab.ID,brand="Amazfit",model="T-Rex Ultra 2",nickname="T-Rex Ultra 2",peripheralId=selected,sourceKind=SourceKind.huami.name,capabilities=if(fullSync) "battery" else "",status=DeviceStatus.paired.name,addedAt=now,lastSeenAt=now),makeActive=viewModel.pairedDevices().none { it.status == DeviceStatus.active.name && it.brand.equals("WHOOP", ignoreCase=true) })
                     viewModel.reconnectHelio()
                     onClose()
                 } catch (e: CancellationException) { throw e }
@@ -121,7 +121,7 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
         title = { Text("Connect T-Rex Ultra 2") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Sign in to Zepp to sync your T-Rex Ultra 2. Keep the watch paired in Zepp.")
+                Text("R3: secure Bluetooth Classic test. Keep the Android Bluetooth bond, then force stop Zepp before connecting. Health history is not enabled in this test.")
                 TextButton(onClick = { requestScan() }, enabled = !busy && !scanning) { Text(if (scanning) "Searching…" else "Find T-Rex Ultra 2") }
                 choices.forEach { device ->
                     TextButton(onClick = {
@@ -130,18 +130,18 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
                     }, enabled = !busy) {
                         Column {
                             Text(device.name + if (selected == device.address) "  ✓" else "")
-                            Text(if (device.origin.startsWith("Zepp")) "Zepp account" else "Nearby device", style = MaterialTheme.typography.bodySmall)
+                            Text(if (device.origin.startsWith("Zepp")) "Zepp account" else device.origin, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
                 if (!scanning && choices.isEmpty()) Text("No T-Rex found yet. Tap Find T-Rex Ultra 2.")
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Checkbox(checked = fullSync, onCheckedChange = { fullSync = it }, enabled = !busy)
-                    Text("Sync health history")
+                    Text("Authenticate and read battery")
                 }
                 if (fullSync) {
                     Button(onClick = { scanning = false; showZepp = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Sign in with Zepp") }
-                    if (zeppAddress == selected && zeppAddress != null) Text("T-Rex is ready to connect.")
+                    if (zeppAddress == selected && zeppAddress != null) Text("Zepp key available. Select the matching Android-bonded T-Rex.")
                     else {
                         Text("Or enter your existing device key. Leave blank to reuse a saved key.")
                         OutlinedTextField(value = key, onValueChange = { key = it }, label = { Text("Zepp authentication key") }, singleLine = true, visualTransformation = PasswordVisualTransformation())

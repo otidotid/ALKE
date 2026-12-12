@@ -60,7 +60,8 @@ internal object WearAwareStepsFusion {
                 w.steps != null -> Provider.WHOOP
                 else -> null
             }
-            Minute(time, h.wear, w.wear, source, h.steps ?: w.steps)
+            val steps = h.steps ?: w.steps ?: if (h.wear == Wear.OFF_BODY && w.wear == Wear.OFF_BODY) 0.0 else null
+            Minute(time, h.wear, w.wear, source, steps)
         })
     }
 }

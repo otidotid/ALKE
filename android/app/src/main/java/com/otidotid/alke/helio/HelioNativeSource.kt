@@ -406,6 +406,18 @@ class HelioNativeSource(
         val channel = s.services.has(Endpoints.HISTORY)
         val ctrl = Channel<GdspMessage>(128)
         val data = Channel<ByteArray>(256)
+        val store = HelioHistoryStore(repo, id, zone)
+        val prefs = context.getSharedPreferences("trex-history-cursors-r5", Context.MODE_PRIVATE)
+        val checkpoints = linkedMapOf<String,Long>()
+        var refreshed = false
+        var storedAny = false
+        fun commitCheckpoints() {
+            if (checkpoints.isNotEmpty()) {
+                val editor = prefs.edit()
+                checkpoints.forEach { (key,value) -> editor.putLong(key,value) }
+                check(editor.commit()) { "History checkpoint commit failed" }
+            }
+        }
         val listeners = launch(start = CoroutineStart.UNDISPATCHED) {
             launch(start = CoroutineStart.UNDISPATCHED) {
                 transport.historyDataNotifications.collect { data.send(it) }
@@ -424,8 +436,6 @@ class HelioNativeSource(
             val advertised = version?.supportedTypes()
             TrexDiagnostics.add("GDSP supported types: " + (advertised?.joinToString(",") ?: "no version response"))
             val specs = if (advertised == null) emptyList() else HistoryTypeSpecs.plan(advertised, s.features).filter { it.parser != null && it.code in setOf(1,2,5,18,19,37,38,46,56,58,72,73,76,78,86,87) }
-            val store = HelioHistoryStore(repo, id, zone)
-            val prefs = context.getSharedPreferences("trex-history-cursors-r5", Context.MODE_PRIVATE)
             val now = System.currentTimeMillis() / 1000
             var failures = 0
             var count = 0
@@ -450,6 +460,7 @@ class HelioNativeSource(
                             when (val parsed = parser.parse(chunk.payload, parseContext)) {
                                 is ParseResult.Failure -> { failures++; TrexDiagnostics.add("GDSP type ${spec.code}: decode failed"); break }
                                 is ParseResult.Success -> {
+                                    if (parsed.records.isNotEmpty()) storedAny = true
                                     store.accept(parsed.records)
                                     if (parsed.records.isNotEmpty()) HelioLab.markContact(context, addr)
                                     count += parsed.records.size
@@ -465,7 +476,7 @@ class HelioNativeSource(
                                     val next = parsed.nextCursor
                                     if (next == null || next <= cursor || next > now+86400) { if (parsed.records.isNotEmpty()) failures++; break }
                                     val saved = if (spec.code == 72) (next-2*86400).coerceAtLeast(cursor) else next
-                                    prefs.edit().putLong(key, saved.coerceAtMost(now)).apply()
+                                    checkpoints[key] = saved.coerceAtMost(now)
                                     if (!spec.loops) break
                                     previous = PreviousChunk(cursor, chunk.headerTime)
                                     cursor = next
@@ -480,6 +491,8 @@ class HelioNativeSource(
             HelioLab.historyStatus.value="Processing stored health data"
             say("Processing stored health data")
             store.refreshDays()
+            commitCheckpoints()
+            refreshed = true
             val complete = version != null && specs.isNotEmpty() && failures == 0 && transport.active
             publishHistoryState(ready=true, syncing=false, completed=complete,
                 error=if (complete) null else "T-Rex history incomplete")
@@ -494,8 +507,17 @@ class HelioNativeSource(
             complete
         } finally {
             listeners.cancel()
-            withContext(NonCancellable) { listeners.join() }
-            ctrl.close(); data.close()
+            withContext(NonCancellable) {
+                listeners.join()
+                ctrl.close(); data.close()
+                // Only checkpoint stored data after the existing daily materialization succeeds.
+                if (!refreshed && storedAny) {
+                    try {
+                        val recovered = withTimeoutOrNull(20000L) { store.refreshDays(); commitCheckpoints(); true }
+                        TrexDiagnostics.add("Interrupted pass materialized=" + (recovered==true))
+                    } catch (e: Exception) { TrexDiagnostics.add("Interrupted pass materialization: " + e.javaClass.simpleName) }
+                }
+            }
         }
     }
 }

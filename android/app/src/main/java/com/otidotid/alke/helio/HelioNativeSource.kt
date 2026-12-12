@@ -65,6 +65,7 @@ class HelioNativeSource(
         old?.cancel()
         runner = scope.launch {
             old?.join()
+            HelioLab.loadContact(context, address)
             var attempt = 0
             while (isActive) {
                 HelioLab.attemptCount.value++
@@ -81,8 +82,8 @@ class HelioNativeSource(
         }
     }
     fun syncNow() { request.trySend(Unit); if (runner?.isActive != true) reconnect() }
-    @Synchronized fun reconnect() {
-        if(runner?.isActive==true) return
+    @Synchronized fun reconnect(force: Boolean = false) {
+        if(!force && runner?.isActive==true) return
         address?.let { startLink(it) }
     }
     @Synchronized override fun stop() { runner?.cancel(); say("Disconnected"); HelioLab.liveState.update { it.clearedBiometrics().copy(connected=false, historyReady=false, backfilling=false, batteryPct=null) } }
@@ -116,6 +117,7 @@ class HelioNativeSource(
             if (channel) lastChannelHr=arrival
             lastHrArrival=arrival
             received++
+            HelioLab.markContact(context, addr)
             HelioLab.hrStatus.value = (if(channel) "Zepp channel" else "Standard BLE") + " · $received readings"
             HelioLab.liveState.update { state ->
                 val next = if (rr.isNotEmpty()) state.withRRIntervals(rr) else state
@@ -130,11 +132,19 @@ class HelioNativeSource(
         }
         suspend fun publishBattery(pct: Int) {
             if (pct in 0..100) {
+                HelioLab.markContact(context, addr)
                 HelioLab.liveState.update { it.copy(batteryPct=pct.toDouble()) }
                 battery(pct)
                 HelioLab.batteryStatus.value="$pct% received"
                 repo.insert(StreamBatch(battery=listOf(BatteryRow(System.currentTimeMillis()/1000,pct.toDouble(),null))),id)
             }
+        }
+        // Do not leave an unauthenticated full-sync link parked forever. A standard
+        // HR broadcast may still work; give it a bounded grace period before retrying.
+        suspend fun awaitFallback(reason: String) {
+            say(reason)
+            val disconnected = withTimeoutOrNull(60_000L) { gatt.connected.first { !it } }
+            if (disconnected == null) throw IllegalStateException("Full sync unavailable; retry authentication")
         }
         try {
             HelioLab.authStatus.value="Not attempted"
@@ -147,7 +157,7 @@ class HelioNativeSource(
                 throw SecurityException("Nearby devices permission is required")
             }
             say("Connecting using original Unstrap GATT · " + addr.takeLast(5))
-            gatt.connect()
+            withTimeout(30_000L) { gatt.connect() }
             connecting=false
             HelioLab.linkFailure.value="None"
             say("BLE connected · services discovered")
@@ -191,14 +201,13 @@ class HelioNativeSource(
                 if (!currentCoroutineContext().isActive) throw e
                 HelioLab.authStatus.value="Secure key unavailable · live HR only"
                 HelioLab.historyStatus.value="Authentication key storage unavailable"
-                say("Secure key unavailable · standard HR fallback")
-                gatt.connected.first { !it }
+                awaitFallback("Secure key unavailable · standard HR fallback")
                 return@coroutineScope
             }
             if(auth==null) {
                 HelioLab.authStatus.value="Key missing · live HR only"
                 HelioLab.historyStatus.value="Authentication required"
-                gatt.connected.first { !it }
+                awaitFallback("Key missing · standard HR fallback")
                 return@coroutineScope
             }
             // Match the pinned reference: negotiate channel at its default payload size.
@@ -213,17 +222,17 @@ class HelioNativeSource(
                 session=s
                 s.start(this)
                 delay(150)
-                s.handshake(auth)
+                withTimeout(30_000L) { s.handshake(auth) }
             } catch(e:Exception) {
                 if(!currentCoroutineContext().isActive) throw e
                 HelioLab.authStatus.value="Failed: "+e.javaClass.simpleName
                 HelioLab.historyStatus.value="Blocked by authentication"
-                say("Zepp auth failed · standard HR fallback")
                 s.stop(); session=null
-                gatt.connected.first { !it }
+                awaitFallback("Zepp auth failed · standard HR fallback")
                 return@coroutineScope
             } finally { auth.fill(0) }
             HelioLab.authStatus.value="Authenticated"
+            HelioLab.markContact(context, addr)
             say("Authenticated · ready for history")
             publishHistoryState(ready=true,syncing=false)
             if(s.services.has(Endpoints.CONNECT)) {
@@ -244,7 +253,7 @@ class HelioNativeSource(
             if(batt!=null) publishBattery(batt.level)
             else if(HelioLab.batteryStatus.value=="Not read") HelioLab.batteryStatus.value="No valid battery response"
             // Start the authenticated live stream, not merely a GATT notification subscription.
-            if(s.services.has(Endpoints.HEART_RATE)) {
+            if(s.services.has(Endpoints.HEART_RATE) && s.services.has(Endpoints.OPEN_APP)) {
                 jobs += launch(start=CoroutineStart.UNDISPATCHED) {
                     s.messagesFor(Endpoints.HEART_RATE).collect { p -> LiveHeartRate.parsePush(p)?.let { acceptHr(it,channel=true) } }
                 }
@@ -277,6 +286,7 @@ class HelioNativeSource(
                     }
                 }
             }
+            else if (received == 0L) HelioLab.hrStatus.value="No supported active HR endpoint · waiting for broadcast"
             if(s.services.has(DeviceFeatures.ENDPOINT)) {
                 s.features=runCatching { DeviceFeatures.parseMessage(s.request(DeviceFeatures.ENDPOINT,DeviceFeatures.request,5000) { it.isNotEmpty() && it.u8(0)==DeviceFeatures.REPLY }) }.getOrNull()
             }
@@ -284,7 +294,7 @@ class HelioNativeSource(
                 try {
                     HelioLab.historyStatus.value="Syncing"
                     publishHistoryState(ready=true,syncing=true)
-                    history(gatt,s)
+                    history(gatt,s,addr)
                 } catch(e:Exception) {
                     if(!currentCoroutineContext().isActive) throw e
                     HelioLab.historyStatus.value="Incomplete: "+e.javaClass.simpleName
@@ -299,12 +309,11 @@ class HelioNativeSource(
             withContext(NonCancellable + Dispatchers.Main.immediate) { gatt.close() }
             connecting=false
             HelioLab.liveState.update { it.clearedBiometrics().copy(connected=false, historyReady=false, backfilling=false, batteryPct=null) }
-            HelioLab.hrStatus.value="Disconnected · no live HR"
-            HelioLab.batteryStatus.value="Disconnected"
+            if (HelioLab.hrStatus.value.contains("readings")) HelioLab.hrStatus.value="Disconnected · no live HR"
         }
     }
 
-    private suspend fun history(gatt: GattClient, s: ChannelSession) = coroutineScope {
+    private suspend fun history(gatt: GattClient, s: ChannelSession, addr: String) = coroutineScope {
         val channel = s.services.has(Endpoints.HISTORY)
         val ctrl = Channel<GdspMessage>(Channel.UNLIMITED)
         val data = Channel<ByteArray>(Channel.UNLIMITED)
@@ -351,6 +360,7 @@ class HelioNativeSource(
                                 is ParseResult.Failure -> { failures++; log("T-Rex history type ${spec.code}: decode failed"); break }
                                 is ParseResult.Success -> {
                                     store.accept(parsed.records)
+                                    if (parsed.records.isNotEmpty()) HelioLab.markContact(context, addr)
                                     count += parsed.records.size
                                     if (spec.followedBy != null) {
                                         val detail = client.fetch(spec.followedBy.code, cursor, zone)

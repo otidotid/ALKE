@@ -266,13 +266,16 @@ fun DevicesScreen(
             val isTrex = device.id == com.otidotid.alke.trex.TrexLab.ID
             val isHelio = com.otidotid.alke.helio.HelioWearablePolicy.isAmazfit(device.id)
             val deviceLive = if (isTrex) trexLive else helioLive
+            val wearLive = if (isHelio) deviceLive else live
+            val showWear = isHelio || (SourceCoordinator.isWhoop(device) && device.status == DeviceStatus.active.name)
             DeviceCard(
                 device = device,
-                trexStatus = if (isTrex) when {
-                    trexLive.connected && trexLive.streamingLiveHR && trexLive.heartRate != null -> "HR live"
-                    trexLive.connected && trexLive.historyReady -> "Authenticated"
-                    trexLive.connected -> "BLE only"
-                    else -> "Offline"
+                trexStatus = if (showWear) when {
+                    !wearLive.connected -> "Offline"
+                    wearLive.wearDetected == false || wearLive.autoWearPowerSaving -> "Off body"
+                    wearLive.wearDetected == true -> "On body"
+                    wearLive.heartRate != null -> "HR live"
+                    else -> "Wear unknown"
                 } else null,
                 trexDetail = if (isTrex) if (trexLive.connected) "$trexAuth · $trexHr" else trexStatus else null,
                 trexLastResponse = if (isTrex) if (trexContact > 0L) "Last response ${relativeAgo(trexContact)}" else "No verified device response yet" else null,
@@ -887,7 +890,7 @@ private fun DeviceCard(
                     Spacer(Modifier.width(6.dp))
                 }
                 if (trexStatus != null) {
-                    StatePill(trexStatus, tone = if (trexStatus == "HR live" || trexStatus == "Authenticated") StrandTone.Positive else StrandTone.Neutral)
+                    StatePill(trexStatus, tone = if (trexStatus == "HR live" || trexStatus == "On body") StrandTone.Positive else StrandTone.Neutral)
                 } else StatePill(device, isActive, isLiveConnected, bondRefused, isReconnecting)
             }
 
@@ -925,7 +928,7 @@ private fun DeviceCard(
             if (liveBatteryPct != null) {
                 BatteryTube(pct = liveBatteryPct, charging = liveCharging)
             }
-            if (trexDetail != null && trexStatus != "HR live") {
+            if (trexDetail != null && trexStatus != "HR live" && trexStatus != "On body") {
                 Text(trexDetail, style = AlkeType.footnote, color = Palette.textSecondary, maxLines = 2)
             }
             if (autoWearPowerSaving) {

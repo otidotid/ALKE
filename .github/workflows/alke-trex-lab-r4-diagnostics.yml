@@ -95,6 +95,8 @@ jobs:
           done
       - name: Run Helio protocol, database and ALKE regression gate
         working-directory: android
+        env:
+          ALKE_ROBOLECTRIC_DIR: ${{ github.workspace }}/.ci-robolectric
         run: |
           chmod +x gradlew
           ./gradlew -PstagingRelease --no-daemon :app:testPersonalDebugUnitTest \

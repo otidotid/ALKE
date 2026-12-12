@@ -965,12 +965,6 @@ fun TodayScreen(
     // moves. On-device WHOOP 5/MG steps still take precedence. (#150)
     var importedStepsForDay by remember { mutableStateOf<Int?>(null) }
     var stepsAverage30 by remember { mutableStateOf<Pair<Double?, Int>>(null to 0) }
-    LaunchedEffect(days, selectedDayKey, enabledDashboardCards, importedStepsForDay) {
-        stepsAverage30 = if (DashboardCard.STEPS_AVERAGE_30 in enabledDashboardCards) {
-            val readings = buildSeriesVitalDetail(viewModel, "steps_est")?.readings.orEmpty()
-            rollingStepsAverage(readings, java.time.LocalDate.parse(selectedDayKey))
-        } else null to 0
-    }
     LaunchedEffect(days, selectedDayKey) {
         // Today's steps keep moving after the manual one-shot HC import, so the stored row goes
         // stale within minutes, top it up with ONE live StepsRecord read before the stored-row
@@ -1001,7 +995,41 @@ fun TodayScreen(
         )
     }.collectAsState(initial = emptyList())
     val stepsEstForDay = stepsEstRows.lastOrNull()?.value?.let { Math.round(it).toInt() }
+    // Keep the sleep-onset counter path intact; this resolver combines calendar-day WHOOP4/Helio evidence.
+    val wearProjectionRows by remember(viewModel.activeStrapId, selectedDayKey) {
+        kotlinx.coroutines.flow.combine(listOf(
+            "steps_wear_fused", "steps_wear_covered", "steps_wear_expected",
+            "steps_wear_helio_minutes", "steps_wear_whoop_minutes"
+        ).map { key -> viewModel.repo.metricSeriesComputedUnionFlow(
+            viewModel.activeStrapId,key,selectedDayKey,selectedDayKey)
+        }) { rows -> rows.toList().flatten() }
+    }.collectAsState(initial = emptyList())
+    var wearStepReading by remember(selectedDayKey,viewModel.activeStrapId) {
+        mutableStateOf<com.otidotid.alke.analytics.WearAwareStepsSelection.Reading?>(null)
+    }
+    LaunchedEffect(days,selectedDayKey,stepsEstRows,importedStepsForDay,wearProjectionRows) {
+        wearStepReading = try {
+            if (com.otidotid.alke.helio.HelioLab.enabled &&
+                viewModel.pairedDevices().any { it.id == com.otidotid.alke.helio.HelioLab.ID })
+                viewModel.repo.resolvedDailySteps(viewModel.activeStrapId,selectedDayKey,selectedDayKey)[selectedDayKey]
+            else null
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { null }
+    }
+    val wearChoice = wearStepReading?.takeUnless {
+        selectedDayOffset == 0 && dayCycleMode == DayCycleMode.SLEEP_ONSET && activeDayCycle?.steps != null
+    }
+    val selectedStepsMetric = if (wearChoice != null) stepResolvedDisplayMetric?.copy(steps=null) else stepResolvedDisplayMetric
+    val selectedStepsMeasured = if (wearChoice != null) wearChoice.value.takeUnless { wearChoice.estimated || wearChoice.partial } else importedStepsForDay
+    val selectedStepsEstimated = if (wearChoice != null) wearChoice.value.takeIf { wearChoice.estimated || wearChoice.partial } else stepsEstForDay
 
+
+    LaunchedEffect(days, selectedDayKey, enabledDashboardCards, importedStepsForDay, wearStepReading, stepsEstRows) {
+        stepsAverage30 = if (DashboardCard.STEPS_AVERAGE_30 in enabledDashboardCards) {
+            val readings = buildSeriesVitalDetail(viewModel, "steps_est")?.readings.orEmpty()
+            rollingStepsAverage(readings, java.time.LocalDate.parse(selectedDayKey))
+        } else null to 0
+    }
     // The selected day's representative activity class for the Steps tile icon (#316 / @63). Reads the day's
     // step samples (now carrying `activityClass` after the v13 column) over the local-day window and takes the
     // LAST non-null class as "what the wrist was doing most recently today" (0=still, 1=walk, 2=run). null when
@@ -1898,7 +1926,7 @@ fun TodayScreen(
                             }
                             Box(modifier = Modifier.fillMaxWidth().staggeredAppear(stagger)) {
                                 MetricGrid(
-                                    d = stepResolvedDisplayMetric,
+                                    d = selectedStepsMetric,
                                     w = window,
                                     recoveryCalibration = recoveryCalibration,
                                     lastScoredCharge = lastScoredCharge,
@@ -1912,13 +1940,13 @@ fun TodayScreen(
                                     effortForDay = effortForDay,   // #1001: same figure as the hero ring
                                     latestWeightKg = weightKg,
                                     profileWeightKg = profileWeightKg,
-                                    importedStepsForDay = importedStepsForDay,
-                                    estimatedStepsForDay = stepsEstForDay,
+                                    importedStepsForDay = selectedStepsMeasured,
+                                    estimatedStepsForDay = selectedStepsEstimated,
                                     caloriesForDay = caloriesDisplayForSelectedDay?.value,
                                     caloriesEstimated = caloriesDisplayForSelectedDay?.estimated == true,
                                     caloriesSpark = caloriesSpark,                    // #616: imported-first trend
                                     stepActivityClassForDay = stepActivityClassForDay,
-                                    stepsEstimateCaption = stepsEstimateCaption(profileStore),
+                                    stepsEstimateCaption = wearChoice?.source ?: stepsEstimateCaption(profileStore),
                                     // Resolve the semantic engine headline at the composable UI boundary.
                                     // This preference read is cheap and only feeds the otherwise-empty tile.
                                     stepsCalibrationPrompt = stepsCalibrationPrompt(context, profileStore),
@@ -1971,7 +1999,7 @@ fun TodayScreen(
                         TodaySection.YOUR_CARDS -> YourCardsSection(
                             cards = visibleDashboardCards,
                             stepsAverage30 = stepsAverage30,
-                            day = stepResolvedDisplayMetric,
+                            day = selectedStepsMetric,
                             carriedDay = lastScoredRecoveryDay,
                             vitalsDay = lastVitalsDay,
                             spo2Day = lastSpo2Day,
@@ -1983,8 +2011,8 @@ fun TodayScreen(
                             fitnessAge = fitnessAgeToday,
                             vo2max = vo2maxToday,
                             vitality = vitalityToday,
-                            importedStepsForDay = importedStepsForDay,
-                            estimatedStepsForDay = stepsEstForDay,
+                            importedStepsForDay = selectedStepsMeasured,
+                            estimatedStepsForDay = selectedStepsEstimated,
                             caloriesForDay = caloriesDisplayForSelectedDay?.value,
                             caloriesEstimated = caloriesDisplayForSelectedDay?.estimated == true,
                             hydrationTotalMl = hydrationTotalMl,

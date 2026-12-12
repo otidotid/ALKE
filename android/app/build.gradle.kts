@@ -279,7 +279,13 @@ tasks.withType<Test>().configureEach {
     // schema being materialised) and a stable, singly-owned directory to read.
     dependsOn(syncRoomSchemaSnapshot)
     systemProperty("room.schemaLocation", roomSchemaSnapshotDir.get().asFile.absolutePath)
-    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    // CI prefetches the pinned, verified Android runtime; tests do not fetch it mid-run.
+    // Local development continues to resolve it normally through the Google-hosted Central mirror.
+    systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
+    System.getenv("ALKE_ROBOLECTRIC_DIR")?.takeIf { it.isNotBlank() }?.let { runtimeDir ->
+        systemProperty("robolectric.dependency.dir", runtimeDir)
+        inputs.dir(runtimeDir).withPropertyName("robolectricRuntime")
+    }
     // Gradle 8.7 validates a directory input before tests run, even when optional() is set.
     // The Sync task can legitimately have no output on cache hits / after clean; tracking
     // the task's output FILE COLLECTION avoids an invalid missing-directory input while

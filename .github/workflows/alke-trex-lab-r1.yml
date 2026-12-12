@@ -1,12 +1,12 @@
-name: ALKE - TREX R1 device validation
+name: ALKE - TREX R2 device validation
 on:
   push:
-    branches: [alke/trex-lab-r1]
+    branches: [alke/trex-lab-r2]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: alke-trex-lab-r1
+  group: alke-trex-lab-r2
   cancel-in-progress: true
 jobs:
   native:
@@ -78,7 +78,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ALKE-TREX-R1-regression-evidence
+          name: ALKE-TREX-R2-regression-evidence
           path: |
             android/app/build/test-results/testPersonalDebugUnitTest/
             android/app/build/reports/tests/testPersonalDebugUnitTest/
@@ -96,17 +96,17 @@ jobs:
           mkdir -p helio-native-output
           "$bt/aapt" dump badging "$apk" > helio-native-output/badging.txt
           grep -F "name='com.otidotid.alke.trex.debug'" helio-native-output/badging.txt
-          grep -F "versionCode='1'" helio-native-output/badging.txt
+          grep -F "versionCode='2'" helio-native-output/badging.txt
           grep -F "application-label:'ALKE - TREX'" helio-native-output/badging.txt
           unzip -t "$apk" >/dev/null
           ! unzip -Z1 "$apk" | grep -Eq '(\.p12$|\.jks$|\.keystore$|\.noopbak$|\.alkebak$)'
           unzip -Z1 "$apk" | grep -F 'assets/helio-protocol-license/SOURCE.txt'
           "$bt/apksigner" verify --print-certs "$apk"
-          cp "$apk" helio-native-output/ALKE-TREX-R1-integration-candidate-staging.apk
+          cp "$apk" helio-native-output/ALKE-TREX-R2-integration-candidate-staging.apk
           cp "$bt/lib/apksigner.jar" helio-native-output/
           (cd helio-native-output && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: ALKE-TREX-R1-integration-candidate
+          name: ALKE-TREX-R2-integration-candidate
           path: helio-native-output/
           if-no-files-found: error

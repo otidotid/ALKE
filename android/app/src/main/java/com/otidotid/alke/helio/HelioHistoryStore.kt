@@ -26,9 +26,14 @@ internal class HelioHistoryStore(private val repo: WhoopRepository, private val 
             if (!goodTime(r.timestamp)) continue
             touched += date(r.timestamp)
             when (r) {
-                is ActivitySample -> if (!r.isBlank && r.isWorn) {
-                    r.heartRate?.let { hr += HrRow(r.timestamp, it) }
-                    if (r.steps in 0..254) event(r.timestamp, "minute_steps", r.steps)
+                is ActivitySample -> if (!r.isBlank) {
+                    // Bank actual historical wear independently of HR and step validity.
+                    // No record / blank slot is UNKNOWN, not an off-body observation.
+                    event(r.timestamp, "minute_wear", if (r.isWorn) 1 else 0)
+                    if (r.isWorn) {
+                        r.heartRate?.let { hr += HrRow(r.timestamp, it) }
+                        if (r.steps in 0..254) event(r.timestamp, "minute_steps", r.steps)
+                    }
                 }
                 is SecondHeartRate -> r.heartRate?.let { hr += HrRow(r.timestamp, it) }
                 is SpotHeartRate -> r.heartRate?.let { hr += HrRow(r.timestamp, it) }

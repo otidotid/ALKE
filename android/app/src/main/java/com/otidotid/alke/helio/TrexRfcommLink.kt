@@ -46,9 +46,6 @@ internal class TrexRfcommLink(private val device: BluetoothDevice) : StrapLink, 
     @Volatile var lastTraffic = 0L
         private set
     val active: Boolean get() = !ended.isCompleted
-    suspend fun keepAlive() {
-        if (session >= 0 && active) send(9, byteArrayOf(session.toByte(),0,0,0))
-    }
 
     override val controlNotifications: Flow<ByteArray> = control
     override val dataNotifications: Flow<ByteArray> = data
@@ -150,8 +147,8 @@ internal class TrexRfcommLink(private val device: BluetoothDevice) : StrapLink, 
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                endReason = "Frame router: " + e.javaClass.simpleName
-                TrexDiagnostics.add(endReason)
+                if (endReason == "Session ended") endReason = "Frame router: " + e.javaClass.simpleName
+                TrexDiagnostics.add("Frame router: " + e.javaClass.simpleName)
             } finally { ended.complete(Unit) }
         }
     }

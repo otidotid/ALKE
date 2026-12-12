@@ -34,7 +34,8 @@ private fun existingHelioChoices(context: Context): List<HelioChoice> {
     val connectedAddresses = connected.map { it.address }.toSet()
     return (connected + bonded).distinctBy { it.address }.mapNotNull { device ->
         val name = runCatching { device.name }.getOrNull().orEmpty()
-        if (!TrexIdentity.acceptsName(name)) return@mapNotNull null
+        val known = HelioLab.hasAddressBoundKey(context, device.address)
+        if (!TrexIdentity.acceptsName(name) && !known) return@mapNotNull null
         if (device.type == android.bluetooth.BluetoothDevice.DEVICE_TYPE_LE) return@mapNotNull null
         HelioChoice(device.address, name, if (device.address in connectedAddresses) "Connected in Android" else "Paired in Android")
     }
@@ -109,7 +110,7 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
                     }
                     HelioLab.setLiveOnly(ctx, !fullSync)
                     val now = System.currentTimeMillis()/1000
-                    viewModel.registerDevice(PairedDeviceRow(id=HelioLab.ID,brand="Amazfit",model="T-Rex Ultra 2",nickname="T-Rex Ultra 2",peripheralId=selected,sourceKind=SourceKind.huami.name,capabilities=if(fullSync) "battery" else "",status=DeviceStatus.paired.name,addedAt=now,lastSeenAt=now),makeActive=viewModel.pairedDevices().none { it.status == DeviceStatus.active.name && it.brand.equals("WHOOP", ignoreCase=true) })
+                    viewModel.registerDevice(PairedDeviceRow(id=HelioLab.ID,brand="Amazfit",model="T-Rex Ultra 2",nickname="T-Rex Ultra 2",peripheralId=selected,sourceKind=SourceKind.huami.name,capabilities=if(fullSync) "hr,sleep,hrv,spo2,steps,workouts,battery" else "",status=DeviceStatus.paired.name,addedAt=now,lastSeenAt=now),makeActive=viewModel.pairedDevices().none { it.status == DeviceStatus.active.name && it.brand.equals("WHOOP", ignoreCase=true) })
                     viewModel.reconnectHelio()
                     onClose()
                 } catch (e: CancellationException) { throw e }
@@ -122,7 +123,7 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
         title = { Text("Connect T-Rex Ultra 2") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("R4: automatic Classic diagnostics. Keep the existing Android Bluetooth bond and force stop Zepp before connecting. Health history is not enabled.")
+                Text("Keep your existing Android Bluetooth bond and force stop Zepp before connecting. ALKE reads authenticated live heart rate and supported health history over Classic.")
                 TextButton(onClick = { requestScan() }, enabled = !busy && !scanning) { Text(if (scanning) "Searching…" else "Find T-Rex Ultra 2") }
                 choices.forEach { device ->
                     TextButton(onClick = {
@@ -138,7 +139,7 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
                 if (!scanning && choices.isEmpty()) Text("No T-Rex found yet. Tap Find T-Rex Ultra 2.")
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Checkbox(checked = fullSync, onCheckedChange = { fullSync = it }, enabled = !busy)
-                    Text("Authenticate and read battery")
+                    Text("Authenticate and sync health data")
                 }
                 if (fullSync) {
                     Button(onClick = { scanning = false; showZepp = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Sign in with Zepp") }

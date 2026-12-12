@@ -1479,6 +1479,9 @@ interface WhoopDao : DeviceRegistryDao {
     @Query("SELECT * FROM hrSample WHERE deviceId = :deviceId ORDER BY ts DESC LIMIT 1")
     suspend fun latestHr(deviceId: String): HrSample?
 
+    @Query("SELECT * FROM hrSample WHERE deviceId = :deviceId AND bpm BETWEEN 35 AND 220 AND ts <= :now ORDER BY ts DESC LIMIT 1")
+    suspend fun latestValidTodayHr(deviceId: String, now: Long): HrSample?
+
     /** Latest battery sample for a device (most recent ts), or null. */
     @Query("SELECT * FROM battery WHERE deviceId = :deviceId ORDER BY ts DESC LIMIT 1")
     suspend fun latestBattery(deviceId: String): BatterySample?

@@ -1,5 +1,6 @@
 package com.otidotid.alke.trex
 
+import com.otidotid.alke.helio.HelioWearablePolicy
 import org.junit.Assert.*
 import org.junit.Test
 

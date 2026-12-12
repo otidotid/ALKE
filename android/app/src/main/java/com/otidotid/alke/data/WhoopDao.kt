@@ -761,6 +761,16 @@ interface WhoopDao : DeviceRegistryDao {
     )
     suspend fun events(deviceId: String, from: Long, to: Long, limit: Int): List<EventRow>
 
+    // Wear transitions are device-timestamped; a clock reset/reboot invalidates
+    // the previous contact state until there is new evidence.
+    @Query(
+        "SELECT * FROM event WHERE deviceId = :deviceId AND ts >= :from AND ts <= :to " +
+            "AND (kind LIKE 'WRIST_ON(%' OR kind LIKE 'WRIST_OFF(%' OR kind LIKE 'BOOT(%' " +
+            "OR kind LIKE 'BOOT_REPORT(%' OR kind LIKE 'RTC_LOST(%' OR kind LIKE 'SET_RTC(%') " +
+            "ORDER BY ts ASC, kind ASC LIMIT :limit"
+    )
+    suspend fun stepWearEvents(deviceId: String, from: Long, to: Long, limit: Int): List<EventRow>
+
     @Query(
         "SELECT * FROM event WHERE deviceId = :deviceId AND kind = :kind " +
             "AND ts >= :from AND ts <= :to ORDER BY ts ASC LIMIT :limit"

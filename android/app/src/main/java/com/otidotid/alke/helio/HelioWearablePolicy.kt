@@ -14,7 +14,7 @@ internal object HelioWearablePolicy {
         val order = if (workout) listOf(Provider.HELIO to helio, Provider.TREX to trex, Provider.WHOOP to whoop)
             else listOf(Provider.WHOOP to whoop, Provider.HELIO to helio, Provider.TREX to trex)
         return order.firstNotNullOfOrNull { (provider, state) ->
-            state.heartRate?.takeIf { state.connected && it in 30..220 }?.let { SelectedHr(provider, it) }
+            state.heartRate?.takeIf { state.connected && state.wearDetected != false && it in 30..220 }?.let { SelectedHr(provider, it) }
         }
     }
 

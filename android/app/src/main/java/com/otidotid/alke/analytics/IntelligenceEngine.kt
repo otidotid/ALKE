@@ -919,7 +919,7 @@ object IntelligenceEngine {
             val stored = repo.sleepSessionsForDevice(owner, from, to, 4000)
                 .mapNotNull { AnalyticsEngine.sleepSessionFromProvided(it) }
             when {
-                (owner != importedDeviceId || owner == com.otidotid.alke.helio.HelioLab.ID) && stored.isNotEmpty() -> {
+                (owner != importedDeviceId || com.otidotid.alke.helio.HelioWearablePolicy.isAmazfit(owner)) && stored.isNotEmpty() -> {
                     dayDiag(SleepStagerTrace.hrOnlyGateLine(
                         day = day, attempted = false, reason = "stored-hypnogram",
                         gravRows = grav.size, storedNights = stored.size,
@@ -1353,7 +1353,7 @@ object IntelligenceEngine {
             // UN-coalesced registered WHOOP family (null for a ring/import/unknown → never cached; a ring's
             // providedSleep could change a day without an HR move), memoised per owner. WHOOP4 and WHOOP5 are
             // both cacheable. Mirrors the Swift gate's inline DeviceFamily.forRegistryDevice.
-            val cacheOwnerFamily: DeviceFamily? = if (dayCacheEligible && cloudDay == null && !candidatePriorities.any { it.first == com.otidotid.alke.helio.HelioLab.ID }) {
+            val cacheOwnerFamily: DeviceFamily? = if (dayCacheEligible && cloudDay == null && !candidatePriorities.any { com.otidotid.alke.helio.HelioWearablePolicy.isAmazfit(it.first) }) {
                 if (!cacheFamilyByOwner.containsKey(owner)) {
                     cacheFamilyByOwner[owner] = ownerSource?.registeredWhoopFamily(owner)
                 }
@@ -3430,7 +3430,7 @@ object IntelligenceEngine {
         repo: WhoopRepository, importedDeviceId: String, owner: String, candidates: List<Pair<String, Int>>,
         hr: List<com.otidotid.alke.data.HrSample>, from: Long, to: Long, dayStart: Long, dayEnd: Long,
     ): List<com.otidotid.alke.data.HrSample> {
-        if (com.otidotid.alke.helio.HelioLab.enabled && candidates.any { it.first == com.otidotid.alke.helio.HelioLab.ID })
+        if (com.otidotid.alke.helio.HelioLab.enabled && candidates.any { com.otidotid.alke.helio.HelioWearablePolicy.isAmazfit(it.first) })
             return repo.hrSamplesUnion(importedDeviceId, dayStart, dayEnd, STREAM_LIMIT)
         return AnalyticsEngine.daySliceFromNight(hr, from, to, dayStart, dayEnd) { it.ts.toLong() }
             ?: repo.hrSamplesForDevice(owner, dayStart, dayEnd, STREAM_LIMIT)

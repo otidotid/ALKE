@@ -846,7 +846,7 @@ private fun DeviceCard(
                 TextButton(onClick = {
                     try {
                         val directory = java.io.File(diagnosticContext.cacheDir, "logs").apply { mkdirs() }
-                        val file = java.io.File(directory, "ALKE-TREX-R5-diagnostics-${System.currentTimeMillis()}.txt")
+                        val file = java.io.File(directory, "ALKE-TREX-R6-diagnostics-${System.currentTimeMillis()}.txt")
                         file.writeText(com.otidotid.alke.helio.TrexDiagnostics.report())
                         val uri = androidx.core.content.FileProvider.getUriForFile(diagnosticContext,
                             diagnosticContext.packageName + ".fileprovider", file)

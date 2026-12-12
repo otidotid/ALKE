@@ -8,6 +8,8 @@ import com.otidotid.alke.data.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.openstrap.protocol.ChannelSession
 import org.openstrap.protocol.history.*
 import org.openstrap.protocol.services.BatteryInfo
@@ -57,7 +59,8 @@ class HelioNativeSource(
             var attempt = 0
             while (isActive) {
                 HelioLab.attemptCount.value++
-                try { TrexDiagnostics.add("Connection attempt " + HelioLab.attemptCount.value); connectedClassic(address, liveOnly); attempt = 0 }
+                val started = android.os.SystemClock.elapsedRealtime()
+                try { TrexDiagnostics.add("Connection attempt " + HelioLab.attemptCount.value); connectedClassic(address, liveOnly); if (android.os.SystemClock.elapsedRealtime()-started >= 60000) attempt = 0 }
                 catch (e: Exception) {
                     if (!currentCoroutineContext().isActive) throw e
                     val message = e.message.orEmpty().replace(Regex("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}"),"[address]").take(160)
@@ -186,15 +189,17 @@ class HelioNativeSource(
             if (s.services.has(Endpoints.HEART_RATE) && s.services.has(Endpoints.OPEN_APP)) {
                 var lastHrArrival = 0L
                 var lastHrTs = 0L
-                var readings = 0L
+                val hrLock = Mutex()
+                val readings = java.util.concurrent.atomic.AtomicLong(0)
                 jobs += launch(start = CoroutineStart.UNDISPATCHED) {
                     s.messagesFor(Endpoints.HEART_RATE).collect { packet ->
                         val bpm = LiveHeartRate.parsePush(packet) ?: return@collect
                         if (bpm !in 30..220 || !transport.active) return@collect
+                        hrLock.withLock {
                         lastHrArrival = android.os.SystemClock.elapsedRealtime()
-                        readings++
+                        val received = readings.incrementAndGet()
                         HelioLab.markContact(context, addr)
-                        HelioLab.hrStatus.value = "Zepp live HR · $readings readings"
+                        HelioLab.hrStatus.value = "Zepp live HR · $received readings"
                         HelioLab.liveState.update { it.copy(heartRate=bpm, connected=true, streamingLiveHR=true) }
                         live(bpm, emptyList())
                         val now = System.currentTimeMillis()/1000
@@ -202,15 +207,18 @@ class HelioNativeSource(
                             repo.insert(StreamBatch(hr=listOf(HrRow(now,bpm))),id)
                             lastHrTs = now
                         }
+                        }
                     }
                 }
                 jobs += launch {
                     while (isActive && transport.active) {
                         delay(2000)
+                        hrLock.withLock {
                         if (lastHrArrival > 0 && android.os.SystemClock.elapsedRealtime()-lastHrArrival > 12000) {
                             lastHrArrival = 0
                             HelioLab.hrStatus.value = "No recent live HR samples"
                             HelioLab.liveState.update { it.clearedBiometrics().copy(streamingLiveHR=false) }
+                        }
                         }
                     }
                 }
@@ -220,7 +228,7 @@ class HelioNativeSource(
                             val opened = s.request(Endpoints.OPEN_APP, LiveHeartRate.OPEN, 15000) { it.isNotEmpty() && it.u8(0)==5 }
                             check(opened.size>=2 && opened.u8(1)==0) { "HR open refused" }
                             s.request(Endpoints.HEART_RATE, LiveHeartRate.SUBSCRIBE, 5000) { it.isNotEmpty() && it.u8(0)==4 }
-                            if (readings == 0L) HelioLab.hrStatus.value = "Subscribed · awaiting live samples"
+                            if (readings.get() == 0L) HelioLab.hrStatus.value = "Subscribed · awaiting live samples"
                             TrexDiagnostics.add("Live HR subscription accepted")
                             while (isActive && transport.active) {
                                 delay(LiveHeartRate.KEEP_ALIVE_MS)
@@ -398,7 +406,7 @@ class HelioNativeSource(
                 if (rounds > 48) failures++
             }
             store.refreshDays()
-            val complete = specs.isNotEmpty() && failures == 0 && transport.active
+            val complete = version != null && specs.isNotEmpty() && failures == 0 && transport.active
             publishHistoryState(ready=true, syncing=false, completed=complete,
                 error=if (complete) null else "T-Rex history incomplete")
             if (count > 0) {
@@ -406,11 +414,12 @@ class HelioNativeSource(
                 CloudSleepSettings.schedule(context, immediate = true)
                 CloudActivityScheduler.afterOffload(context)
             }
-            HelioLab.historyStatus.value=if (specs.isEmpty()) "No supported history types" else "$count records · $failures incomplete types"
+            HelioLab.historyStatus.value=if (specs.isEmpty()) "No supported history types" else "$count decoded records · $failures incomplete types"
             TrexDiagnostics.add("History pass: records=$count; incomplete types=$failures; complete=$complete")
             say(if (complete) "Authenticated · history synced" else "Authenticated · history incomplete")
         } finally {
             listeners.cancel()
+            withContext(NonCancellable) { listeners.join() }
             ctrl.close(); data.close()
         }
     }

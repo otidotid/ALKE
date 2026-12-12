@@ -314,6 +314,8 @@ data class LiveState(
     val sustainedEmptyOffload: Boolean = false,
     /** ALKE automatic off-wrist power overlay; not a firmware power-mode assertion. */
     val autoWearPowerSaving: Boolean = false,
+    // Null means the current link has not supplied trustworthy contact evidence.
+    val wearDetected: Boolean? = null,
 ) {
     /** Set the fresh-packet [rr] AND append the valid intervals onto the bounded [rrRecent] rolling
      *  buffer (oldest fall off first). Non-positive sentinels are dropped from the rolling buffer.
@@ -1460,6 +1462,7 @@ class WhoopBleClient(
                 // deliberately survives a reconnect, unchanged existing behaviour).
                 sustainedEmptyOffload = false,
                 autoWearPowerSaving = false,
+                wearDetected = null,
             )
 
         /**
@@ -1511,6 +1514,7 @@ class WhoopBleClient(
                 // Event 109 re-establishes the reading within a couple of minutes if a pack is still on.
                 packSocPct = null,
                 autoWearPowerSaving = false,
+                wearDetected = null,
             )
 
         /** #1466: did this offload hand over anything at all? Acked chunks, persisted rows, or deep packets.
@@ -9185,10 +9189,12 @@ class WhoopBleClient(
                                 }
                                 ev.startsWith("WRIST_ON") -> {
                                     if (!_state.value.worn) _state.update { it.copy(worn = true) }
+                                    if (!replayedOffload) _state.update { it.copy(wearDetected = true) }
                                     handleAutoWearEvent(ev, replayedOffload)
                                 }
                                 ev.startsWith("WRIST_OFF") -> {
                                     if (_state.value.worn) _state.update { it.copy(worn = false) }
+                                    if (!replayedOffload) _state.update { it.clearedBiometrics().copy(wearDetected = false) }
                                     handleAutoWearEvent(ev, replayedOffload)
                                 }
                             }
@@ -12207,7 +12213,7 @@ class WhoopBleClient(
     private fun reset() {
         handler.removeCallbacks(confirmAutoWearOff)
         autoWearOffConfirmed = false
-        _state.update { it.copy(autoWearPowerSaving = false) }
+        _state.update { it.copy(autoWearPowerSaving = false, wearDetected = null) }
         didBond = false
         explicitBondRequestedThisLink = false   // #1635: one createBond attempt per link
         sawBondTransitionThisLink = false

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.PhonelinkErase
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Warning

@@ -30,6 +30,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
@@ -698,12 +704,13 @@ private fun FitnessAgeSection(
     // Fitness Age's live headline and its factors already live in Progress.
     // This module starts directly at the persisted weekly Trend View; keep the
     // entire downstream Health module intact and do not rewrite any stored score.
-    var history by remember { mutableStateOf<List<Pair<String, Double>>>(emptyList()) }
+    var historyReadings by remember { mutableStateOf<List<VitalReading>>(emptyList()) }
+    val history = remember(historyReadings) { historyReadings.map { it.day to it.value } }
     LaunchedEffect(days, vm.activeStrapId) {
-        history = runCatching {
+        historyReadings = runCatching {
             vm.repo.metricSeriesComputedUnion(
                 vm.activeStrapId, "fitness_age", "0000-01-01", "9999-12-31",
-            ).map { it.day to it.value }
+            ).map { VitalReading(it.day, it.value, it.deviceId) }
         }.getOrDefault(emptyList())
     }
     val age = history.lastOrNull()?.second
@@ -744,6 +751,7 @@ private fun FitnessAgeSection(
                 }
             }
         }
+        MetricHistoryLink("Fitness Age", historyReadings, "yr", vm.activeStrapId, accent) { it.roundToInt().toString() }
     }
 }
 
@@ -2410,6 +2418,7 @@ fun VitalDetailScreen(vm: AppViewModel, key: String) {
             }
             FitnessAgeDetailExperience(
                 readings = detail.readings,
+                strapId = vm.activeStrapId,
                 chronologicalAge = profile.age,
                 vo2max = fitnessDetailVo2,
                 vo2maxEstimator = fitnessDetailEstimator,
@@ -2479,6 +2488,7 @@ fun VitalDetailScreen(vm: AppViewModel, key: String) {
                 title = uiString(R.string.l10n_health_screen_not_enough_history_in_this_range_2da72f80),
                 body = if (isStepsDetail) uiString(R.string.steps_empty_range) else "No reading is available in this range yet.",
             )
+            MetricHistoryLink(detail.title, detail.readings, detail.unit, vm.activeStrapId, detail.color, detail.format)
             return@ScreenScaffold
         }
         if (!isStepsDetail && key !in setOf("vitality", "vo2max_est") && filteredPoints.size == 1) {
@@ -2505,6 +2515,7 @@ fun VitalDetailScreen(vm: AppViewModel, key: String) {
                     )
                 }
             }
+            MetricHistoryLink(detail.title, detail.readings, detail.unit, vm.activeStrapId, detail.color, detail.format)
             return@ScreenScaffold
         }
 
@@ -2712,83 +2723,113 @@ fun VitalDetailScreen(vm: AppViewModel, key: String) {
         // from the WHOOP strap, a Health Connect / Apple Health import, or the on-device pipeline — not
         // just the "N readings" count. Rows derive from the SAME [filteredReadings] the header counts,
         // newest first, and reuse [provenanceDisplayLabel] for the source words (task #8).
-        val strapId = vm.activeStrapId
-        val readingRows = remember(filteredReadings, detail, strapId) {
-            vitalReadingRows(filteredReadings, detail.unit, strapId, detail.format)
-        }
-        VitalReadingsTable(rows = readingRows)
+        MetricHistoryLink(detail.title, detail.readings, detail.unit, vm.activeStrapId, detail.color, detail.format)
     }
 }
 
-/** The readings table below a vital's chart: one row per windowed reading (newest first), each showing
- *  its day, formatted value, and source (tinted by [provenanceLabelTint], so the same source reads the
- *  same colour as the Today rings). Empty [rows] render nothing. */
+/** Read-only full-screen history, independent of the parent chart's selected range.
+ * One month at a time; invalid legacy date keys remain available in an Other dates group.
+ */
 @Composable
-private fun VitalReadingsTable(rows: List<VitalReadingRow>) {
-    if (rows.isEmpty()) return
+private fun MetricHistoryLink(
+    title: String,
+    readings: List<VitalReading>,
+    unit: String,
+    strapId: String,
+    accent: Color,
+    format: (Double) -> String,
+) {
+    if (readings.isEmpty()) return
+    var open by remember(title) { mutableStateOf(false) }
     AlkeCard {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Overline(uiString(R.string.steps_readings))
-            // Slim column header naming the three columns — SAME weights as the data rows below so each
-            // label sits over its column. Swift twin (MetricExplorerView.readingsTable) mirrors this.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    uiString(R.string.l10n_health_screen_date_eb9a4bc1),
-                    style = AlkeType.footnote,
-                    color = Palette.textSecondary,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    uiString(R.string.l10n_health_screen_value_8dce170d),
-                    style = AlkeType.footnote,
-                    color = Palette.textSecondary,
-                )
-                Text(
-                    uiString(R.string.l10n_health_screen_source_6da13add),
-                    style = AlkeType.footnote,
-                    color = Palette.textSecondary,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.weight(1f),
-                )
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable { open = true }
+                .semantics { contentDescription = "Open $title history" }.padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, tint = Palette.accent, modifier = Modifier.size(24.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("History", style = AlkeType.headline, color = Palette.textPrimary)
+                Text("${readings.size} readings", style = AlkeType.caption, color = Palette.textSecondary)
             }
-            rows.forEachIndexed { index, row ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        row.time,
-                        style = AlkeType.subhead,
-                        color = Palette.textSecondary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        row.value,
-                        style = AlkeType.bodyNumber,
-                        color = Palette.textPrimary,
-                    )
-                    val sourceLabel = when (val source = row.source) {
-                        is DisplayText.Resource -> uiString(source.id, *source.args.toTypedArray())
-                        is DisplayText.Dynamic -> source.value
-                    }
-                    Text(
-                        sourceLabel,
-                        style = AlkeType.footnote,
-                        color = provenanceLabelTint(row.source),
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.weight(1f),
-                    )
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Palette.textSecondary)
+        }
+    }
+    if (open) MetricHistoryPage(title, readings, unit, strapId, accent, format) { open = false }
+}
+
+@Composable
+private fun MetricHistoryPage(
+    title: String,
+    readings: List<VitalReading>,
+    unit: String,
+    strapId: String,
+    accent: Color,
+    format: (Double) -> String,
+    onClose: () -> Unit,
+) {
+    val groups = remember(readings) {
+        readings.groupBy { reading ->
+            runCatching { java.time.YearMonth.from(LocalDate.parse(reading.day)).toString() }.getOrDefault("")
+        }.toSortedMap(reverseOrder())
+    }
+    val months = remember(groups) { groups.keys.toList() }
+    var selectedMonth by remember(title) { mutableStateOf(months.firstOrNull().orEmpty()) }
+    val index = months.indexOf(selectedMonth).coerceAtLeast(0)
+    val month = months.getOrNull(index).orEmpty()
+    val rows = remember(groups, month, unit, strapId, format) {
+        vitalReadingRows(groups[month].orEmpty(), unit, strapId, format)
+    }
+    val monthLabel = if (month.isEmpty()) "Other dates" else
+        java.time.YearMonth.parse(month).format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault()))
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            Modifier.fillMaxSize().background(Palette.surfaceOverlay).safeDrawingPadding().padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Back", tint = Palette.textPrimary)
                 }
-                if (index < rows.size - 1) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(Metrics.divider)
-                            .background(Palette.hairline),
-                    )
+                Column(Modifier.weight(1f)) {
+                    Text("$title History", style = AlkeType.title2, color = Palette.textPrimary)
+                    Text("${readings.size} readings", style = AlkeType.caption, color = Palette.textSecondary)
+                }
+            }
+            AlkeCard {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { selectedMonth = months[index + 1] }, enabled = index < months.lastIndex) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Older month", tint = if (index < months.lastIndex) Palette.accent else Palette.textTertiary)
+                    }
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(monthLabel, style = AlkeType.headline, color = Palette.textPrimary)
+                        Text("${rows.size} readings", style = AlkeType.caption, color = Palette.textSecondary)
+                    }
+                    IconButton(onClick = { selectedMonth = months[index - 1] }, enabled = index > 0) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Newer month", tint = if (index > 0) Palette.accent else Palette.textTertiary)
+                    }
+                }
+            }
+            androidx.compose.runtime.key(month) {
+                LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(rows) { row ->
+                        AlkeCard {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(row.time, style = AlkeType.body, color = Palette.textPrimary)
+                                    val raw = when (val source = row.source) {
+                                        is DisplayText.Resource -> uiString(source.id, *source.args.toTypedArray())
+                                        is DisplayText.Dynamic -> source.value
+                                    }
+                                    val label = if (raw.equals("amazfit-helio-lab", ignoreCase = true)) "Helio Strap" else raw
+                                    Text(label, style = AlkeType.caption, color = provenanceLabelTint(row.source))
+                                }
+                                Text(row.value, style = AlkeType.bodyNumber, color = accent)
+                            }
+                        }
+                    }
+                    item { Spacer(Modifier.height(16.dp)) }
                 }
             }
         }
@@ -2958,6 +2999,7 @@ private fun buildVitalDetail(
 @Composable
 private fun FitnessAgeDetailExperience(
     readings: List<VitalReading>,
+    strapId: String,
     chronologicalAge: Int,
     vo2max: Double?,
     vo2maxEstimator: Vo2MaxEstimator?,
@@ -2998,21 +3040,7 @@ private fun FitnessAgeDetailExperience(
             }
         }
 
-        SectionHeader("History", overline = "Stored weekly results")
-        AlkeCard {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ordered.asReversed().take(12).forEachIndexed { index, reading ->
-                    if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.hairline))
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(shortDayLabel(reading.day), style = AlkeType.body, color = Palette.textPrimary)
-                            Text(reading.source.ifBlank { "On-device" }, style = AlkeType.caption, color = Palette.textTertiary)
-                        }
-                        Text("${format(reading.value)} yr", style = AlkeType.title2, color = accent)
-                    }
-                }
-            }
-        }
+        MetricHistoryLink("Fitness Age", ordered, "yr", strapId, accent, format)
     }
 }
 

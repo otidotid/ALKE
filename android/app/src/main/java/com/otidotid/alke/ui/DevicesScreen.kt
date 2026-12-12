@@ -827,6 +827,45 @@ private fun DeviceCard(
     val profile = deviceProfile(device)
     val isTrex = device.id == com.otidotid.alke.helio.HelioLab.ID && device.status != DeviceStatus.archived.name
     val trex = com.otidotid.alke.helio.HelioLab
+    val diagnosticContext = LocalContext.current
+    val diagnosticLines by com.otidotid.alke.helio.TrexDiagnostics.lines.collectAsStateWithLifecycle()
+    var showDiagnostics by remember { mutableStateOf(false) }
+    if (isTrex && showDiagnostics) {
+        AlertDialog(
+            onDismissRequest = { showDiagnostics = false },
+            title = { Text("Connection diagnostics") },
+            text = {
+                SelectionContainer {
+                    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                        Text(diagnosticLines.joinToString("\n\n").ifBlank { "No attempts yet. Tap Retry connection." },
+                            style = AlkeType.footnote, color = Palette.textSecondary)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    try {
+                        val directory = java.io.File(diagnosticContext.cacheDir, "logs").apply { mkdirs() }
+                        val file = java.io.File(directory, "ALKE-TREX-R4-diagnostics-${System.currentTimeMillis()}.txt")
+                        file.writeText(com.otidotid.alke.helio.TrexDiagnostics.report())
+                        val uri = androidx.core.content.FileProvider.getUriForFile(diagnosticContext,
+                            diagnosticContext.packageName + ".fileprovider", file)
+                        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                            clipData = android.content.ClipData.newRawUri("T-Rex diagnostics", uri)
+                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        diagnosticContext.startActivity(android.content.Intent.createChooser(intent, "Export Diagnostic Log"))
+                    } catch (_: Exception) {
+                        Toast.makeText(diagnosticContext, "Unable to export diagnostics", Toast.LENGTH_SHORT).show()
+                    }
+                }, enabled = diagnosticLines.isNotEmpty()) { Text("Export Diagnostic Log") }
+            },
+            dismissButton = { TextButton(onClick = { showDiagnostics = false }) { Text("Close") } }
+        )
+    }
+
     val trexStatus by trex.status.collectAsStateWithLifecycle()
     val trexAuth by trex.authStatus.collectAsStateWithLifecycle()
     val trexHr by trex.hrStatus.collectAsStateWithLifecycle()
@@ -884,7 +923,7 @@ private fun DeviceCard(
                         when {
                             trexLive.connected && trexLive.streamingLiveHR && trexLive.heartRate != null -> "HR streaming"
                             trexLive.connected && trexAuth == "Authenticated" -> "Authenticated"
-                            trexLive.connected -> "BLE only"
+                            trexLive.connected -> "RFCOMM"
                             else -> "Offline"
                         },
                         style = AlkeType.footnote,
@@ -915,6 +954,7 @@ private fun DeviceCard(
                     Text("History: $trexHistory", style = AlkeType.footnote, color = Palette.textSecondary)
                     if (trexFailure != "None") Text("Retry: $trexFailure", style = AlkeType.footnote, color = Palette.statusWarning)
                     TextButton(onClick = { onConnect?.invoke() }, enabled = onConnect != null) { Text("Retry connection") }
+                    TextButton(onClick = { showDiagnostics = true }) { Text("Connection diagnostics / Export") }
                 }
             }
             CapabilityInfoRow(Icons.Filled.FavoriteBorder, profile.captures)
@@ -1312,7 +1352,7 @@ private fun WhoopFirstFooter() {
             modifier = Modifier.size(16.dp),
         )
         Text(
-            "WHOOP and T-Rex can sync together. ALKE uses one source per metric to avoid double counting.",
+            "T-Rex R4 tests connection and battery only. Existing WHOOP functionality is unchanged.",
             style = AlkeType.footnote,
             color = Palette.textTertiary,
         )
@@ -1917,9 +1957,9 @@ private data class DeviceCapabilityProfile(
 private fun deviceProfile(device: PairedDeviceRow): DeviceCapabilityProfile {
     if (device.id == com.otidotid.alke.helio.HelioLab.ID) return DeviceCapabilityProfile(
         displayModel = "Amazfit T-Rex Ultra 2",
-        captures = "Heart rate · HRV · Sleep · SpO₂ · Steps · Workouts",
-        powers = "Daily health and training insights",
-        footnote = "Health history syncs when your Zepp account is linked."
+        captures = "Bluetooth Classic · Authentication · Battery test",
+        powers = "Connection diagnostics only",
+        footnote = "Live HR and health history are disabled in this validation build."
     )
     // FTMS gym machine: a live machine + (when reported) HR session, recorded via the existing
     // live-workout path. Effort-scored only when the machine actually reports heart rate.

@@ -137,6 +137,7 @@ fun DevicesScreen(
     val scope = rememberCoroutineScope()
     val live by viewModel.whoopLive.collectAsStateWithLifecycle()
     val helioLive by viewModel.helioLive.collectAsStateWithLifecycle()
+    val trexLive by viewModel.trexLive.collectAsStateWithLifecycle()
     // #2075: a ring reports its OWN charge and does not funnel into live.batteryPct.
     val ouraBatteryPct by viewModel.ouraBatteryPct.collectAsStateWithLifecycle()
     // #592 extended-battery probe result — non-null (incl. the " waiting" sentinel) shows the result dialog.
@@ -246,25 +247,26 @@ fun DevicesScreen(
         // for a user with two straps (e.g. a 4.0 + a 5/MG). Shown only with 2+ straps, so it collapses
         // when one is forgotten. Reuses the existing active-strap confirmation (switchTarget).
         val dualWearables = com.otidotid.alke.helio.HelioLab.enabled &&
-            activeDevices.any { it.id == com.otidotid.alke.helio.HelioLab.ID } &&
-            activeDevices.any { SourceCoordinator.isWhoop(it) }
-        val switchable = activeDevices.filterNot { it.id == com.otidotid.alke.helio.HelioLab.ID }
+            activeDevices.count { com.otidotid.alke.helio.HelioWearablePolicy.isAmazfit(it.id) || SourceCoordinator.isWhoop(it) } > 1
+        val switchable = activeDevices.filterNot { com.otidotid.alke.helio.HelioWearablePolicy.isAmazfit(it.id) }
         if (!dualWearables && switchable.size > 1) {
             item { StrapSwitcher(devices = switchable, onSelect = { switchTarget = it }) }
         }
         if (dualWearables) {
             item {
-                Text("Both wearables sync independently. ALKE selects the source for each metric.",
+                Text("Wearables sync independently. ALKE selects one source per metric.",
                     style = AlkeType.footnote, color = Palette.textSecondary)
             }
         }
         items(activeDevices) { device ->
-            val isHelio = device.id == com.otidotid.alke.helio.HelioLab.ID
+            val isTrex = device.id == com.otidotid.alke.trex.TrexLab.ID
+            val isHelio = com.otidotid.alke.helio.HelioWearablePolicy.isAmazfit(device.id)
+            val deviceLive = if (isTrex) trexLive else helioLive
             DeviceCard(
                 device = device,
                 isActive = isHelio || device.status == DeviceStatus.active.name,
                 autoWearPowerSaving = !isHelio && SourceCoordinator.isWhoop(device) && device.status == DeviceStatus.active.name && live.connected && live.autoWearPowerSaving,
-                isLiveConnected = if (isHelio) helioLive.connected else device.status == DeviceStatus.active.name && live.connected,
+                isLiveConnected = if (isHelio) deviceLive.connected else device.status == DeviceStatus.active.name && live.connected,
                 // #221: a WHOOP 5/MG can be BLE-connected yet have its ENCRYPTED bond refused (the WHOOP
                 // app, or a stale pairing, holds the single-app bond) — no HR/biometric data flows even
                 // though the link is up, so "Active · Live" overstates it. pairingHint is raised either by
@@ -284,7 +286,7 @@ fun DevicesScreen(
                 // reports its own charge, so an active ring row used to draw the strap's stale number under
                 // the ring's name (#2075). Asked PER ROW rather than of the active device, which is the
                 // stronger question and the one this loop can actually answer. null otherwise.
-                liveBatteryPct = if (isHelio) helioLive.batteryPct?.takeIf { helioLive.connected && it.isFinite() && it in 0.0..100.0 }?.let { Math.round(it).toInt() } else if (device.status == DeviceStatus.active.name && live.connected)
+                liveBatteryPct = if (isHelio) deviceLive.batteryPct?.takeIf { deviceLive.connected && it.isFinite() && it in 0.0..100.0 }?.let { Math.round(it).toInt() } else if (device.status == DeviceStatus.active.name && live.connected)
                     LiveConsoleReadout.batteryPercent(
                         activeIsWhoop = SourceCoordinator.isWhoop(device),
                         whoopPct = live.batteryPct,
@@ -324,10 +326,10 @@ fun DevicesScreen(
                 onRemove = { removeTarget = device },
                 // Manual connect and disconnect for the WHOOP. A short toast confirms the tap, since the link
                 // state only changes a few seconds later.
-                onConnect = if (isHelio) { { viewModel.reconnectHelio() } } else if (device.brand.equals("WHOOP", ignoreCase = true)) {
+                onConnect = if (isTrex) { { viewModel.reconnectTrex() } } else if (isHelio) { { viewModel.reconnectHelio() } } else if (device.brand.equals("WHOOP", ignoreCase = true)) {
                     { Toast.makeText(context, "Reconnecting…", Toast.LENGTH_SHORT).show(); viewModel.connect() }
                 } else null,
-                onDisconnect = if (isHelio) { { viewModel.disconnectHelio() } } else if (device.brand.equals("WHOOP", ignoreCase = true)) {
+                onDisconnect = if (isTrex) { { viewModel.disconnectTrex() } } else if (isHelio) { { viewModel.disconnectHelio() } } else if (device.brand.equals("WHOOP", ignoreCase = true)) {
                     { Toast.makeText(context, "Disconnecting", Toast.LENGTH_SHORT).show(); viewModel.disconnect() }
                 } else null,
                 // Restart is offered only for a live-connected WHOOP that is NOT a 4.0: the strap-log
@@ -431,10 +433,10 @@ fun DevicesScreen(
     // --- Switch confirm ---
     switchTarget?.let { device ->
         val restore = device.status == DeviceStatus.archived.name &&
-            device.id == com.otidotid.alke.helio.HelioLab.ID
+            com.otidotid.alke.helio.HelioWearablePolicy.isAmazfit(device.id)
         ConfirmDialog(
-            title = if (restore) "Re-add Helio" else uiString(R.string.l10n_devices_screen_make_this_your_active_strap_fea6bebd),
-            message = if (restore) "Reconnect Helio without interrupting WHOOP. Existing history is preserved."
+            title = if (restore) "Re-add ${displayName(device)}" else uiString(R.string.l10n_devices_screen_make_this_your_active_strap_fea6bebd),
+            message = if (restore) "Reconnect ${displayName(device)} without interrupting other wearables. Existing history is preserved."
                 else "Make ${displayName(device)} your active strap? $currentActiveName's history stays exactly as it is.",
             confirmLabel = if (restore) "Re-add" else "Make active",
             onConfirm = {
@@ -1183,7 +1185,7 @@ private fun DeviceActionsMenu(
                     }
                     HorizontalDivider(color = Palette.hairline)
                 }
-                if (!isActive && device.id != com.otidotid.alke.helio.HelioLab.ID) {
+                if (!isActive && !com.otidotid.alke.helio.HelioWearablePolicy.isAmazfit(device.id)) {
                     MenuItem(uiString(R.string.l10n_devices_screen_make_active_75690bb8), Icons.Filled.Bolt) { onOpenChange(false); onMakeActive() }
                 }
                 MenuItem(uiString(R.string.l10n_devices_screen_rename_d3f4cb89), Icons.Filled.Edit) { onOpenChange(false); onRename() }
@@ -1881,8 +1883,8 @@ private data class DeviceCapabilityProfile(
 )
 
 private fun deviceProfile(device: PairedDeviceRow): DeviceCapabilityProfile {
-    if (device.id == com.otidotid.alke.helio.HelioLab.ID) return DeviceCapabilityProfile(
-        displayModel = "Amazfit Helio Strap",
+    if (com.otidotid.alke.helio.HelioWearablePolicy.isAmazfit(device.id)) return DeviceCapabilityProfile(
+        displayModel = if (device.id == com.otidotid.alke.trex.TrexLab.ID) "Amazfit T-Rex Ultra 2" else "Amazfit Helio Strap",
         captures = "Heart rate · HRV · Sleep · SpO₂ · Steps · Workouts",
         powers = "Daily health and training insights",
         footnote = "Health history syncs when your Zepp account is linked."

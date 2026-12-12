@@ -69,7 +69,7 @@ class HelioNativeSource(
             var attempt = 0
             while (isActive) {
                 HelioLab.attemptCount.value++
-                try { connected(address, liveOnly); attempt = 0 }
+                try { connectedClassic(address, liveOnly); attempt = 0 }
                 catch (e: Exception) {
                     if (!currentCoroutineContext().isActive) throw e
                     val message = e.message.orEmpty().replace(Regex("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}"),"[address]").take(160)
@@ -97,6 +97,96 @@ class HelioNativeSource(
     suspend fun stopAndAwait() {
         val old = synchronized(this) { runner.also { stop() } }
         old?.join()
+    }
+
+    /** R3 deliberately gates health sync until Classic authentication and battery are proven on-device. */
+    @android.annotation.SuppressLint("MissingPermission")
+    private suspend fun connectedClassic(addr: String, diagnosticOnly: Boolean) = coroutineScope {
+        HelioLab.authStatus.value = "Not attempted"
+        HelioLab.hrStatus.value = "R3 · live HR not enabled"
+        HelioLab.batteryStatus.value = "Not read"
+        HelioLab.historyStatus.value = "R3 · health history not enabled"
+        HelioLab.liveState.update { it.clearedBiometrics().copy(connected=false, historyReady=false, backfilling=false, batteryPct=null) }
+        connecting = true
+        if (android.os.Build.VERSION.SDK_INT >= 31 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("Nearby devices permission is required")
+        }
+        val adapter = context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
+            ?: error("Bluetooth unavailable")
+        check(adapter.isEnabled) { "Bluetooth is disabled" }
+        val device = adapter.getRemoteDevice(addr)
+        check(device.bondState == android.bluetooth.BluetoothDevice.BOND_BONDED) { "Use the T-Rex already paired in Android Bluetooth settings" }
+        val transport = TrexRfcommLink(device)
+        var session: ChannelSession? = null
+        var stage = "RFCOMM socket"
+        try {
+            say("Connecting via secure RFCOMM · " + addr.takeLast(5))
+            // Discovery can delay Classic connection; never unpair or remove an existing bond.
+            runCatching { adapter.cancelDiscovery() }
+            transport.open(this) { status -> stage = status; say(status) }
+            connecting = false
+            HelioLab.linkFailure.value = "None"
+            if (diagnosticOnly) {
+                HelioLab.authStatus.value = "Transport verified · auth not selected"
+                say("RFCOMM ready · diagnostic mode")
+                transport.ended.await()
+                return@coroutineScope
+            }
+            stage = "Zepp authentication"
+            val auth = HelioLab.key(context, addr)
+                ?: throw IllegalStateException("Select the bonded T-Rex and provide its Zepp authentication key")
+            val s = ChannelSession(transport) { message ->
+                // Do not log authentication payloads, keys, or raw device data.
+                when {
+                    message.startsWith("channel v") -> HelioLab.authStatus.value = "Zepp channel negotiated"
+                    message.startsWith("services:") -> HelioLab.authStatus.value = "Services discovered · authenticating"
+                }
+            }
+            session = s
+            s.start(this)
+            HelioLab.authStatus.value = "Authenticating over RFCOMM"
+            try {
+                withTimeout(65_000L) { s.handshake(auth) }
+                check(s.isAuthenticated) { "Zepp authentication not confirmed" }
+            } finally { auth.fill(0) }
+            HelioLab.authStatus.value = "Authenticated"
+            HelioLab.markContact(context, addr)
+            HelioLab.liveState.update { it.copy(connected=true) }
+            repo.upsertDevice(id, addr, "Amazfit T-Rex Ultra 2")
+            stage = "Battery read"
+            say("Authenticated · reading battery")
+            val level = if (s.services.has(Endpoints.BATTERY)) {
+                runCatching { s.request(Endpoints.BATTERY, BatteryInfo.VERSION, 5000) { it.isNotEmpty() && it.u8(0) == BatteryInfo.VERSION_REPLY } }
+                val response = runCatching {
+                    s.request(Endpoints.BATTERY, BatteryInfo.GET, 10000) { it.isNotEmpty() && it.u8(0) == 4 }
+                }.getOrNull()
+                response?.let { BatteryInfo.parseChannel(it)?.level }
+            } else null
+            if (level != null && level in 0..100) {
+                HelioLab.markContact(context, addr)
+                HelioLab.liveState.update { it.copy(batteryPct=level.toDouble()) }
+                HelioLab.batteryStatus.value = "$level% received"
+                battery(level)
+                repo.insert(StreamBatch(battery=listOf(BatteryRow(System.currentTimeMillis()/1000,level.toDouble(),null))),id)
+                say("RFCOMM authenticated · battery verified")
+            } else {
+                HelioLab.batteryStatus.value = "No valid battery response"
+                say("RFCOMM authenticated · battery unavailable")
+            }
+            transport.ended.await()
+        } catch (e: Exception) {
+            if (!currentCoroutineContext().isActive) throw e
+            if (stage == "Zepp authentication") HelioLab.authStatus.value = "Failed: " + e.javaClass.simpleName
+            HelioLab.linkFailure.value = stage + ": " + e.javaClass.simpleName
+            // Do not include protocol exception payloads in diagnostics.
+            throw IllegalStateException(stage + " failed (" + e.javaClass.simpleName + ")")
+        } finally {
+            session?.stop()
+            transport.close()
+            connecting = false
+            HelioLab.liveState.update { it.clearedBiometrics().copy(connected=false,historyReady=false,backfilling=false,batteryPct=null) }
+        }
     }
 
     private suspend fun connected(addr: String, liveOnly: Boolean) = coroutineScope {

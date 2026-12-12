@@ -85,7 +85,7 @@ class HelioNativeSource(
         if(runner?.isActive==true) return
         address?.let { startLink(it) }
     }
-    @Synchronized override fun stop() { runner?.cancel(); say("Disconnected"); HelioLab.liveState.update { it.clearedBiometrics().copy(connected=false, historyReady=false, backfilling=false, batteryPct=null) } }
+    @Synchronized override fun stop() { runner?.cancel(); say("Disconnected"); HelioLab.liveState.update { it.clearedBiometrics().copy(connected=false, historyReady=false, backfilling=false, batteryPct=null, wearDetected=null) } }
 
     private fun publishHistoryState(ready: Boolean, syncing: Boolean, completed: Boolean = false, error: String? = null) {
         HelioLab.liveState.update { it.copy(historyReady=ready, backfilling=syncing,
@@ -110,7 +110,7 @@ class HelioNativeSource(
         var lastChannelHr = 0L
         var received = 0L
         suspend fun acceptHr(bpm: Int, rr: List<Int> = emptyList(), channel: Boolean = false) = hrLock.withLock {
-            if (bpm !in 30..220) return@withLock
+            if (bpm !in 30..220 || HelioLab.liveState.value.wearDetected == false) return@withLock
             val arrival = android.os.SystemClock.elapsedRealtime()
             if (!channel && lastChannelHr > 0 && arrival-lastChannelHr < 5000) return@withLock
             if (channel) lastChannelHr=arrival
@@ -151,7 +151,7 @@ class HelioNativeSource(
             connecting=false
             HelioLab.linkFailure.value="None"
             say("BLE connected · services discovered")
-            HelioLab.liveState.update { it.copy(connected=true) }
+            HelioLab.liveState.update { it.copy(connected=true, wearDetected=null) }
             repo.upsertDevice(id,addr,"Helio Strap")
             jobs += launch { while(isActive) {
                 delay(2000)
@@ -166,8 +166,23 @@ class HelioNativeSource(
             // The broadcast route that worked in Phase 1 stays available without a vendor key.
             jobs += launch(start=CoroutineStart.UNDISPATCHED) {
                 gatt.notifications.filter { it.characteristic==StrapUuids.HR_MEASUREMENT }.collect { n ->
-                    if(LiveHeartRate.measurementOffBody(n.value)) return@collect
                     val hr=StandardHeartRate.parse(n.value) ?: return@collect
+                    val flags = n.value[0].toInt() and 0xff
+                    // Bluetooth HRS bits 1/2: contact evidence is meaningful only if supported.
+                    val contact = if (flags and 0x04 != 0) flags and 0x02 != 0 else null
+                    if (LiveHeartRate.measurementOffBody(n.value) || contact == false) {
+                        hrLock.withLock {
+                            lastHrArrival = 0L
+                            HelioLab.liveState.update { it.clearedBiometrics().copy(wearDetected = false) }
+                            HelioLab.hrStatus.value = "Off body · sensor contact absent"
+                        }
+                        return@collect
+                    }
+                    if (contact == true) {
+                        hrLock.withLock {
+                            HelioLab.liveState.update { it.copy(wearDetected = true) }
+                        }
+                    }
                     acceptHr(hr.hr,hr.rr.filter { it in 250..2000 })
                 }
             }
@@ -298,7 +313,7 @@ class HelioNativeSource(
             session?.stop()
             withContext(NonCancellable + Dispatchers.Main.immediate) { gatt.close() }
             connecting=false
-            HelioLab.liveState.update { it.clearedBiometrics().copy(connected=false, historyReady=false, backfilling=false, batteryPct=null) }
+            HelioLab.liveState.update { it.clearedBiometrics().copy(connected=false, historyReady=false, backfilling=false, batteryPct=null, wearDetected=null) }
             HelioLab.hrStatus.value="Disconnected · no live HR"
             HelioLab.batteryStatus.value="Disconnected"
         }

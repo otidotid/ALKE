@@ -2382,19 +2382,27 @@ class WhoopRepository(
 
     /** Preserve the normal scored WHOOP row, fill only missing compatible fields.
      *  Do not add step totals or stage minutes, and do not import vendor recovery/strain. */
-    private fun withHelioFallback(base: List<DailyMetric>, helio: List<DailyMetric>): List<DailyMetric> =
-        if (!com.otidotid.alke.helio.HelioLab.enabled || helio.isEmpty()) base
-        else {
-            val helioByDay = helio.associateBy { it.day }
-            unionByDay(listOf(base, helio.map { it.copy(
-                recovery = null, strain = null, activeKcalEst = null,
-                spo2Red = null, spo2Ir = null,
-                spo2Pct = com.otidotid.alke.helio.HelioWearablePolicy.validSpo2(it.spo2Pct)
-            ) })).map { row ->
-                row.copy(steps = com.otidotid.alke.helio.HelioWearablePolicy.selectSteps(
-                    helioByDay[row.day]?.steps, row.steps))
-            }.sortedBy { it.day }
-        }
+    private suspend fun withHelioFallback(deviceId: String, base: List<DailyMetric>, helio: List<DailyMetric>): List<DailyMetric> {
+        if (!HelioLab.enabled || helio.isEmpty()) return base
+        val helioDays = helio.map { it.day }.toSet()
+        val baseByDay = base.associateBy { it.day }
+        val selected = resolvedDailySteps(deviceId,helio.minOf { it.day },helio.maxOf { it.day })
+        return unionByDay(listOf(base,helio.map { it.copy(
+            recovery = null, strain = null, activeKcalEst = null,
+            spo2Red = null, spo2Ir = null, steps = null,
+            spo2Pct = com.otidotid.alke.helio.HelioWearablePolicy.validSpo2(it.spo2Pct)
+        ) })).map { row ->
+            if (row.day !in helioDays) row else {
+                val choice = selected[row.day]
+                // Only a whole verified projection or existing measured/imported total may
+                // feed the daily scoring input. A partial Helio aggregate cannot replace it.
+                val retained = baseByDay[row.day]?.takeUnless {
+                    it.deviceId == HelioLab.ID || it.deviceId == computedDeviceId(HelioLab.ID)
+                }?.steps
+                row.copy(steps = choice?.takeIf { !it.partial && (!it.estimated || it.wearVerified) }?.value ?: retained)
+            }
+        }.sortedBy { it.day }
+    }
 
     suspend fun daysMerged(deviceId: String): List<DailyMetric> {
         val imported = unionByDay(importedSourceIds(deviceId).map { dao.days(it) })
@@ -2408,7 +2416,7 @@ class WhoopRepository(
             mergeDaily(imported = imported, computed = computed, userEditedDays = userEditedDays(editedSessions)),
             activityFile,
         )
-        return withHelioFallback(base, dao.days(com.otidotid.alke.helio.HelioLab.ID))
+        return withHelioFallback(deviceId, base, dao.days(com.otidotid.alke.helio.HelioLab.ID))
     }
 
     /**
@@ -2434,7 +2442,7 @@ class WhoopRepository(
             mergeDaily(imported = imported, computed = computed, userEditedDays = userEditedDays(edited)),
             activityFile,
         )
-        return withHelioFallback(base, dao.dailyMetricsRange(com.otidotid.alke.helio.HelioLab.ID, day, day))
+        return withHelioFallback(deviceId, base, dao.dailyMetricsRange(com.otidotid.alke.helio.HelioLab.ID, day, day))
             .singleOrNull { it.day == day }
     }
 
@@ -2492,7 +2500,7 @@ class WhoopRepository(
                 activityFile,
             )
         }.combine(dao.daysFlow(com.otidotid.alke.helio.HelioLab.ID)) { base, helio ->
-            withHelioFallback(base, helio)
+            withHelioFallback(deviceId, base, helio)
         }
 
     /**
@@ -2525,7 +2533,7 @@ class WhoopRepository(
                 activityFile,
             )
         }.combine(dao.recentDaysFlow(com.otidotid.alke.helio.HelioLab.ID, RECENT_DAYS_CAP)) { base, helio ->
-            withHelioFallback(base, helio)
+            withHelioFallback(deviceId, base, helio)
         }
 
     /** Pooled user-edited sleep sessions across every computed source in the active∪canonical union, so a

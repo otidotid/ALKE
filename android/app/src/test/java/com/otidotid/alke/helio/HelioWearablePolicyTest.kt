@@ -38,6 +38,29 @@ class HelioWearablePolicyTest {
         assertEquals(6000, HelioWearablePolicy.selectSteps(-1, 6000))
         assertNull(HelioWearablePolicy.selectSteps(null, null))
     }
+    @Test fun allSevenWearableCombinationsHaveExactlyOneHrProvider() {
+        val p = HelioWearablePolicy
+        val trex = LiveState(connected=true, heartRate=99, streamingLiveHR=true)
+        val states = listOf(whoop, helio, trex)
+        val providers = listOf(p.selectHr(whoop, LiveState(), false)!!.provider,
+            HelioWearablePolicy.Provider.HELIO, HelioWearablePolicy.Provider.TREX)
+        for (mask in 0..7) {
+            val present = states.mapIndexed { index, state -> if (mask and (1 shl index) != 0) state else LiveState() }
+            for (workout in listOf(false,true)) {
+                val order = if (workout) listOf(1,2,0) else listOf(0,1,2)
+                val expected = order.firstOrNull { mask and (1 shl it) != 0 }?.let { providers[it] }
+                assertEquals(expected, p.selectHr(present[0],present[1],present[2],workout)?.provider)
+            }
+        }
+        assertEquals(1234, p.selectSteps(1234,2345,3456))
+        assertEquals(0,p.selectSteps(0,2345,3456))
+        assertEquals(2345,p.selectSteps(null,2345,3456))
+        assertEquals(98.0,p.selectSpo2(98.0,97.0,96.0)!!,0.001)
+        assertEquals(97.0,p.selectSpo2(255.0,97.0,96.0)!!,0.001)
+        assertEquals(96.0,p.selectSpo2(null,null,96.0)!!,0.001)
+        val t = com.otidotid.alke.trex.TrexLab.ID
+        assertEquals(listOf("my-whoop",HelioLab.ID,t),p.dailyReadOrder(listOf(t,"my-whoop",HelioLab.ID),setOf(t,HelioLab.ID)))
+    }
     @Test fun spo2IsCalibratedPercentOnly() {
         assertEquals(97.0,HelioWearablePolicy.validSpo2(97.0)!!,0.001)
         assertNull(HelioWearablePolicy.validSpo2(0.97))

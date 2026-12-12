@@ -35,6 +35,7 @@ private fun existingHelioChoices(context: Context): List<HelioChoice> {
     return (connected + bonded).distinctBy { it.address }.mapNotNull { device ->
         val name = runCatching { device.name }.getOrNull().orEmpty()
         if (!TrexIdentity.acceptsName(name)) return@mapNotNull null
+        if (device.type == android.bluetooth.BluetoothDevice.DEVICE_TYPE_LE) return@mapNotNull null
         HelioChoice(device.address, name, if (device.address in connectedAddresses) "Connected in Android" else "Paired in Android")
     }
 }
@@ -121,7 +122,7 @@ internal fun HelioPairDialog(viewModel: AppViewModel, onClose: () -> Unit) {
         title = { Text("Connect T-Rex Ultra 2") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("R3: secure Bluetooth Classic test. Keep the Android Bluetooth bond, then force stop Zepp before connecting. Health history is not enabled in this test.")
+                Text("R4: automatic Classic diagnostics. Keep the existing Android Bluetooth bond and force stop Zepp before connecting. Health history is not enabled.")
                 TextButton(onClick = { requestScan() }, enabled = !busy && !scanning) { Text(if (scanning) "Searching…" else "Find T-Rex Ultra 2") }
                 choices.forEach { device ->
                     TextButton(onClick = {

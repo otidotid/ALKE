@@ -92,6 +92,27 @@ class HelioNativeIntegrationTest {
         } finally { db.close() }
     }
 
+    @Test fun todayLastRecordedReadsNewestValidHelioEvenWithWhoopAnchor() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), WhoopDatabase::class.java)
+            .allowMainThreadQueries().build()
+        try {
+            val repo = WhoopRepository(db)
+            repo.upsertDevice("my-whoop", null, "WHOOP fixture")
+            repo.upsertDevice(HelioLab.ID, null, "Helio fixture")
+            val now = 1800000000L
+            repo.insertHr(listOf(
+                HrSample(deviceId = "my-whoop", ts = now - 7200L, bpm = 65),
+                HrSample(deviceId = HelioLab.ID, ts = now - 20L, bpm = 81),
+                HrSample(deviceId = HelioLab.ID, ts = now - 10L, bpm = 255),
+                HrSample(deviceId = HelioLab.ID, ts = now + 3600L, bpm = 90)
+            ))
+            val latest = repo.latestValidTodayHr("my-whoop", now)
+            assertEquals(HelioLab.ID, latest?.deviceId)
+            assertEquals(81, latest?.bpm)
+            assertEquals(now - 20L, latest?.ts)
+        } finally { db.close() }
+    }
+
     @Test fun helioBatteryUsesOnlyReportedPercentage() {
         assertTrue(HelioLab.enabled)
         assertEquals(HeaderBatteryDisplay.State.Charge(72.0,false),

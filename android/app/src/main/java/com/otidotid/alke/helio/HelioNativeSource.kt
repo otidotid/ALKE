@@ -32,6 +32,8 @@ class HelioNativeSource(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val request = Channel<Unit>(Channel.CONFLATED)
     private var runner: Job? = null
+    private val schedules = java.util.concurrent.ConcurrentHashMap<String, TrexSyncSchedule>()
+    private fun clock() = android.os.SystemClock.elapsedRealtime()
     @Volatile private var address: String? = null
     @Volatile private var connecting = false
     @Volatile private var runningLiveOnly = true
@@ -52,6 +54,7 @@ class HelioNativeSource(
         runningKeyRevision = HelioLab.keyRevision
         HelioLab.addressStatus.value = address.takeLast(8)
         val old = runner
+        if (old?.isActive == true) TrexDiagnostics.add("Local restart requested")
         old?.cancel()
         runner = scope.launch {
             old?.join()
@@ -66,7 +69,7 @@ class HelioNativeSource(
                     val message = e.message.orEmpty().replace(Regex("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}"),"[address]").take(160)
                     HelioLab.linkFailure.value = e.javaClass.simpleName + if(message.isBlank()) "" else ": $message"
                     TrexDiagnostics.add("Attempt ended: " + HelioLab.linkFailure.value)
-                    say("Link failed · retrying")
+                    say("Link failed · retry scheduled")
                 } finally { connecting=false }
                 val backoff = longArrayOf(5, 15, 30, 60, 120, 300)
                 delay(backoff[minOf(attempt++, backoff.lastIndex)] * 1000L)
@@ -75,10 +78,10 @@ class HelioNativeSource(
     }
     fun syncNow() { request.trySend(Unit); if (runner?.isActive != true) reconnect() }
     @Synchronized fun reconnect(force: Boolean = false) {
-        if(!force && runner?.isActive==true) return
+        if (runner?.isActive == true && (!force || connecting || HelioLab.liveState.value.connected)) return
         address?.let { startLink(it) }
     }
-    @Synchronized override fun stop() { runner?.cancel(); say("Disconnected"); HelioLab.liveState.update { it.clearedBiometrics().copy(connected=false, historyReady=false, backfilling=false, batteryPct=null) } }
+    @Synchronized override fun stop() { if (runner?.isActive == true) TrexDiagnostics.add("Local stop requested"); runner?.cancel(); say("Disconnected"); HelioLab.liveState.update { it.clearedBiometrics().copy(connected=false, historyReady=false, backfilling=false, batteryPct=null) } }
 
     private fun publishHistoryState(ready: Boolean, syncing: Boolean, completed: Boolean = false, error: String? = null) {
         HelioLab.liveState.update { it.copy(historyReady=ready, backfilling=syncing,
@@ -91,7 +94,7 @@ class HelioNativeSource(
         old?.join()
     }
 
-    /** R5 uses the R4 device-verified Classic transport for all authenticated data. */
+    /** R6 separates native live commands and history transactions on the verified Classic transport. */
     @android.annotation.SuppressLint("MissingPermission")
     private suspend fun connectedClassic(addr: String, diagnosticOnly: Boolean) = coroutineScope {
         HelioLab.authStatus.value = "Not attempted"
@@ -108,7 +111,7 @@ class HelioNativeSource(
             ?: error("Bluetooth unavailable")
         check(adapter.isEnabled) { "Bluetooth is disabled" }
         val device = adapter.getRemoteDevice(addr)
-        TrexDiagnostics.add("Selected device: type=${device.type}; bond=${device.bondState}; name matches=${TrexIdentity.acceptsName(device.name.orEmpty())}")
+        TrexDiagnostics.add("Selected device: type=${device.type}; bond=${device.bondState}; name matches=${TrexIdentity.acceptsName(device.name.orEmpty())}; bound key=${HelioLab.hasAddressBoundKey(context,addr)}")
         TrexDiagnostics.add("Matching bonded T-Rex devices: " + adapter.bondedDevices.count { TrexIdentity.acceptsName(it.name.orEmpty()) })
         check(device.type != android.bluetooth.BluetoothDevice.DEVICE_TYPE_LE) { "Selected device is LE-only; choose Android-bonded Classic T-Rex" }
         check(device.bondState == android.bluetooth.BluetoothDevice.BOND_BONDED) { "Use the T-Rex already paired in Android Bluetooth settings" }
@@ -121,9 +124,10 @@ class HelioNativeSource(
             TrexDiagnostics.add("Checking Bluetooth Classic service")
             // Discovery can delay Classic connection; never unpair or remove an existing bond.
             runCatching { adapter.cancelDiscovery() }
-            probeTrexSdp(context, device, TrexRfcommCodec.service)
+            if (device.uuids.orEmpty().any { it.uuid == TrexRfcommCodec.service }) {
+                TrexDiagnostics.add("Known SDP service cached; UUID socket will resolve service")
+            } else probeTrexSdp(context, device, TrexRfcommCodec.service)
             transport.open(this) { status -> stage = status; say(status); TrexDiagnostics.add(status) }
-            connecting = false
             HelioLab.linkFailure.value = "None"
             if (diagnosticOnly) {
                 HelioLab.authStatus.value = "Transport verified · auth not selected"
@@ -149,6 +153,7 @@ class HelioNativeSource(
                 check(s.isAuthenticated) { "Zepp authentication not confirmed" }
             } finally { auth.fill(0) }
             HelioLab.authStatus.value = "Authenticated"
+            connecting = false
             TrexDiagnostics.add("Zepp authentication confirmed")
             HelioLab.markContact(context, addr)
             HelioLab.liveState.update { it.copy(connected=true) }
@@ -185,138 +190,201 @@ class HelioNativeSource(
                 } catch (e: CancellationException) { throw e }
                   catch (e: Exception) { TrexDiagnostics.add("Device feature query: " + e.javaClass.simpleName); null }
             }
-            // Never invent samples; only accept valid native live BPM from the Zepp endpoint.
-            if (s.services.has(Endpoints.HEART_RATE) && s.services.has(Endpoints.OPEN_APP)) {
-                var lastHrArrival = 0L
-                var lastHrTs = 0L
-                val hrLock = Mutex()
-                val readings = java.util.concurrent.atomic.AtomicLong(0)
+            val supportsHr = s.services.has(Endpoints.HEART_RATE) && s.services.has(Endpoints.OPEN_APP)
+            val supportsHistory = transport.hasHistoryData() && (s.services.has(Endpoints.HISTORY) || transport.hasHistoryControl())
+            val schedule = schedules.getOrPut(addr.uppercase(java.util.Locale.ROOT)) { TrexSyncSchedule() }
+            val hrEnabled = java.util.concurrent.atomic.AtomicBoolean(false)
+            val hrLock = Mutex()
+            var lastHrArrival = 0L
+            var lastHrTs = 0L
+            val readings = java.util.concurrent.atomic.AtomicLong(0)
+            if (supportsHr) {
                 jobs += launch(start = CoroutineStart.UNDISPATCHED) {
                     s.messagesFor(Endpoints.HEART_RATE).collect { packet ->
                         val bpm = LiveHeartRate.parsePush(packet) ?: return@collect
-                        if (bpm !in 30..220 || !transport.active) return@collect
+                        if (bpm !in 30..220 || !transport.active || !hrEnabled.get()) return@collect
                         hrLock.withLock {
-                        lastHrArrival = android.os.SystemClock.elapsedRealtime()
-                        val received = readings.incrementAndGet()
-                        HelioLab.markContact(context, addr)
-                        HelioLab.hrStatus.value = "Zepp live HR · $received readings"
-                        HelioLab.liveState.update { it.copy(heartRate=bpm, connected=true, streamingLiveHR=true) }
-                        live(bpm, emptyList())
-                        val now = System.currentTimeMillis()/1000
-                        if (lastHrTs != now) {
-                            repo.insert(StreamBatch(hr=listOf(HrRow(now,bpm))),id)
-                            lastHrTs = now
-                        }
-                        }
-                    }
-                }
-                jobs += launch {
-                    while (isActive && transport.active) {
-                        delay(2000)
-                        hrLock.withLock {
-                        if (lastHrArrival > 0 && android.os.SystemClock.elapsedRealtime()-lastHrArrival > 12000) {
-                            lastHrArrival = 0
-                            HelioLab.hrStatus.value = "No recent live HR samples"
-                            HelioLab.liveState.update { it.clearedBiometrics().copy(streamingLiveHR=false) }
-                        }
-                        }
-                    }
-                }
-                jobs += launch {
-                    while (isActive && transport.active) {
-                        try {
-                            val opened = s.request(Endpoints.OPEN_APP, LiveHeartRate.OPEN, 15000) { it.isNotEmpty() && it.u8(0)==5 }
-                            check(opened.size>=2 && opened.u8(1)==0) { "HR open refused" }
-                            s.request(Endpoints.HEART_RATE, LiveHeartRate.SUBSCRIBE, 5000) { it.isNotEmpty() && it.u8(0)==4 }
-                            if (readings.get() == 0L) HelioLab.hrStatus.value = "Subscribed · awaiting live samples"
-                            TrexDiagnostics.add("Live HR subscription accepted")
-                            while (isActive && transport.active) {
-                                delay(LiveHeartRate.KEEP_ALIVE_MS)
-                                if (transport.active) s.send(Endpoints.OPEN_APP, LiveHeartRate.KEEP_ALIVE)
+                            if (!hrEnabled.get() || !transport.active) return@withLock
+                            lastHrArrival = clock()
+                            val received = readings.incrementAndGet()
+                            HelioLab.markContact(context, addr)
+                            HelioLab.hrStatus.value = "Zepp live HR · $received readings"
+                            HelioLab.liveState.update { it.copy(heartRate=bpm,connected=true,streamingLiveHR=true) }
+                            live(bpm,emptyList())
+                            val now = System.currentTimeMillis()/1000
+                            if (lastHrTs != now) {
+                                try {
+                                    repo.insert(StreamBatch(hr=listOf(HrRow(now,bpm))),id)
+                                    lastHrTs = now
+                                } catch (e: CancellationException) { throw e }
+                                  catch (e: Exception) { TrexDiagnostics.add("Live HR storage: " + e.javaClass.simpleName) }
                             }
-                        } catch (e: CancellationException) { throw e }
-                          catch (e: Exception) {
-                            HelioLab.hrStatus.value = "Live HR unavailable · retrying"
-                            TrexDiagnostics.add("Live HR start/keepalive: " + e.javaClass.simpleName)
-                            delay(15000)
                         }
                     }
                 }
-            } else {
-                HelioLab.hrStatus.value = "Live HR endpoint not offered"
-            }
-            // Retain the reference channel-level pong handler and keep the Classic session alive.
-            jobs += launch {
-                while (isActive && transport.active) {
-                    delay(60000)
-                    if (transport.active && android.os.SystemClock.elapsedRealtime()-transport.lastTraffic >= 60000) {
-                        try { transport.keepAlive() }
-                        catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { TrexDiagnostics.add("Classic keepalive failed: " + e.javaClass.simpleName); transport.close() }
-                    }
+            } else HelioLab.hrStatus.value = "Live HR endpoint not offered"
+
+            suspend fun clearHr() {
+                hrEnabled.set(false)
+                hrLock.withLock {
+                    lastHrArrival = 0L
+                    HelioLab.liveState.update { it.clearedBiometrics().copy(streamingLiveHR=false) }
                 }
             }
-            // Battery pushes and periodic read use the same already-proven endpoint.
-            if (s.services.has(Endpoints.BATTERY)) {
-                suspend fun updateBattery(pct: Int) {
-                    if (pct !in 0..100 || !transport.active) return
-                    HelioLab.markContact(context,addr)
-                    HelioLab.liveState.update { it.copy(batteryPct=pct.toDouble()) }
-                    HelioLab.batteryStatus.value = "$pct% received"
-                    battery(pct)
+            // A failed close is not permission to start a competing GDSP operation.
+            suspend fun pauseHr(): Boolean {
+                clearHr()
+                if (!supportsHr || !transport.active) return transport.active
+                return try {
+                    s.request(Endpoints.HEART_RATE, LiveHeartRate.UNSUBSCRIBE, 5000) { it.isNotEmpty() && it.u8(0)==4 }
+                    val closed = s.request(Endpoints.OPEN_APP, LiveHeartRate.CLOSE, 5000) { it.isNotEmpty() && it.u8(0)==5 }
+                    val ok = closed.size>=2 && closed.u8(1)==0
+                    TrexDiagnostics.add("Live HR pause confirmed=$ok")
+                    ok
+                } catch (e: CancellationException) { throw e }
+                  catch (e: Exception) { TrexDiagnostics.add("Live HR pause failed: " + e.javaClass.simpleName); false }
+            }
+            suspend fun startHr(): Boolean {
+                if (!supportsHr || !transport.active) return false
+                return try {
+                    val opened = s.request(Endpoints.OPEN_APP,LiveHeartRate.OPEN,15000) { it.isNotEmpty() && it.u8(0)==5 }
+                    check(opened.size>=2 && opened.u8(1)==0) { "HR open refused" }
+                    hrEnabled.set(true)
+                    s.request(Endpoints.HEART_RATE,LiveHeartRate.SUBSCRIBE,5000) { it.isNotEmpty() && it.u8(0)==4 }
+                    if (readings.get()==0L) HelioLab.hrStatus.value="Subscribed · awaiting live samples"
+                    TrexDiagnostics.add("Live HR subscription accepted")
+                    true
+                } catch (e: CancellationException) { throw e }
+                  catch (e: Exception) {
+                    clearHr()
+                    HelioLab.hrStatus.value="Live HR unavailable"
+                    TrexDiagnostics.add("Live HR start failed: " + e.javaClass.simpleName)
+                    false
+                }
+            }
+            // Battery notifications are passive. Periodic GETs and HR keepalives are owned by the
+            // same sequential worker as GDSP, never started in a competing job.
+            suspend fun updateBattery(pct: Int) {
+                if (pct !in 0..100 || !transport.active) return
+                HelioLab.markContact(context,addr)
+                HelioLab.liveState.update { it.copy(batteryPct=pct.toDouble()) }
+                HelioLab.batteryStatus.value="$pct% received"
+                battery(pct)
+                try {
                     repo.insert(StreamBatch(battery=listOf(BatteryRow(System.currentTimeMillis()/1000,pct.toDouble(),null))),id)
-                }
-                jobs += launch(start = CoroutineStart.UNDISPATCHED) {
-                    s.messagesFor(Endpoints.BATTERY).collect { packet -> BatteryInfo.parseChannel(packet)?.let { updateBattery(it.level) } }
-                }
-                jobs += launch {
-                    while (isActive && transport.active) {
-                        delay(300000)
-                        if (!transport.active) break
-                        try {
-                            val reply = s.request(Endpoints.BATTERY,BatteryInfo.GET,10000) { it.isNotEmpty() && it.u8(0)==4 }
-                            BatteryInfo.parseChannel(reply)?.let { updateBattery(it.level) }
-                        } catch (e: CancellationException) { throw e }
-                          catch (e: Exception) { TrexDiagnostics.add("Battery refresh: " + e.javaClass.simpleName) }
-                    }
-                }
+                } catch (e: CancellationException) { throw e }
+                  catch (e: Exception) { TrexDiagnostics.add("Battery storage: " + e.javaClass.simpleName) }
             }
-            val historyAvailable = transport.hasHistoryData() && (s.services.has(Endpoints.HISTORY) || transport.hasHistoryControl())
-            if (historyAvailable) {
-                publishHistoryState(ready=true,syncing=false)
-                jobs += launch {
+            if (s.services.has(Endpoints.BATTERY)) jobs += launch(start=CoroutineStart.UNDISPATCHED) {
+                s.messagesFor(Endpoints.BATTERY).collect { packet -> BatteryInfo.parseChannel(packet)?.let { updateBattery(it.level) } }
+            }
+            publishHistoryState(ready=supportsHistory,syncing=false,
+                error=if (supportsHistory) null else "History channel unavailable")
+            if (!supportsHistory) HelioLab.historyStatus.value="History data channel not offered"
+            jobs += launch {
+                var hrRunning = false
+                var hrMayBeOpen = false
+                var hrNext = 0L
+                var batteryNext = clock()+300000L
+                var historyQuarantined = false
+                try {
                     while (isActive && transport.active) {
-                        try {
-                            publishHistoryState(ready=true,syncing=true)
-                            HelioLab.historyStatus.value = "Querying supported history"
-                            val completed = withTimeoutOrNull(480_000L) { history(transport,s,addr); true }
-                            if (completed != true) {
-                                HelioLab.historyStatus.value = "Sync timed out · reconnecting"
-                                publishHistoryState(ready=false,syncing=false,error="History pass timed out")
-                                TrexDiagnostics.add("History pass timed out; reopening session")
-                                transport.close()
-                                break
+                        if (request.tryReceive().isSuccess) schedule.manual(clock())
+                        if (supportsHistory && !historyQuarantined && schedule.due(clock())) {
+                            if (hrMayBeOpen) {
+                                val paused = pauseHr()
+                                hrRunning = false
+                                hrMayBeOpen = !paused
+                                if (!paused) {
+                                    schedule.finish(clock(),false)
+                                    HelioLab.historyStatus.value="Deferred · HR pause not confirmed"
+                                    publishHistoryState(ready=true,syncing=false,error="HR pause not confirmed")
+                                    delay(1000)
+                                    continue
+                                }
                             }
-                        } catch (e: CancellationException) { throw e }
-                          catch (e: Exception) {
-                            HelioLab.historyStatus.value = "Incomplete · reconnecting"
-                            publishHistoryState(ready=false,syncing=false,error="T-Rex history incomplete")
-                            TrexDiagnostics.add("History pass failed: " + e.javaClass.simpleName)
-                            transport.close()
+                            schedule.begin(clock())
+                            publishHistoryState(ready=true,syncing=true)
+                            HelioLab.hrStatus.value=if(supportsHr) "Paused during history sync" else "Live HR endpoint not offered"
+                            HelioLab.historyStatus.value="Querying supported history"
+                            TrexDiagnostics.add("History pass started · live HR inactive")
+                            var complete = false
+                            try {
+                                val result = withTimeoutOrNull(480_000L) { history(transport,s,addr) }
+                                complete = result == true
+                                if (result == null) {
+                                    historyQuarantined = true
+                                    HelioLab.historyStatus.value="Incomplete · history timed out"
+                                    TrexDiagnostics.add("GDSP timed out; history suspended for this session")
+                                    publishHistoryState(ready=false,syncing=false,error="History pass timed out")
+                                }
+                            } catch (e: CancellationException) { throw e }
+                              catch (e: Exception) {
+                                historyQuarantined = true
+                                HelioLab.historyStatus.value="Incomplete · history paused"
+                                publishHistoryState(ready=false,syncing=false,error="History pass incomplete")
+                                TrexDiagnostics.add("History exception: " + e.javaClass.simpleName)
+                            } finally {
+                                schedule.finish(clock(),complete)
+                                request.tryReceive() // Coalesce requests arriving during the current pass.
+                                if (HelioLab.liveState.value.backfilling) publishHistoryState(ready=transport.active,syncing=false,error="History interrupted")
+                            }
+                            if (!transport.active) break
+                            hrNext=clock()
+                        } else if (supportsHistory && !historyQuarantined && !hrRunning) {
+                            HelioLab.historyStatus.value="Next sync in ${(schedule.remaining(clock())+999)/1000}s"
+                        }
+                        if (historyQuarantined) {
+                            // An aborted GDSP transaction may still be active on the watch. Do not
+                            // overlap it with HR commands or immediately reopen the socket.
+                            say("Authenticated · history paused")
+                            delay(schedule.remaining(clock()).coerceAtLeast(1000L))
+                            if (transport.active) {
+                                TrexDiagnostics.add("Controlled reconnect after history cooldown")
+                                transport.close()
+                            }
                             break
                         }
                         if (!transport.active) break
-                        withTimeoutOrNull(300_000L) { request.receive() }
+                        if (supportsHr && !hrRunning && clock()>=hrNext) {
+                            hrMayBeOpen=true
+                            hrRunning=startHr()
+                            hrNext=clock()+if(hrRunning) LiveHeartRate.KEEP_ALIVE_MS else 30000L
+                            if(!hrRunning && transport.active) hrMayBeOpen=!pauseHr()
+                        } else if (hrRunning && clock()>=hrNext) {
+                            try {
+                                s.send(Endpoints.OPEN_APP,LiveHeartRate.KEEP_ALIVE)
+                                hrNext=clock()+LiveHeartRate.KEEP_ALIVE_MS
+                            } catch (e: CancellationException) { throw e }
+                              catch (e: Exception) {
+                                TrexDiagnostics.add("HR keepalive: " + e.javaClass.simpleName)
+                                hrRunning=false
+                                hrMayBeOpen=!pauseHr()
+                                hrNext=clock()+30000L
+                            }
+                        }
+                        hrLock.withLock {
+                            if (lastHrArrival>0 && clock()-lastHrArrival>12000) {
+                                lastHrArrival=0L
+                                HelioLab.hrStatus.value="No recent live HR samples"
+                                HelioLab.liveState.update { it.clearedBiometrics().copy(streamingLiveHR=false) }
+                            }
+                        }
+                        if (clock()>=batteryNext && s.services.has(Endpoints.BATTERY) && transport.active) {
+                            batteryNext=clock()+300000L
+                            try {
+                                val reply=s.request(Endpoints.BATTERY,BatteryInfo.GET,10000) { it.isNotEmpty() && it.u8(0)==4 }
+                                BatteryInfo.parseChannel(reply)?.let { updateBattery(it.level) }
+                            } catch (e: CancellationException) { throw e }
+                              catch (e: Exception) { TrexDiagnostics.add("Battery refresh: " + e.javaClass.simpleName) }
+                        }
+                        delay(1000)
                     }
-                }
-            } else {
-                HelioLab.historyStatus.value = "History data channel not offered"
-                publishHistoryState(ready=false,syncing=false,error="T-Rex history channel unavailable")
-                TrexDiagnostics.add("No supported logical history channel pair")
-                say("Authenticated · history channel unavailable")
+                } finally { hrEnabled.set(false) }
             }
             transport.ended.await()
             TrexDiagnostics.add("Disconnected: " + transport.endReason)
+            say("Offline · reconnect scheduled")
         } catch (e: Exception) {
             if (!currentCoroutineContext().isActive) throw e
             if (stage == "Zepp authentication") HelioLab.authStatus.value = "Failed: " + e.javaClass.simpleName
@@ -334,7 +402,7 @@ class HelioNativeSource(
         }
     }
 
-    private suspend fun history(transport: TrexRfcommLink, s: ChannelSession, addr: String) = coroutineScope {
+    private suspend fun history(transport: TrexRfcommLink, s: ChannelSession, addr: String): Boolean = coroutineScope {
         val channel = s.services.has(Endpoints.HISTORY)
         val ctrl = Channel<GdspMessage>(128)
         val data = Channel<ByteArray>(256)
@@ -364,6 +432,9 @@ class HelioNativeSource(
             for ((index, spec) in specs.withIndex()) {
                 if (!transport.active) break
                 say("Sync ${index+1}/${specs.size} · ${spec.type}")
+                TrexDiagnostics.add("GDSP type ${spec.code} started (${index+1}/${specs.size})")
+                val beforeCount = count
+                val beforeFailures = failures
                 val key = addr.uppercase(java.util.Locale.ROOT) + "_cursor_" + spec.code
                 var cursor = prefs.getLong(key, now - 7L * 86400).coerceIn(now-30L*86400, now)
                 var previous: PreviousChunk? = null
@@ -404,7 +475,10 @@ class HelioNativeSource(
                     }
                 }
                 if (rounds > 48) failures++
+                TrexDiagnostics.add("GDSP type ${spec.code} ended: decoded=${count-beforeCount}; incomplete=${failures>beforeFailures}")
             }
+            HelioLab.historyStatus.value="Processing stored health data"
+            say("Processing stored health data")
             store.refreshDays()
             val complete = version != null && specs.isNotEmpty() && failures == 0 && transport.active
             publishHistoryState(ready=true, syncing=false, completed=complete,
@@ -417,6 +491,7 @@ class HelioNativeSource(
             HelioLab.historyStatus.value=if (specs.isEmpty()) "No supported history types" else "$count decoded records · $failures incomplete types"
             TrexDiagnostics.add("History pass: records=$count; incomplete types=$failures; complete=$complete")
             say(if (complete) "Authenticated · history synced" else "Authenticated · history incomplete")
+            complete
         } finally {
             listeners.cancel()
             withContext(NonCancellable) { listeners.join() }

@@ -29,7 +29,13 @@ internal class HelioHistoryStore(private val repo: WhoopRepository, private val 
                 is ActivitySample -> if (!r.isBlank) {
                     // Bank actual historical wear independently of HR and step validity.
                     // No record / blank slot is UNKNOWN, not an off-body observation.
-                    event(r.timestamp, "minute_wear", if (r.isWorn) 1 else 0)
+                    // The pinned Unstrap protocol documents modes 0..9; other modes are not
+                    // confirmed wear evidence. Preserve the existing raw import for compatibility.
+                    event(r.timestamp, "minute_wear", when {
+                        r.mode !in 0..9 -> -1
+                        r.isWorn -> 1
+                        else -> 0
+                    })
                     if (r.isWorn) {
                         r.heartRate?.let { hr += HrRow(r.timestamp, it) }
                         if (r.steps in 0..254) event(r.timestamp, "minute_steps", r.steps)

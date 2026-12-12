@@ -140,6 +140,7 @@ fun DevicesScreen(
     val trexLive by viewModel.trexLive.collectAsStateWithLifecycle()
     val trexStatus by com.otidotid.alke.trex.TrexLab.status.collectAsStateWithLifecycle()
     val trexAuth by com.otidotid.alke.trex.TrexLab.authStatus.collectAsStateWithLifecycle()
+    val trexFailure by com.otidotid.alke.trex.TrexLab.linkFailure.collectAsStateWithLifecycle()
     val trexHr by com.otidotid.alke.trex.TrexLab.hrStatus.collectAsStateWithLifecycle()
     val trexContact by com.otidotid.alke.trex.TrexLab.lastContactAt.collectAsStateWithLifecycle()
     // #2075: a ring reports its OWN charge and does not funnel into live.batteryPct.
@@ -271,13 +272,14 @@ fun DevicesScreen(
             DeviceCard(
                 device = device,
                 trexStatus = if (showWear) when {
+                    !wearLive.connected && isTrex && (trexStatus.startsWith("Connecting") || trexStatus.startsWith("Registered T-Rex")) -> "Connecting"
                     !wearLive.connected -> "Offline"
                     wearLive.wearDetected == false || wearLive.autoWearPowerSaving -> "Off body"
                     wearLive.wearDetected == true -> "On body"
                     wearLive.heartRate != null -> "HR live"
                     else -> "Wear unknown"
                 } else null,
-                trexDetail = if (isTrex) if (trexLive.connected) "$trexAuth · $trexHr" else trexStatus else null,
+                trexDetail = if (isTrex) if (trexLive.connected) "$trexAuth · $trexHr" else if (trexFailure != "None" && trexStatus != "Disconnected") "$trexStatus · $trexFailure" else trexStatus else null,
                 trexLastResponse = if (isTrex) if (trexContact > 0L) "Last response ${relativeAgo(trexContact)}" else "No verified device response yet" else null,
                 isActive = isHelio || device.status == DeviceStatus.active.name,
                 autoWearPowerSaving = !isHelio && SourceCoordinator.isWhoop(device) && device.status == DeviceStatus.active.name && live.connected && live.autoWearPowerSaving,

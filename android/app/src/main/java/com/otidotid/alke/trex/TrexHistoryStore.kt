@@ -1,0 +1,144 @@
+package com.otidotid.alke.trex
+
+import com.otidotid.alke.data.*
+import org.openstrap.protocol.history.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.math.roundToInt
+
+/** Calibrated vendor quantities are kept separate from raw WHOOP ADC/counter representations. */
+internal class TrexHistoryStore(private val repo: WhoopRepository, private val id: String, private val zone: ZoneId) {
+    private val touched = sortedSetOf<LocalDate>()
+    private fun date(ts: Long) = Instant.ofEpochSecond(ts).atZone(zone).toLocalDate()
+    private fun goodTime(ts: Long) = ts in 1700000000L..(System.currentTimeMillis()/1000 + 300)
+    suspend fun accept(records: List<HistoryRecord>) {
+        val hr = ArrayList<HrRow>()
+        val events = ArrayList<EventEntry>()
+        fun event(ts: Long, kind: String, value: Number) {
+            if (!goodTime(ts)) return
+            events += EventEntry(ts, "trex_"+kind, JSONObject().put("value", value).toString())
+            touched += date(ts)
+        }
+        for (r in records) {
+            if (!goodTime(r.timestamp)) continue
+            touched += date(r.timestamp)
+            when (r) {
+                is ActivitySample -> if (!r.isBlank && r.isWorn) {
+                    r.heartRate?.let { hr += HrRow(r.timestamp, it) }
+                    if (r.steps in 0..254) event(r.timestamp, "minute_steps", r.steps)
+                }
+                is SecondHeartRate -> r.heartRate?.let { hr += HrRow(r.timestamp, it) }
+                is SpotHeartRate -> r.heartRate?.let { hr += HrRow(r.timestamp, it) }
+                is HrvRmssd -> if (r.rmssd in 1..250) event(r.timestamp, "rmssd", r.rmssd)
+                is HrvSdnn -> if (r.sdnnMs in 1.0..400.0) event(r.timestamp, "sdnn", r.sdnnMs)
+                is RestingHeartRate -> if (r.heartRate in 30..120) event(r.timestamp, "rhr", r.heartRate)
+                is RestHrRealtime -> if (r.realtimeRestHr in 30..120) event(r.timestamp, "rhr_realtime", r.realtimeRestHr)
+                is SpO2Reading -> if (r.isPlausible) event(r.timestamp, "spo2", r.spo2)
+                is SleepSpO2Sample -> if (r.spo2 in 80..100) event(r.timestamp, "sleep_spo2", r.spo2)
+                is SleepBreathRate -> if (r.breathRate in 4..40) event(r.timestamp, "resp", r.breathRate)
+                is SkinTemperatureSample -> r.skinCelsius?.let { event(r.timestamp, "temp_c", it) }
+                is StressSample -> if (!r.isLikelyGap && r.stress in 1..100) event(r.timestamp, "vendor_stress", r.stress)
+                is SleepResult -> {
+                    val main = r.mainStages.filter { it.stop >= it.start && it.type != SleepStageType.UNKNOWN }
+                    if (main.isNotEmpty()) {
+                        val start = r.resolveTime(main.first().start, zone)
+                        val end = r.resolveTime(r.mainSleepEndFixed.takeIf { it > main.first().start } ?: main.last().stop+1, zone)
+                        saveSleep(start, end, main, r)
+                    }
+                    for (nap in r.shortSleeps) {
+                        val start = r.resolveTime(nap.start, zone)
+                        val end = r.resolveTime(nap.stop+1, zone)
+                        val stages = r.shortStages.filter { it.start >= nap.start && it.stop <= nap.stop && it.type != SleepStageType.UNKNOWN }
+                        if (stages.isNotEmpty()) saveSleep(start, end, stages, r)
+                    }
+                }
+                is WorkoutSummary -> {
+                    val duration = r.totalTime?.takeIf { it in 60..86400 } ?: r.exerciseTime?.takeIf { it in 60..86400 } ?: continue
+                    val end = r.timestamp + duration
+                    if (!goodTime(end)) continue
+                    val sport = when(r.sportType) {
+                        1,11 -> "Running"; 2 -> "Treadmill run"; 3 -> "Walking"; 4,8,143 -> "Cycling"
+                        6,7 -> "Swimming"; 15,224 -> "Hiking"; 40 -> "Treadmill walk"; 52 -> "Strength training"
+                        else -> "Other"
+                    }
+                    repo.saveCandidateWorkoutsNoOverlap(listOf(WorkoutRow(
+                        deviceId = id, startTs = r.timestamp, endTs = end, sport = sport, source = "trex",
+                        durationS = r.exerciseTime?.takeIf { it in 1..duration }?.toDouble() ?: duration.toDouble(),
+                        energyKcal = r.calories?.takeIf { it >= 0 }?.toDouble(),
+                        avgHr = r.averageHeartRate?.takeIf { it in 30..220 }, maxHr = r.maxHeartRate?.takeIf { it in 30..220 },
+                        steps = r.steps?.takeIf { it >= 0 }
+                    )))
+                }
+                is WorkoutDetail -> r.heartRate.forEach { (ms,bpm) -> if (goodTime(ms/1000) && bpm in 30..220) hr += HrRow(ms/1000,bpm) }
+                else -> Unit
+            }
+        }
+        repo.insert(StreamBatch(hr=hr.filter { it.bpm in 30..220 }.distinctBy { it.ts }, events=events.distinctBy { it.ts to it.kind }),id)
+    }
+    private suspend fun saveSleep(start: Long, end: Long, stages: List<org.openstrap.protocol.history.SleepStage>, r: SleepResult) {
+        if (!goodTime(start) || !goodTime(end) || end-start !in 60..72000) return
+        val json = JSONArray()
+        var asleep = 0L
+        var coveredEnd = start
+        for (s in stages.sortedBy { it.start }) {
+            val lo = maxOf(start, coveredEnd, r.resolveTime(s.start, zone))
+            val hi = minOf(end, r.resolveTime(s.stop+1, zone))
+            if (hi <= lo) continue
+            val label = when(s.type) { SleepStageType.AWAKE -> "wake"; SleepStageType.LIGHT -> "light"; SleepStageType.DEEP -> "deep"; SleepStageType.REM -> "rem"; else -> continue }
+            if (label != "wake") asleep += hi-lo
+            json.put(JSONObject().put("start",lo).put("end",hi).put("stage",label))
+            coveredEnd = hi
+        }
+        if (json.length()==0) return
+        repo.upsertSleepSessions(listOf(SleepSession(id,start,end,efficiency=asleep.toDouble()/(end-start),stagesJSON=json.toString())))
+        touched += date(end)
+    }
+    suspend fun refreshDays() {
+        // Include yesterday and today for a new or revised overnight sleep record.
+        val days = (touched + LocalDate.now(zone) + LocalDate.now(zone).minusDays(1)).distinct()
+        for (day in days) {
+            val from = day.atStartOfDay(zone).toEpochSecond()
+            val to = day.plusDays(1).atStartOfDay(zone).toEpochSecond()-1
+            val events = repo.events(id,from-86400,to,200000)
+            fun values(kind: String, lo: Long=from, hi: Long=to): List<Double> =
+                events.filter { it.kind=="trex_"+kind && it.ts in lo..hi }
+                    .mapNotNull { runCatching { JSONObject(it.payloadJSON ?: "").getDouble("value") }.getOrNull()?.takeIf { n -> n.isFinite() } }
+            fun median(v: List<Double>): Double? = v.sorted().let { if(it.isEmpty()) null else (it[(it.size-1)/2]+it[it.size/2])/2 }
+            val sleeps = repo.sleepSessionsForDevice(id,from-86400,to,128).filter { it.endTs in from..to }
+            val main = sleeps.maxByOrNull { it.endTs-it.startTs }
+            val lo = main?.startTs
+            val hi = main?.endTs
+            fun night(kind: String): Double? = if(lo!=null && hi!=null) median(values(kind,lo,hi)) else null
+            val steps = values("minute_steps").takeIf { it.isNotEmpty() }?.sum()?.roundToInt()
+            val rhr = median(values("rhr"))?.roundToInt() ?: night("rhr_realtime")?.roundToInt()
+            val hrv = night("rmssd")
+            val sdnn = night("sdnn")
+            val temp = night("temp_c")
+            val oxygen = night("sleep_spo2") ?: night("spo2")
+            val respiratory = night("resp")
+            val old = repo.dailyMetrics(id,day.toString(),day.toString()).firstOrNull() ?: DailyMetric(id,day.toString())
+            if (main != null && (hrv!=null || rhr!=null)) repo.upsertSleepSessions(listOf(main.copy(restingHr=rhr?:main.restingHr, avgHrv=hrv?:main.avgHrv)))
+            val durations = mutableMapOf<String,Double>()
+            for (sleep in sleeps) {
+                val seg = runCatching { JSONArray(sleep.stagesJSON ?: "[]") }.getOrDefault(JSONArray())
+                for (i in 0 until seg.length()) {
+                    val s=seg.getJSONObject(i)
+                    val name=s.getString("stage")
+                    val min=(s.getLong("end")-s.getLong("start"))/60.0
+                    if (min>0) durations[name]=(durations[name]?:0.0)+min
+                }
+            }
+            val total = if(durations.isEmpty()) null else listOf("light","deep","rem").sumOf { durations[it]?:0.0 }
+            val updated = old.copy(
+                totalSleepMin=total?:old.totalSleepMin, efficiency=main?.efficiency?:old.efficiency,
+                deepMin=durations["deep"]?:old.deepMin, lightMin=durations["light"]?:old.lightMin, remMin=durations["rem"]?:old.remMin,
+                restingHr=rhr?:old.restingHr, avgHrv=hrv?:old.avgHrv, avgSdnn=sdnn?:old.avgSdnn,
+                spo2Pct=oxygen?:old.spo2Pct, skinTempC=temp?:old.skinTempC, respRateBpm=respiratory?:old.respRateBpm, steps=steps?:old.steps
+            )
+            if (updated != old) repo.upsertDailyMetrics(listOf(updated))
+        }
+    }
+}

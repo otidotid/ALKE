@@ -77,7 +77,7 @@ class DeviceRegistry(
     suspend fun setActive(id: String, now: Long = System.currentTimeMillis() / 1000) {
         transactor.run {
             val rows = dao.pairedDevices()
-            val helio = rows.firstOrNull { it.id == id && id == com.otidotid.alke.helio.HelioLab.ID }
+            val helio = rows.firstOrNull { it.id == id && com.otidotid.alke.helio.HelioWearablePolicy.isAmazfit(id) }
             val eligible = if (helio != null && helio.status == DeviceStatus.archived.name && com.otidotid.alke.helio.HelioLab.enabled) {
                 val restored = helio.copy(status = DeviceStatus.paired.name, lastSeenAt = now)
                 dao.upsertPairedDevice(restored)

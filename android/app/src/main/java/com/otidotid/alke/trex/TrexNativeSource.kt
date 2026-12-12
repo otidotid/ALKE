@@ -86,7 +86,7 @@ class TrexNativeSource(
         if(!force && runner?.isActive==true) return
         address?.let { startLink(it) }
     }
-    @Synchronized override fun stop() { runner?.cancel(); say("Disconnected"); TrexLab.liveState.update { it.clearedBiometrics().copy(connected=false, historyReady=false, backfilling=false, batteryPct=null) } }
+    @Synchronized override fun stop() { runner?.cancel(); say("Disconnected"); TrexLab.liveState.update { it.clearedBiometrics().copy(connected=false, historyReady=false, backfilling=false, batteryPct=null, wearDetected=null) } }
 
     private fun publishHistoryState(ready: Boolean, syncing: Boolean, completed: Boolean = false, error: String? = null) {
         TrexLab.liveState.update { it.copy(historyReady=ready, backfilling=syncing,
@@ -111,7 +111,7 @@ class TrexNativeSource(
         var lastChannelHr = 0L
         var received = 0L
         suspend fun acceptHr(bpm: Int, rr: List<Int> = emptyList(), channel: Boolean = false) = hrLock.withLock {
-            if (bpm !in 30..220) return@withLock
+            if (bpm !in 30..220 || TrexLab.liveState.value.wearDetected == false) return@withLock
             val arrival = android.os.SystemClock.elapsedRealtime()
             if (!channel && lastChannelHr > 0 && arrival-lastChannelHr < 5000) return@withLock
             if (channel) lastChannelHr=arrival
@@ -161,7 +161,7 @@ class TrexNativeSource(
             connecting=false
             TrexLab.linkFailure.value="None"
             say("BLE connected · services discovered")
-            TrexLab.liveState.update { it.copy(connected=true) }
+            TrexLab.liveState.update { it.copy(connected=true, wearDetected=null) }
             repo.upsertDevice(id,addr,"Amazfit T-Rex Ultra 2")
             jobs += launch { while(isActive) {
                 delay(2000)
@@ -176,8 +176,23 @@ class TrexNativeSource(
             // The broadcast route that worked in Phase 1 stays available without a vendor key.
             jobs += launch(start=CoroutineStart.UNDISPATCHED) {
                 gatt.notifications.filter { it.characteristic==StrapUuids.HR_MEASUREMENT }.collect { n ->
-                    if(LiveHeartRate.measurementOffBody(n.value)) return@collect
                     val hr=StandardHeartRate.parse(n.value) ?: return@collect
+                    val flags = n.value[0].toInt() and 0xff
+                    // Bluetooth HRS bits 1/2: contact evidence is meaningful only if supported.
+                    val contact = if (flags and 0x04 != 0) flags and 0x02 != 0 else null
+                    if (LiveHeartRate.measurementOffBody(n.value) || contact == false) {
+                        hrLock.withLock {
+                            lastHrArrival = 0L
+                            TrexLab.liveState.update { it.clearedBiometrics().copy(wearDetected = false) }
+                            TrexLab.hrStatus.value = "Off body · sensor contact absent"
+                        }
+                        return@collect
+                    }
+                    if (contact == true) {
+                        hrLock.withLock {
+                            TrexLab.liveState.update { it.copy(wearDetected = true) }
+                        }
+                    }
                     acceptHr(hr.hr,hr.rr.filter { it in 250..2000 })
                 }
             }
@@ -308,7 +323,7 @@ class TrexNativeSource(
             session?.stop()
             withContext(NonCancellable + Dispatchers.Main.immediate) { gatt.close() }
             connecting=false
-            TrexLab.liveState.update { it.clearedBiometrics().copy(connected=false, historyReady=false, backfilling=false, batteryPct=null) }
+            TrexLab.liveState.update { it.clearedBiometrics().copy(connected=false, historyReady=false, backfilling=false, batteryPct=null, wearDetected=null) }
             if (TrexLab.hrStatus.value.contains("readings")) TrexLab.hrStatus.value="Disconnected · no live HR"
         }
     }

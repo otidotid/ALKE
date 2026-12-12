@@ -52,46 +52,47 @@ jobs:
           PY
           mkdir -p android/app/src/test/resources/workout
           cp "$root/resources/workout/"*.bin android/app/src/test/resources/workout/
-      - name: Cache pinned Robolectric Android 14 runtime
+      - name: Cache pinned Robolectric Android 5 and 14 runtimes
         uses: actions/cache@v4
         with:
           path: .ci-robolectric
-          key: robolectric-runtime-14-10818077-i6-v1
+          key: robolectric-runtime-21-34-i6-v2
       - name: Prepare verified Robolectric runtime before regression gate
         env:
           ALKE_ROBOLECTRIC_DIR: ${{ github.workspace }}/.ci-robolectric
         run: |
           set -euo pipefail
-          version=14-robolectric-10818077-i6
-          jar=android-all-instrumented-$version.jar
-          artifact=org/robolectric/android-all-instrumented/$version/$jar
-          dir="$ALKE_ROBOLECTRIC_DIR"
-          mkdir -p "$dir"
-          verified() {
-            test -s "$dir/$jar" && test -s "$dir/$jar.sha1" &&
-              (cd "$dir" && sha1sum --check --status "$jar.sha1") &&
-              unzip -tq "$dir/$jar" >/dev/null
-          }
-          if ! verified; then
-            rm -f "$dir/$jar" "$dir/$jar.sha1"
-            for mirror in https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2; do
-              echo "Fetching pinned Robolectric SDK from $mirror"
-              rm -f "$dir/$jar.part" "$dir/checksum.part"
-              if curl --fail --silent --show-error --location --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 300 "$mirror/$artifact.sha1" -o "$dir/checksum.part" &&
-                 curl --fail --silent --show-error --location --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 300 "$mirror/$artifact" -o "$dir/$jar.part"; then
-                digest=$(awk 'NR==1 { print $1 }' "$dir/checksum.part")
-                if [[ "$digest" =~ ^[[:xdigit:]]{40}$ ]]; then
-                  mv "$dir/$jar.part" "$dir/$jar"
-                  printf '%s  %s\n' "$digest" "$jar" > "$dir/$jar.sha1"
-                  if verified; then break; fi
+          for version in 14-robolectric-10818077-i6 5.0.2_r3-robolectric-r0-i6; do
+            jar=android-all-instrumented-$version.jar
+            artifact=org/robolectric/android-all-instrumented/$version/$jar
+            dir="$ALKE_ROBOLECTRIC_DIR"
+            mkdir -p "$dir"
+            verified() {
+              test -s "$dir/$jar" && test -s "$dir/$jar.sha1" &&
+                (cd "$dir" && sha1sum --check --status "$jar.sha1") &&
+                unzip -tq "$dir/$jar" >/dev/null
+            }
+            if ! verified; then
+              rm -f "$dir/$jar" "$dir/$jar.sha1"
+              for mirror in https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2; do
+                echo "Fetching pinned Robolectric SDK from $mirror"
+                rm -f "$dir/$jar.part" "$dir/checksum.part"
+                if curl --fail --silent --show-error --location --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 300 "$mirror/$artifact.sha1" -o "$dir/checksum.part" &&
+                   curl --fail --silent --show-error --location --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 300 "$mirror/$artifact" -o "$dir/$jar.part"; then
+                  digest=$(awk 'NR==1 { print $1 }' "$dir/checksum.part")
+                  if [[ "$digest" =~ ^[[:xdigit:]]{40}$ ]]; then
+                    mv "$dir/$jar.part" "$dir/$jar"
+                    printf '%s  %s\n' "$digest" "$jar" > "$dir/$jar.sha1"
+                    if verified; then break; fi
+                  fi
+                  rm -f "$dir/$jar" "$dir/$jar.sha1"
                 fi
-                rm -f "$dir/$jar" "$dir/$jar.sha1"
-              fi
-            done
-          fi
-          rm -f "$dir/"*.part
-          verified
-          echo "Verified pinned Android 14 runtime; tests will resolve it locally."
+              done
+            fi
+            rm -f "$dir/"*.part
+            verified
+            echo "Verified pinned Robolectric runtime: $version"
+          done
       - name: Run Helio protocol, database and ALKE regression gate
         working-directory: android
         env:

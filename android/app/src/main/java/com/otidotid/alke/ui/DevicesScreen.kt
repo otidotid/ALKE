@@ -138,6 +138,10 @@ fun DevicesScreen(
     val live by viewModel.whoopLive.collectAsStateWithLifecycle()
     val helioLive by viewModel.helioLive.collectAsStateWithLifecycle()
     val trexLive by viewModel.trexLive.collectAsStateWithLifecycle()
+    val trexStatus by com.otidotid.alke.trex.TrexLab.status.collectAsStateWithLifecycle()
+    val trexAuth by com.otidotid.alke.trex.TrexLab.authStatus.collectAsStateWithLifecycle()
+    val trexHr by com.otidotid.alke.trex.TrexLab.hrStatus.collectAsStateWithLifecycle()
+    val trexContact by com.otidotid.alke.trex.TrexLab.lastContactAt.collectAsStateWithLifecycle()
     // #2075: a ring reports its OWN charge and does not funnel into live.batteryPct.
     val ouraBatteryPct by viewModel.ouraBatteryPct.collectAsStateWithLifecycle()
     // #592 extended-battery probe result — non-null (incl. the " waiting" sentinel) shows the result dialog.
@@ -264,6 +268,14 @@ fun DevicesScreen(
             val deviceLive = if (isTrex) trexLive else helioLive
             DeviceCard(
                 device = device,
+                trexStatus = if (isTrex) when {
+                    trexLive.connected && trexLive.streamingLiveHR && trexLive.heartRate != null -> "HR live"
+                    trexLive.connected && trexLive.historyReady -> "Authenticated"
+                    trexLive.connected -> "BLE only"
+                    else -> "Offline"
+                } else null,
+                trexDetail = if (isTrex) if (trexLive.connected) "$trexAuth · $trexHr" else trexStatus else null,
+                trexLastResponse = if (isTrex) if (trexContact > 0L) "Last response ${relativeAgo(trexContact)}" else "No verified device response yet" else null,
                 isActive = isHelio || device.status == DeviceStatus.active.name,
                 autoWearPowerSaving = !isHelio && SourceCoordinator.isWhoop(device) && device.status == DeviceStatus.active.name && live.connected && live.autoWearPowerSaving,
                 isLiveConnected = if (isHelio) deviceLive.connected else device.status == DeviceStatus.active.name && live.connected,
@@ -825,6 +837,9 @@ private fun DeviceCard(
      *  the strap for a config key's VALUE and writes none. */
     onDeviceConfigProbe: (() -> Unit)? = null,
     autoWearPowerSaving: Boolean = false,
+    trexStatus: String? = null,
+    trexDetail: String? = null,
+    trexLastResponse: String? = null,
 ) {
     val profile = deviceProfile(device)
     // The per-device actions menu's open state is hoisted here so the WHOLE card is a tap target that opens
@@ -871,7 +886,9 @@ private fun DeviceCard(
                     StatePill("Beta", tone = StrandTone.Warning, showsDot = false)
                     Spacer(Modifier.width(6.dp))
                 }
-                StatePill(device, isActive, isLiveConnected, bondRefused, isReconnecting)
+                if (trexStatus != null) {
+                    StatePill(trexStatus, tone = if (trexStatus == "HR live" || trexStatus == "Authenticated") StrandTone.Positive else StrandTone.Neutral)
+                } else StatePill(device, isActive, isLiveConnected, bondRefused, isReconnecting)
             }
 
             // Honest local-takeover state row for an adopted Oura ring that is paired but not the
@@ -908,6 +925,9 @@ private fun DeviceCard(
             if (liveBatteryPct != null) {
                 BatteryTube(pct = liveBatteryPct, charging = liveCharging)
             }
+            if (trexDetail != null && trexStatus != "HR live") {
+                Text(trexDetail, style = AlkeType.footnote, color = Palette.textSecondary, maxLines = 2)
+            }
             if (autoWearPowerSaving) {
                 Text("Auto battery saving · Off wrist", style = AlkeType.footnote, color = Palette.textSecondary)
             }
@@ -925,7 +945,7 @@ private fun DeviceCard(
             else ""
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    lastSeenLine(device, isLiveConnected, bondRefused) +
+                    (trexLastResponse ?: lastSeenLine(device, isLiveConnected, bondRefused)) +
                         (liveFirmware?.let { " · FW $it" } ?: "") +
                         voltsSuffix +
                         packSuffix +

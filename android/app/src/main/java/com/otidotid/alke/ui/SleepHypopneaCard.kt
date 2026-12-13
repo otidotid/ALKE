@@ -144,7 +144,7 @@ internal fun SleepBreathingExpandableCard(
         }
     }
     val hypopneaFallback = if (assessment.isReady) "The combined overnight signal is ${SleepBreathingInsight.abnormalitySignal(assessment).label.lowercase()}. Partial airflow reductions cannot be identified separately from these wearable observations." else "Available sleep observations cannot identify partial airflow reductions."
-    val apneaFallback = when (assessment.risk) {
+    val apneaFallback = if (assessment.vendorBreathingSupport) "Repeated vendor-recorded oxygen drops support an elevated combined overnight screening signal. This does not establish airflow loss or an event subtype." else when (assessment.risk) {
         SleepHypopneaRiskEngine.Risk.LOW -> "Few recurring pulse disturbances were observed in the usable overnight recording."
         SleepHypopneaRiskEngine.Risk.MEDIUM, SleepHypopneaRiskEngine.Risk.HIGH ->
             "Recurring pulse disturbances were observed during the usable overnight recording."
@@ -173,6 +173,10 @@ internal fun SleepBreathingExpandableCard(
                     style = AlkeType.footnote, color = Palette.textSecondary)
             } else if (assessment.risk == SleepHypopneaRiskEngine.Risk.UNAVAILABLE) {
                 Text("The available overnight signals did not meet screening requirements.",
+                    style = AlkeType.footnote, color = Palette.textSecondary)
+            }
+            assessment.vendorRecordsPerSessionHour?.let { rate ->
+                Text("Helio oxygen-drop records: " + java.lang.String.format(java.util.Locale.US,"%.1f",rate) + " per session hour · recorded signal, not AHI or ODI",
                     style = AlkeType.footnote, color = Palette.textSecondary)
             }
             Text(if (answer != null) "HYPOPNEA ANALYSIS · AI" else "HYPOPNEA ANALYSIS",

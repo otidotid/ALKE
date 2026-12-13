@@ -34,6 +34,9 @@ internal object SleepHypopneaRiskEngine {
         val spo2Samples: Int = 0,
         val respiratorySamples: Int = 0,
         val partialCoverage: Boolean = false,
+        val vendorDesaturationRecords: Int? = null,
+        val vendorRecordsPerSessionHour: Double? = null,
+        val vendorBreathingSupport: Boolean = false,
     ) {
         val isReady: Boolean get() = risk == Risk.LOW || risk == Risk.MEDIUM || risk == Risk.HIGH
     }
@@ -229,6 +232,50 @@ internal object SleepHypopneaRiskEngine {
         }
         return Assessment(risk, rate, (observed / 60L).toInt(), false,
             source = "Rotated devices · pulse HR", partialCoverage = true)
+    }
+
+    /**
+     * Positive-only evidence from Helio's already detected desaturation records.
+     * The firmware's decrease units/quality, completeness and relation to airflow
+     * are not independently validated. Count unique timestamps, conservatively
+     * collapse overlapping records within 30 s, and divide by the whole selected
+     * session span. This is a recorded-event rate, NOT ODI, AHI, or hypopnea rate.
+     * Missing/empty event streams never supply negative evidence.
+     *
+     * Five recorded clusters/session-hour is an explicitly exploratory engineering
+     * corroboration flag, not a validated ODI cutoff. It requires a ready pulse
+     * assessment with >=50% observed coverage; it cannot create coverage or a
+     * subtype, or increase severity beyond MEDIUM. No addition of CVHR counts.
+     */
+    fun withVendorEvidence(
+        assessment: Assessment, startTs: Long, endTs: Long,
+        eventTimes: List<Long>, wornMinutes: Set<Long>,
+    ): Assessment {
+        val duration = endTs - startTs
+        if (duration !in MIN_SLEEP_SECONDS..MAX_SLEEP_SECONDS) return assessment
+        val eligible = eventTimes.asSequence().filter { it in startTs until endTs && it / 60L in wornMinutes }
+            .distinct().sorted().toList()
+        if (eligible.isEmpty()) return assessment
+        var last = Long.MIN_VALUE
+        var count = 0
+        for (ts in eligible) {
+            if (count == 0 || ts - last >= 30L) count++
+            last = ts
+        }
+        val rate = count * 3600.0 / duration
+        val sufficient = assessment.isReady && assessment.validMinutes * 60.0 / duration >= 0.50
+        // Require substantial same-device confirmed wear too; a short Helio
+        // segment cannot change a mostly WHOOP-derived overnight classification.
+        val vendorWearSeconds = wornMinutes.sumOf { minute ->
+            (minOf(endTs, minute * 60L + 60L) - maxOf(startTs, minute * 60L)).coerceAtLeast(0L)
+        }
+        val supports = sufficient && vendorWearSeconds >= duration * 0.50 && rate >= 5.0
+        return assessment.copy(
+            risk = if (supports && assessment.risk == Risk.LOW) Risk.MEDIUM else assessment.risk,
+            vendorDesaturationRecords = count,
+            vendorRecordsPerSessionHour = rate,
+            vendorBreathingSupport = supports,
+        )
     }
 
     /** Never average risk categories across physical sensors. Prefer adequate real beat intervals,

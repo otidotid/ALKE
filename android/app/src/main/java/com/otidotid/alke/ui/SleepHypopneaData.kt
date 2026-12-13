@@ -61,7 +61,8 @@ internal object SleepHypopneaData {
             SleepHypopneaRiskEngine.Assessment(risk, fields.getOrNull(3)?.toDoubleOrNull(),
                 fields.getOrNull(4)?.toIntOrNull() ?: 0, fields.getOrNull(5) == "true",
                 fields.getOrNull(6)?.takeIf { it.isNotBlank() }, fields.getOrNull(7)?.toIntOrNull() ?: 0,
-                fields.getOrNull(8)?.toIntOrNull() ?: 0, fields.getOrNull(9) == "true")
+                fields.getOrNull(8)?.toIntOrNull() ?: 0, fields.getOrNull(9) == "true",
+                fields.getOrNull(10)?.toIntOrNull(), fields.getOrNull(11)?.toDoubleOrNull(), fields.getOrNull(12) == "true")
         } else null
     }
 
@@ -80,7 +81,9 @@ internal object SleepHypopneaData {
         if (prefs.contains(key)) return
         val saved = listOf(assessment.risk.name, startTs, wakeTs, assessment.cvhrPatternsPerHour ?: "",
             assessment.validMinutes, assessment.usedRr, assessment.source.orEmpty(),
-            assessment.spo2Samples, assessment.respiratorySamples, assessment.partialCoverage).joinToString("|")
+            assessment.spo2Samples, assessment.respiratorySamples, assessment.partialCoverage,
+            assessment.vendorDesaturationRecords ?: "", assessment.vendorRecordsPerSessionHour ?: "",
+            assessment.vendorBreathingSupport).joinToString("|")
         if (prefs.edit().putString(key, saved).commit()) {
             completedRevision.value = completedRevision.value + 1
         }
@@ -181,6 +184,22 @@ internal object SleepHypopneaData {
         val candidates = mutableListOf<SleepHypopneaRiskEngine.Assessment>()
         val rotationInputs = mutableListOf<SleepHypopneaRiskEngine.RotationInput>()
         val helioId = com.otidotid.alke.helio.HelioLab.ID
+        // Read only the selected overnight span, independently of source selection.
+        // Types 39/43 are vendor desaturation observations; 57 and 74 are
+        // deliberately not counted until event layout/units are verified.
+        fun vendorValue(row: com.otidotid.alke.data.EventRow, key: String): Double? =
+            runCatching { org.json.JSONObject(row.payloadJSON).optDouble(key) }.getOrNull()?.takeIf { it.isFinite() }
+        val vendorWear = com.otidotid.alke.analytics.WearAwareStepsInputs.confirmedHelioMinutes(
+            repo.stepEvidenceEvents(helioId,"helio_minute_wear",startTs,endTs-1L,2000)
+                .map { it.ts to vendorValue(it,"value") },
+            repo.stepEvidenceEvents(helioId,"helio_minute_steps",startTs,endTs-1L,2000)
+                .map { it.ts to vendorValue(it,"value") },
+        )
+        val vendorTimes = listOf("helio_osa_event_39","helio_osa_event_43").flatMap { kind ->
+            repo.stepEvidenceEvents(helioId,kind,startTs,endTs-1L,65000)
+                .filter { vendorValue(it,"spo2Decrease")?.let { v -> v in 1.0..100.0 } == true }
+                .map { it.ts }
+        }
         for (id in repo.recordedPulseSourceIds(startTs, endTs)) {
             val rr = repo.hypopneaRrForSource(activeStrapId, id, startTs, endTs)
             val hr = repo.hrBucketsForDevice(id, startTs, endTs, bucketSeconds = 5L)
@@ -245,12 +264,13 @@ internal object SleepHypopneaData {
             if (result.isReady && result.usedRr && !result.partialCoverage) break
         }
         val single = SleepHypopneaRiskEngine.selectSource(candidates)
-        val result = if (!single.isReady || single.partialCoverage) {
+        val pulseResult = if (!single.isReady || single.partialCoverage) {
             val rotated = withContext(Dispatchers.Default) {
                 SleepHypopneaRiskEngine.assessRotatedPulse(startTs, endTs, nowTs, rotationInputs)
             }
             if (rotated.isReady && (!single.isReady || rotated.validMinutes > single.validMinutes)) rotated else single
         } else single
+        val result = SleepHypopneaRiskEngine.withVendorEvidence(pulseResult,startTs,endTs,vendorTimes,vendorWear)
         currentCoroutineContext().ensureActive()
         if (!canPin()) return@withContext SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.WAITING)
         if (!persistResult) return@withContext result

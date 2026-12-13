@@ -26,6 +26,26 @@ class SleepHypopneaRiskEngineTest {
         return out
     }
 
+    @Test fun vendorEvidenceAddsPositiveSupportWithoutInventingCoverageOrCountingOverlap() {
+        val engine = SleepHypopneaRiskEngine
+        val low = SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.LOW,0.0,240)
+        val wear = (start/60L..(end-1L)/60L).toSet()
+        val events = (0 until 20).map { start + 60L + it*300L }
+        val input = events + events + events.map { it+5L } + listOf(start-1L,end)
+        val result = engine.withVendorEvidence(low,start,end,input,wear)
+        assertEquals(20,result.vendorDesaturationRecords)
+        assertEquals(5.0,result.vendorRecordsPerSessionHour!!,0.0001)
+        assertEquals(SleepHypopneaRiskEngine.Risk.MEDIUM,result.risk)
+        assertTrue(result.vendorBreathingSupport)
+        assertEquals(low.validMinutes,result.validMinutes)
+        assertEquals(low.cvhrPatternsPerHour,result.cvhrPatternsPerHour)
+        assertEquals(low,engine.withVendorEvidence(low,start,end,emptyList(),wear))
+        val insufficient = low.copy(validMinutes=119)
+        assertFalse(engine.withVendorEvidence(insufficient,start,end,input,wear).vendorBreathingSupport)
+        val partialWear = (start/60L..(start+3600L-1L)/60L).toSet()
+        assertFalse(engine.withVendorEvidence(low,start,end,input,partialWear).vendorBreathingSupport)
+    }
+
     @Test fun coverageReportsActualUsableBinsAndSupportRatherThanMissingHistory() {
         val engine = SleepHypopneaRiskEngine
         val hr = (start until end step 5L).map {

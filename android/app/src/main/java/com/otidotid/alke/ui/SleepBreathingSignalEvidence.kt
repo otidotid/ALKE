@@ -38,9 +38,12 @@ internal object SleepBreathingSignalEvidence {
                 val rr = repo.hypopneaRrForSource(activeId, id, startTs, endTs)
                 val hr = repo.hrBucketsForDevice(id, startTs, endTs, bucketSeconds = 5L)
                 val isHelio = id == HelioLab.ID
-                val wear = if (isHelio) repo.stepEvidenceEvents(id, "helio_minute_wear", startTs, endTs-1L, 2000)
-                    .filter { event -> runCatching { JSONObject(event.payloadJSON).optDouble("value") }.getOrNull() == 1.0 }
-                    .mapTo(HashSet()) { it.ts / 60L } else emptySet<Long>()
+                val wear = if (isHelio) com.otidotid.alke.analytics.WearAwareStepsInputs.confirmedHelioMinutes(
+                    repo.stepEvidenceEvents(id, "helio_minute_wear", startTs, endTs-1L, 2000)
+                        .map { it.ts to runCatching { JSONObject(it.payloadJSON).optDouble("value") }.getOrNull() },
+                    repo.stepEvidenceEvents(id, "helio_minute_steps", startTs, endTs-1L, 2000)
+                        .map { it.ts to runCatching { JSONObject(it.payloadJSON).optDouble("value") }.getOrNull() },
+                ) else emptySet<Long>()
                 val support = if (isHelio) wear.isNotEmpty() else
                     repo.respSamples(id, startTs, endTs, limit = 65000).any { it.ts in startTs until endTs } ||
                     repo.gravitySamplesForDevice(id, startTs, endTs, limit = 65000).any { it.ts in startTs until endTs }

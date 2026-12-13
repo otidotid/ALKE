@@ -67,6 +67,8 @@ class HeartRhythmEngineTest {
         assertTrue(summary.hasRecordedInput)
         assertEquals(HeartRhythmEngine.Status.INSUFFICIENT,summary.status)
         assertEquals(0,summary.dashEligibleWindows)
+        assertEquals("HR 55–95 BPM",summary.displayStatus)
+        assertTrue(summary.displayDetail.contains("rhythm unassessed"))
     }
 
     @Test fun realPulseWithoutBeatCoverageRemainsVisibleButNotRegular() {

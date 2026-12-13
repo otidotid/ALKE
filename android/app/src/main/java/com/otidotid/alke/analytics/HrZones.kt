@@ -1,5 +1,7 @@
 package com.otidotid.alke.analytics
 
+// Science: Tanaka, Monahan & Seals (2001), Age-predicted maximal heart rate revisited, PMID 11153730; DOI 10.1016/S0735-1097(00)01054-8. HRmax regression; zone boundaries and adaptive rules require separate validation.
+
 import com.otidotid.alke.data.HrSample
 import kotlin.math.min
 

@@ -44,7 +44,7 @@ internal object SleepBreathingHistory {
                 "CVHR screening=${n.screening?.takeIf { it.isReady }?.risk?.name ?: "not assessed"}; " +
                 "CVHR patterns/observed hour=${num(n.screening?.cvhrPatternsPerHour)}; " +
                 "observed pulse min=${n.screening?.validMinutes?.takeIf { it > 0 } ?: "unknown"}; " +
-                "source=${n.screening?.source ?: "unknown"}"
+                "source=${n.screening?.source ?: "unknown"}; partial observed sections=${n.screening?.partialCoverage ?: "unknown"}"
         }).plus("Sleep history and CVHR screening history have different coverage. Missing metrics or absent screening must never be counted as normal. Mean nightly SpO2/respiratory rate cannot separate apnea from hypopnea.").joinToString("\n")
     }
 

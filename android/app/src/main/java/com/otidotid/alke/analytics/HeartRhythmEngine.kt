@@ -38,6 +38,16 @@ internal object HeartRhythmEngine {
         if (events.filter { it.ts == latest }.any { it.worn != true }) return false
         return events.none { it.ts > start && it.ts < end && it.worn != true }
     }
+    /** Unknown contact is not off-body. Strong measured beat and motion evidence
+     * can support exploratory screening without a vendor wear event. Explicit
+     * off-body or conflicting contact blocks the affected window. */
+    fun wearState(start: Long, end: Long, events: List<WearEvidence>): Boolean? {
+        val explicit = events.filter { it.ts <= start && it.worn != null }
+        val latest = explicit.maxOfOrNull { it.ts }
+        if (latest != null && explicit.any { it.ts == latest && it.worn == false }) return false
+        if (events.any { it.ts > start && it.ts < end && it.worn == false }) return false
+        return if (confirmedWear(start,end,events)) true else null
+    }
     /** Descriptive measured HR is NOT a rhythm classifier. Keep observed pulse coverage
      * separate from eligible ordered-beat coverage, including for Helio. */
     data class PulseObservation(val source: String, val observedMinutes: Int, val minBpm: Double, val maxBpm: Double)
@@ -105,9 +115,9 @@ internal object HeartRhythmEngine {
     /** Require chronological genuine intervals, time-span consistency, and no flagged beats.
      * Never remove individual anomalous beats then join their neighbours. */
     fun evaluate(start: Long, source: String, beats: List<RrInterval>,
-                 motion: List<GravitySample>, worn: Boolean, rejected: (String) -> Unit = {}): Window? {
+                 motion: List<GravitySample>, worn: Boolean?, rejected: (String) -> Unit = {}): Window? {
         fun reject(reason: String): Window? { rejected(reason); return null }
-        if (!worn) return reject("wear unconfirmed or off-body")
+        if (worn == false) return reject("explicit off-body or conflicting contact")
         val end = start + WINDOW
         val rows = beats.filter { it.ts in start until end }
         if (rows.size < 100) return reject("too few measured intervals")

@@ -11,3 +11,12 @@ Positive-only desaturation records of types 39/43 within confirmed Helio wear ar
 ## Extended data preservation
 
 Additional optional advertised types 13,59,61,66,70,88 are fetched through pinned feature gates, bounded to two days. Preserve decoded vendor fields in typed events; legacy temperature type 4 and device statistics 44 are marked not applicable by the pinned protocol, and types 47/48/84 lack parsers. No replacement of ALKE scores, no interpretation of unverified durations, no new cloud dependency. Standard BLE measured RR is retained even when duplicate BPM is suppressed by the authenticated channel. Device support and actual RR availability remain unverified. Workout details are limited to upstream decoded HR and event codes; GPS/pace not fabricated.
+
+## Consumer integration and evidence gates
+
+- Fix DailyMaxHeartRate parser field (maxHeartRate); reject extended-activity blank version 255. Keep measured RR path.
+- Confirmed walking/running minute modes plus positive recorded steps supplement the existing stress activity mask (full-hour denominator) in Stress, Today/widget and Coach. No conversion into gravity or RR.
+- Activity Intelligence persists bounded continuous recorded walking when the existing cloud motion protocol cannot submit; existing overlap checks and dismissal apply. Native detection is labelled Helio Detected, not AI. No fabricated cadence, elevation, or workout type.
+- Helio HRR uses its own timestamped HR, including the type 6 recovery tail, with existing HRR gates. Type 70 has unverified cadence, so preserve only.
+- Coach receives bounded descriptive vendor context when signal context is enabled. The existing sustained peak HR calibration, Charge, Effort, Readiness, Fitness Age, active calorie, steps formulas are unchanged. Vendor PAI, HR baseline/max, VO2max, training effects are comparisons, not replacements. Extended energy/duration semantics and overlap need validation; no addition to calories. Opaque SpO2 quality/respiratory type 57/74 remain raw; no invented hypopnea subtype, RR, or motion coverage.
+- Unsupported legacy types 4/44 and parserless types 47/48/84 are not fetched; no clinical ECG/AF sensor claimed. Physical-device support and raw units remain unverified.

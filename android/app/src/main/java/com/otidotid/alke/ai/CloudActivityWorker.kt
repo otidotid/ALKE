@@ -216,6 +216,21 @@ class CloudActivityWorker(context: Context, params: WorkerParameters): Coroutine
                     // The Worker can analyze two usable bins; keep the strict per-bin evidence
                     // contract, but never demand 70% coverage of the entire 15-minute window.
                     if (!ActivityRetryPolicy.canSubmit(usable)) {
+                        val vendorMinutes = com.otidotid.alke.helio.HelioVendorInputs.minutes(repo,from,to)
+                        val vendorEvents = com.otidotid.alke.helio.HelioVendorInputs.walkingEvents(
+                            vendorMinutes,(sensitivity.gaitBins+1)/2).filter { e ->
+                            excluded.none { CloudActivityProtocol.overlap(e.start,e.end,it.first,it.second) }
+                        }
+                        if (vendorEvents.isNotEmpty() && !manualRecordingActive() &&
+                            CloudActivitySettings.token(c)==token && app.activeDeviceId==id) {
+                            val added=repo.saveCloudActivityEvents(com.otidotid.alke.helio.HelioLab.ID,vendorEvents)
+                            if(added>0) {
+                                CloudActivitySettings.finishWindow(c,from,deferred,now)
+                                CloudActivitySettings.status(c,"Helio walking detected · $added new activities")
+                                continueIfPending()
+                                return@withContext Result.success()
+                            }
+                        }
                         if (ActivityRetryPolicy.awaitLateSensor(now,to)) {
                             CloudActivitySettings.deferSensorWindow(c,from,deferred,now,hash)
                             CloudActivitySettings.status(c,"Waiting for wearable data")

@@ -2369,7 +2369,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // #856: the same resolved ids as the chart, zones and Avg HR — the fourth surface on this card.
         // The recovery window extends PAST the bout, but the strap that recorded it is still the one on
         // the wrist a few minutes later, so a detected bout reads its own strap here too.
-        val ids = WhoopRepository.workoutHrDeviceIds(source, rowDeviceId, deviceId)
+        val ids = if (source.equals("helio",true)) listOf(com.otidotid.alke.helio.HelioLab.ID)
+            else WhoopRepository.workoutHrDeviceIds(source, rowDeviceId, deviceId)
+        // Use actual timestamped HR, including the Helio workout-detail tail.
+        // Type 70 has unverified cadence, so do not synthesize its timestamps.
         val samples = runCatching {
             repository.hrSamplesFor(ids, readFrom, readTo, limit = 2_000)
         }.getOrDefault(emptyList())

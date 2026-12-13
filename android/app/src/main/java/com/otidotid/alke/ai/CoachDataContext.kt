@@ -165,6 +165,10 @@ internal object CoachDataContext {
         else "DATED DAILY METRICS (saved daily rows, not interval or live readings):\n"+dayRows.joinToString("\n"){d->
             "${d.day}: charge ${num(d.recovery)}, effort ${num(d.strain)}, RHR ${d.restingHr ?: "unknown"} bpm, HRV ${num(d.avgHrv)} ms, sleep ${num(d.totalSleepMin)} min, efficiency ${num(d.efficiency)}, deep ${num(d.deepMin)} min, REM ${num(d.remMin)} min, light ${num(d.lightMin)} min, disturbances ${d.disturbances ?: "unknown"}, sleep SpO2 ${num(d.spo2Pct)}%, respiration ${num(d.respRateBpm)}/min, skin temperature absolute ${num(d.skinTempC)} C, stored skin temperature field ${num(d.skinTempDevC)} C (may be absolute or deviation by source), steps ${stepText(d)}"
         }
+        if(includeSignals && w.days==1) {
+            val helio = attempt { com.otidotid.alke.helio.HelioVendorInputs.coachSummary(repo,w.from,w.until) }
+            if(!helio.isNullOrBlank()) sections += "HELIO VENDOR EVIDENCE (bounded requested interval; comparison only):\n"+helio
+        }
         if(w.days==1 && (hrWanted || hrvWanted)) {
             val width=bucketSeconds(w.until-w.from)
             if(hrWanted) {
@@ -202,7 +206,9 @@ internal object CoachDataContext {
                 if(hr.size>=200_000 || rr.size>=200_000 || gravity.size>=200_000) null else {
                     val mode=selectedDaytimeStressMode(repo,device,w.day,zone,AlkePrefs.stressPersonalBaseline(ctx))
                     val offset=zone.rules.getOffset(Instant.ofEpochSecond(start)).totalSeconds.toLong()
-                    DaytimeStress.analyze(hr,rr,gravity,offset,mode,includeTimeline=true) to
+                    val vendor = com.otidotid.alke.helio.HelioVendorInputs.ambulatory(
+                        com.otidotid.alke.helio.HelioVendorInputs.minutes(repo,start,end))
+                    DaytimeStress.analyze(hr,rr,gravity,offset,mode,includeTimeline=true,vendorAmbulatoryMinutes=vendor) to
                         (if(mode is DaytimeStress.ScoringMode.BaselineRelative) "personal baseline" else "day-relative baseline")
                 }
             }
@@ -230,8 +236,9 @@ internal object CoachDataContext {
                     append("SLEEP WAKE-DATE $key: ")
                     if(span==null) append("main sleep timing unavailable.") else {
                         append("main sleep ${stamp(span.first,zone)} to ${stamp(span.second,zone)}. ")
-                        val risk=SleepHypopneaData.cached(ctx,device,span.second)?.risk
-                        append("Cached hypopnea screening ${risk?.name ?: "unavailable"} (wellness screening, not diagnosis).")
+                        val assessment=SleepHypopneaData.cached(ctx,device,span.second)
+                        append("Cached combined breathing screening ${assessment?.risk?.name ?: "unavailable"} (wellness screening, not diagnosis; cannot distinguish apnea/hypopnea).")
+                        assessment?.vendorRecordsPerSessionHour?.let { append(" Helio oxygen-drop records $it per selected session hour, not AHI, ODI or hypopnea count.") }
                     }
                     if(habit!=null) append(" Learned habitual midsleep: ${habit/3600}h ${(habit%3600)/60}m local clock (not a fixed bedtime).")
                     val debt=model?.trendDates?.indexOf(key)?.takeIf{it>=0}?.let{model?.trendDebtHours?.getOrNull(it)}

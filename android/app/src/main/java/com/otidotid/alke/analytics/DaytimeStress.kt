@@ -355,6 +355,7 @@ object DaytimeStress {
      200 000-row reads, would be cost for nothing. The widget and the Today card ask for it.
          */
         includeTimeline: Boolean = false,
+        vendorAmbulatoryMinutes: List<Long> = emptyList(),
     ): Result {
         if (hr.isEmpty()) return Result.EMPTY
 
@@ -406,7 +407,6 @@ object DaytimeStress {
         val activity = if (gravity.isEmpty()) emptyList() else WorkoutDetector.activitySeries(gravity)
         fun activeFractions(phase: Long): HashMap<Long, Double> {
             val out = HashMap<Long, Double>()
-            if (activity.isEmpty()) return out
             val activeCounts = HashMap<Long, Int>()
             val totalCounts = HashMap<Long, Int>()
             for (p in activity) {
@@ -418,6 +418,14 @@ object DaytimeStress {
             }
             for ((b, total) in totalCounts) {
                 if (total > 0) out[b] = (activeCounts[b] ?: 0).toDouble() / total
+            }
+            // Positive categorical evidence only; absent minutes never increase coverage.
+            val vendorCounts = vendorAmbulatoryMinutes.distinct().groupingBy {
+                bucketOf(it + tzOffsetSeconds,phase)
+            }.eachCount()
+            for ((b,count) in vendorCounts) {
+                val fraction = (count*60.0/bucketSeconds).coerceIn(0.0,1.0)
+                out[b] = maxOf(out[b] ?: 0.0,fraction)
             }
             return out
         }

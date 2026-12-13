@@ -162,7 +162,9 @@ internal object StressWidgetProducer {
             val day = window.day.toEpochDay()
             val from = window.fromEpochSecond
 
-            val fingerprint = repo.hrUnionFingerprint(deviceId, from, nowSeconds)
+            val vendor = com.otidotid.alke.helio.HelioVendorInputs.ambulatory(
+                com.otidotid.alke.helio.HelioVendorInputs.minutes(repo,from,nowSeconds))
+            val fingerprint = repo.hrUnionFingerprint(deviceId, from, nowSeconds) + "|helio:" + vendor.joinToString(",")
             // Fingerprint the same source union that hrSamplesUnion reads: a backfill under an archived
             // strap or canonical import must invalidate the curve even when the active strap is idle.
             // The source ids are part of the witness, so switching active sources cannot replay a
@@ -198,6 +200,7 @@ internal object StressWidgetProducer {
                 DaytimeStress.analyze(
                     hr, rr, gravity, tzOffsetSeconds, mode,
                     includeTimeline = true,
+                    vendorAmbulatoryMinutes = vendor,
                     // The half-step display series rather than the bare hours: same scored window,
                     // same reference, read twice as often, so the curve tracks the day instead of
                     // stepping through it. Coverage copy reads `activityMaskedHours` from the

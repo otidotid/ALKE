@@ -571,6 +571,8 @@ private val sessionWhite=Color(0xFFF4FAFF)
 private val sessionMuted=Color(0xFF91B8C8)
 private fun isAiSession(row: WorkoutRow)=row.source==CloudActivityProtocol.WORKOUT_SOURCE || row.source==CloudActivityProtocol.DAILY_SOURCE
 private fun unifiedSource(row: WorkoutRow): String = when {
+    row.source==CloudActivityProtocol.DAILY_SOURCE && row.notes?.startsWith(com.otidotid.alke.helio.HelioVendorInputs.ORIGIN_PREFIX)==true -> "Helio Detected"
+    row.source.equals("helio",true) -> "Helio"
     isAiSession(row) -> "AI Detected"
     row.source.equals("health-connect",true) -> "Health Connect"
     WorkoutEditing.classify(row.source)==WorkoutSource.MANUAL -> "Manual"
@@ -2949,7 +2951,10 @@ private fun resolvedWorkoutCalories(row: WorkoutRow): Double =
     )
 
 private val WorkoutRow.sourceBadge: Pair<String, Color>
-    get() = when (WorkoutEditing.classify(source)) {
+    get() = when {
+        source.equals("helio",true) || (source==CloudActivityProtocol.DAILY_SOURCE &&
+            notes?.startsWith(com.otidotid.alke.helio.HelioVendorInputs.ORIGIN_PREFIX)==true) -> "HEL" to Palette.metricCyan
+        else -> when (WorkoutEditing.classify(source)) {
         // Detected (on-device auto-detector) is honestly labelled so a duplicate is recognisable +
         // removable (#107); manual = user-logged. Both classify on `source` BEFORE the import labels.
         // #486: SHORT badge codes so the label fits the narrow weight-1 Src column on a phone instead of
@@ -2964,6 +2969,7 @@ private val WorkoutRow.sourceBadge: Pair<String, Color>
             "HC" -> "HC" to Palette.metricPurple
             "Whoop" -> "WHP" to Palette.accent
             else -> "APL" to Palette.metricCyan
+        }
         }
     }
 

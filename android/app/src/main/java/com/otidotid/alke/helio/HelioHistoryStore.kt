@@ -87,11 +87,11 @@ internal class HelioHistoryStore(private val repo: WhoopRepository, private val 
                     event(r.timestamp, "resp", r.breathRate)
                     breathingEvidence(r.timestamp,"resp_quality_raw",fields("snr" to r.snr,"channel" to r.channel))
                 }
-                is DailyMaxHeartRate -> if (r.heartRate in 30..220)
-                    breathingEvidence(r.timestamp,"daily_max_exercise_hr",fields("value" to r.heartRate))
+                is DailyMaxHeartRate -> if (r.maxHeartRate in 30..220)
+                    breathingEvidence(r.timestamp,"daily_max_exercise_hr",fields("value" to r.maxHeartRate))
                 is RecoveryHeartRate -> breathingEvidence(r.timestamp,"recovery_hr_raw",
                     fields("trackId" to r.trackId,"samples" to JSONArray(r.samples)))
-                is TodayActivityExtended -> breathingEvidence(r.timestamp,"extended_activity_raw",fields(
+                is TodayActivityExtended -> if (r.version != 255) breathingEvidence(r.timestamp,"extended_activity_raw",fields(
                     "version" to r.version,"distanceType" to r.distanceType,"floorCount" to r.floorCount,
                     "runDuration" to r.runDuration,"fatBurnDuration" to r.fatBurnDuration,
                     "standDuration" to r.standDuration,"walkDuration" to r.walkDuration,"sitDuration" to r.sitDuration,

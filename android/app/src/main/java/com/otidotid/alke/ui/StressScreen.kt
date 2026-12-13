@@ -281,7 +281,10 @@ private suspend fun loadDaytimeCore(
     // It is not free, which is why it was opt-in: a second bucketing pass and one RMSSD per extra
     // window, on a screen already doing three windowed reads. Since #2144 that cost only lands when
     // today's heart rate has actually moved, which is what makes it affordable here.
-    val daytime = DaytimeStress.analyze(hr, rr, gravity, tzOffsetSeconds, mode, includeTimeline = true)
+    val vendor = com.otidotid.alke.helio.HelioVendorInputs.ambulatory(
+        com.otidotid.alke.helio.HelioVendorInputs.minutes(vm.repo,from,nowSeconds))
+    val daytime = DaytimeStress.analyze(hr, rr, gravity, tzOffsetSeconds, mode, includeTimeline = true,
+        vendorAmbulatoryMinutes = vendor)
     // ADDITIVE advanced readouts from the SAME `rr`. Each engine self-gates and returns null when
     // its requirement is not met, in which case its row is simply hidden in the UI.
     DaytimeCore(

@@ -1,0 +1,69 @@
+package com.otidotid.alke.ui
+
+import android.content.Context
+import com.otidotid.alke.analytics.SleepHypopneaRiskEngine
+import com.otidotid.alke.ai.AiKeyStore
+import com.otidotid.alke.ai.CloudCoachClient
+import kotlinx.coroutines.CancellationException
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** CVHR is a combined breathing-disturbance screening proxy, not an event classifier. */
+internal object SleepBreathingInsight {
+    fun hypopneaLabel(): String = "—"
+    fun apneaLabel(a: SleepHypopneaRiskEngine.Assessment): String =
+        if (a.isReady) a.risk.name else "—"
+
+    fun allowed(context: Context): Boolean =
+        AiKeyStore.readConsent(context) && AlkePrefs.coachEnabled(context) && AlkePrefs.coachSignals(context)
+
+    internal fun evidence(day: LocalDate, a: SleepHypopneaRiskEngine.Assessment,
+                          history: List<Pair<LocalDate, SleepHypopneaRiskEngine.Assessment>>): String {
+        fun summary(rows: List<Pair<LocalDate, SleepHypopneaRiskEngine.Assessment>>): String {
+            val valid = rows.distinctBy { it.first }.filter { it.second.isReady }
+            return "observed nights=${valid.size}; " +
+                SleepHypopneaRiskEngine.Risk.values().filter { it in listOf(
+                    SleepHypopneaRiskEngine.Risk.LOW, SleepHypopneaRiskEngine.Risk.MEDIUM,
+                    SleepHypopneaRiskEngine.Risk.HIGH) }.joinToString(", ") { risk ->
+                    "${risk.name}=${valid.count { it.second.risk == risk }}"
+                }
+        }
+        val bounded = history.filter { !it.first.isAfter(day) && !it.first.isBefore(day.minusDays(13)) }
+        return listOf(
+            "Selected local wake date: $day",
+            "Exploratory CVHR breathing-disturbance screening category: ${apneaLabel(a)}",
+            "Hypopnea-specific category: not distinguishable; airflow and clinical event labels unavailable.",
+            "CVHR patterns per observed hour: ${a.cvhrPatternsPerHour?.takeIf { it.isFinite() } ?: "unavailable"}; NOT AHI.",
+            "Observed pulse minutes: ${a.validMinutes}; source: ${a.source ?: "unknown"}; actual R-R used: ${a.usedRr}.",
+            "Supporting recorded oxygen samples: ${a.spo2Samples}; breathing-rate samples: ${a.respiratorySamples}. Counts only, no values or waveform. Zero means no supporting observations, not zero events.",
+            "7-day cached screening history: " + summary(bounded.filter { !it.first.isBefore(day.minusDays(6)) }),
+            "14-day cached screening history: " + summary(bounded),
+            "Missing nights are not normal nights. Categories are unvalidated wearable proxies, not clinical apnea or hypopnea diagnoses."
+        ).joinToString("\n")
+    }
+
+    suspend fun explain(context: Context, wakeTs: Long, a: SleepHypopneaRiskEngine.Assessment): String? {
+        if (!allowed(context) || wakeTs <= 0L) return null
+        val day = java.time.Instant.ofEpochSecond(wakeTs).atZone(ZoneId.systemDefault()).toLocalDate()
+        val history = (0L..13L).mapNotNull { offset ->
+            val d = day.minusDays(offset)
+            val ts = d.atTime(12, 0).atZone(ZoneId.systemDefault()).toEpochSecond()
+            val saved = if (offset == 0L) a else SleepHypopneaData.cached(context, "", ts)
+            saved?.let { d to it }
+        }
+        val data = evidence(day, a, history)
+        val cloud = CloudCoachClient()
+        if (!cloud.configured || !allowed(context)) return null
+        return try {
+            val result = cloud.ask(
+                context = context, conversationId = null,
+                question = "Explain the selected completed sleep breathing screening in 2 to 4 concise sentences. Interpret only the supplied evidence and its limits. Do not diagnose, classify individual apnea or hypopnea, estimate AHI, or invent oxygen values. If data are inadequate, say so. Give a practical next step if appropriate; a low signal cannot exclude sleep apnea.",
+                recentMessages = emptyList(), healthContext = data,
+                systemPrompt = "ALKE Sleep Breathing Insight. Explain only this module's explicit evidence. Never set or change scores. CVHR is an exploratory combined disturbance proxy. Distinguish unavailable data from low risk. No other health context or conversation memory.",
+                isolatedContext = true, personalDataConsent = true,
+            ).answer
+            if (allowed(context)) AlkeSynthesisAi.clean(result).takeIf { it.isNotBlank() } else null
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { null }
+    }
+}

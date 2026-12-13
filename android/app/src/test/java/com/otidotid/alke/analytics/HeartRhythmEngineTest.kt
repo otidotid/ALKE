@@ -50,6 +50,25 @@ class HeartRhythmEngineTest {
         assertNull(e.evaluate(start,"arbitrary",beats,motion,e.wearState(start,start+300,off)))
     }
 
+    @Test fun measuredPulseTrendDeduplicatesMinutesAndNeverClassifiesRhythm() {
+        val samples = listOf(
+            HeartRhythmEngine.PulseMinute(1,60.0,55.0,65.0),
+            HeartRhythmEngine.PulseMinute(1,80.0,75.0,85.0),
+            HeartRhythmEngine.PulseMinute(2,90.0,85.0,95.0),
+            HeartRhythmEngine.PulseMinute(3,999.0,999.0,999.0))
+        val trend = e.pulseTrend(samples)!!
+        assertEquals(2,trend.minutes)
+        assertEquals(80.0,trend.average,0.001)
+        assertEquals(55.0,trend.minimum,0.001)
+        assertEquals(95.0,trend.maximum,0.001)
+        assertEquals(trend,e.pulseTrend(samples.reversed()))
+        assertNull(e.pulseTrend(emptyList()))
+        val summary = HeartRhythmEngine.Summary(start,start+86400,emptyList(),pulseTrend=trend)
+        assertTrue(summary.hasRecordedInput)
+        assertEquals(HeartRhythmEngine.Status.INSUFFICIENT,summary.status)
+        assertEquals(0,summary.dashEligibleWindows)
+    }
+
     @Test fun realPulseWithoutBeatCoverageRemainsVisibleButNotRegular() {
         val pulse = HeartRhythmEngine.PulseObservation("Helio",400,42.0,120.0)
         val summary = HeartRhythmEngine.Summary(start,start+86400,emptyList(),pulseObservations=listOf(pulse))

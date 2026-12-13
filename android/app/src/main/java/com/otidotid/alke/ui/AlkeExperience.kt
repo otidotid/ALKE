@@ -829,6 +829,7 @@ fun AlkeTodayExperience(
             ),
         ))
     }
+    var breathingNight by remember(vm.activeStrapId) { mutableStateOf<SleepHypopneaData.LatestNight?>(null) }
     var todayHabitualMidsleep by remember(vm.activeStrapId) { mutableStateOf<Long?>(null) }
     LaunchedEffect(vm.activeStrapId) {
         todayHabitualMidsleep = try {
@@ -857,6 +858,10 @@ fun AlkeTodayExperience(
                     com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.UNAVAILABLE,
                 ),
             )
+        }
+        if (nextNight.wakeDay == hypopneaWakeDay &&
+            (nextNight.startTs != null && nextNight.endTs != null || breathingNight?.wakeDay != hypopneaWakeDay)) {
+            breathingNight = nextNight
         }
         todayHypopneaState = HypopneaTodaySelection.choose(
             todayHypopneaState,
@@ -1018,24 +1023,14 @@ fun AlkeTodayExperience(
         // Fixed ALKE Today order: HEART RATE -> HYPOPNEA -> EXPLORE TRENDS.
         // The card reflects a completed night; an unclassified/in-progress
         // window never makes a false clinical claim or shows "Risk PENDING".
-        AlkePanel(Modifier.fillMaxWidth(), onClick = onHypopneaDetail) {
-            val risk = hypopneaToday.risk
-            val tone = when (risk) {
-                com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.LOW -> A.green
-                com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.MEDIUM -> A.gold
-                com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.HIGH -> Color(0xFFF08283)
-                else -> A.muted
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Hypopnea Risk", color = A.white, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                Text(SleepBreathingInsight.hypopneaLabel(), color = A.muted, fontWeight = FontWeight.SemiBold)
-            }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF31515E)))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Sleep Apnea Risk", color = A.white, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                Text(SleepBreathingInsight.apneaLabel(hypopneaToday), color = tone, fontWeight = FontWeight.SemiBold)
-            }
-        }
+        val selectedBreathingNight = breathingNight?.takeIf { it.wakeDay == hypopneaWakeDay }
+        SleepBreathingExpandableCard(
+            assessment = hypopneaToday,
+            wakeDay = hypopneaWakeDay,
+            vm = vm,
+            startTs = selectedBreathingNight?.startTs,
+            endTs = selectedBreathingNight?.endTs,
+        )
         // Sleep and Train are already available in the metric tiles above.
         // The old three-row "My Day" recap repeated the same readings and was
         // removed from the presentation only; all source data and detail routes stay.

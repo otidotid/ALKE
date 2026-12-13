@@ -136,16 +136,9 @@ internal fun SleepBreathingExpandableCard(
             } ?: "Additional raw observations timed out; their values are unknown."
         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
         catch (_: Exception) { "Additional observations unavailable." }
-        val history = if (SleepBreathingInsight.allowed(context)) try {
-            kotlinx.coroutines.withTimeoutOrNull(30_000L) {
-                SleepBreathingHistory.read(context, vm.repo, activeId, day, assessment,
-                    idle = { !SleepHypopneaData.currentSyncState(vm).busy })
-            } ?: emptyList()
-        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-        catch (_: Exception) { emptyList() } else emptyList()
         if (SleepBreathingInsight.allowed(context)) {
             answer = kotlinx.coroutines.withTimeoutOrNull(45_000L) {
-                SleepBreathingInsight.explain(context, selectedWake, assessment, observed, history, durationSeconds)
+                SleepBreathingInsight.explain(context, selectedWake, assessment, observed, durationSeconds)
             }
             attempted = true
         }
@@ -189,7 +182,7 @@ internal fun SleepBreathingExpandableCard(
                 style = AlkeType.overline, color = Palette.restColor)
             Text(answer?.apnea ?: apneaFallback, style = AlkeType.body, color = Palette.textPrimary)
             if (answer == null && permitted && wakeDay != null && !attempted) {
-                Text(if (waitingForNight) "Waiting for completed sleep data…" else "Analyzing sleep history…",
+                Text(if (waitingForNight) "Waiting for completed sleep data…" else "Analyzing last sleep…",
                     style = AlkeType.footnote, color = Palette.textSecondary)
             } else if (answer == null && attempted) {
                 Text("AI unavailable · local interpretation shown", style = AlkeType.footnote, color = Palette.textSecondary)

@@ -15,7 +15,8 @@ class HeartRhythmEngineTest {
         val trend = HeartRhythmEngine.PulseTrend(360,55.0,44.0,82.0)
         val pulseOnly = HeartRhythmEngine.Summary(start,start+21600,emptyList(),
             pulseTrend=trend,helioRecordedInput=true)
-        assertEquals("-",pulseOnly.displayStatus)
+        assertEquals("Limited Assessment",pulseOnly.displayStatus)
+        assertEquals("-",HeartRhythmEngine.Summary(start,start+21600,emptyList()).displayStatus)
         assertTrue(pulseOnly.hasRecordedInput)
         assertTrue(pulseOnly.helioLimitedRhythm)
         assertFalse(pulseOnly.copy(helioRecordedInput=false).helioLimitedRhythm)
@@ -70,8 +71,8 @@ class HeartRhythmEngineTest {
         val parsed = data.parseExplanation("EVIDENCE: REGULAR\nMeasured intervals were stable.")
         assertEquals(com.otidotid.alke.ui.HeartRhythmData.NormalizedEvidence.REGULAR,parsed?.normalized)
         assertEquals("Normal",data.finalCategory(normal,parsed?.normalized))
-        assertEquals("-",data.finalCategory(normal.copy(to=start+3601),parsed?.normalized))
-        assertEquals("-",data.finalCategory(normal,com.otidotid.alke.ui.HeartRhythmData.NormalizedEvidence.AF_LIKE))
+        assertEquals("Limited Assessment",data.finalCategory(normal.copy(to=start+3601),parsed?.normalized))
+        assertEquals("Limited Assessment",data.finalCategory(normal,com.otidotid.alke.ui.HeartRhythmData.NormalizedEvidence.AF_LIKE))
         assertNull(data.parseExplanation("EVIDENCE: DIAGNOSIS\nInvalid"))
     }
 
@@ -94,7 +95,7 @@ class HeartRhythmEngineTest {
         val half = HeartRhythmEngine.Summary(start,start+3600,windows)
         assertEquals(0.5,half.rhythmCoverage,0.0001)
         assertEquals("Normal",half.displayStatus)
-        assertEquals("-",half.copy(to=start+3601).displayStatus)
+        assertEquals("Limited Assessment",half.copy(to=start+3601).displayStatus)
     }
 
     @Test fun measuredPulseTrendDeduplicatesMinutesAndNeverClassifiesRhythm() {
@@ -114,7 +115,7 @@ class HeartRhythmEngineTest {
         assertTrue(summary.hasRecordedInput)
         assertEquals(HeartRhythmEngine.Status.INSUFFICIENT,summary.status)
         assertEquals(0,summary.dashEligibleWindows)
-        assertEquals("-",summary.displayStatus)
+        assertEquals("Limited Assessment",summary.displayStatus)
         assertEquals("Screening estimate",summary.displayDetail)
     }
 

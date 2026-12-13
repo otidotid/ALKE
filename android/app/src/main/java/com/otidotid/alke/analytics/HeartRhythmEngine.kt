@@ -74,8 +74,8 @@ internal object HeartRhythmEngine {
     data class Summary(val from: Long, val to: Long, val windows: List<Window>, val inputReport: List<String> = emptyList(),
                        val pulseObservations: List<PulseObservation> = emptyList(), val measuredIntervals: Int = 0, val pulseTrend: PulseTrend? = null,
                        val helioRecordedInput: Boolean = false) {
-        val helioLimitedRhythm get() = helioRecordedInput && displayStatus == "-"
-        val hasRecordedInput get() = pulseTrend != null || measuredIntervals > 0 || pulseObservations.any { it.observedMinutes > 0 }
+        val helioLimitedRhythm get() = helioRecordedInput && displayStatus == "Limited Assessment"
+        val hasRecordedInput get() = helioRecordedInput || windows.isNotEmpty() || pulseTrend != null || measuredIntervals > 0 || pulseObservations.any { it.observedMinutes > 0 }
         val analyzedMinutes get() = (windows.sumOf { it.observedSeconds } / 60L).toInt()
         val irregularCount get() = windows.count { it.pattern == Pattern.HIGH || (AFIB_SCREEN_VALIDATED && it.pattern == Pattern.AF_LIKE) }
         val ambiguousCount get() = windows.count { it.pattern == Pattern.AMBIGUOUS }
@@ -116,11 +116,12 @@ internal object HeartRhythmEngine {
         val rhythmCoverage: Double get() = if (to > from)
             (windows.sumOf { it.observedSeconds }.toDouble() / (to-from)).coerceIn(0.0,1.0) else 0.0
         val displayStatus: String get() = when {
-            rhythmCoverage < 0.50 -> "-"
+            !hasRecordedInput -> "-"
+            rhythmCoverage < 0.50 -> "Limited Assessment"
             longestDashMatchingMinutes >= 10 -> "AFib"
             status == Status.IRREGULAR -> "Arrhythmia"
             status == Status.REGULAR && dashMatchingWindows == 0 -> "Normal"
-            else -> "-"
+            else -> "Limited Assessment"
         }
         val displayDetail: String get() = "Screening estimate"
         val status get() = when {

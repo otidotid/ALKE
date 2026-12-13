@@ -54,7 +54,7 @@ internal fun HeartRhythmCard(vm: AppViewModel, startTs: Long?, endTs: Long?, ini
     }
     LaunchedEffect(expanded,current,permitted) {
         val snapshot = current ?: return@LaunchedEffect
-        if ((!expanded && snapshot.rhythmCoverage < 0.50 && !snapshot.helioLimitedRhythm) || attempted || !permitted) return@LaunchedEffect
+        if ((!expanded && !snapshot.hasRecordedInput) || attempted || !permitted) return@LaunchedEffect
         try {
             if (HeartRhythmData.allowed(context)) {
                 answer = kotlinx.coroutines.withTimeoutOrNull(45_000L) { HeartRhythmData.explain(context,snapshot) }
@@ -64,9 +64,11 @@ internal fun HeartRhythmCard(vm: AppViewModel, startTs: Long?, endTs: Long?, ini
         catch (_: Exception) { attempted = true }
     }
     val status = current?.status
-    val category = current?.let { HeartRhythmData.finalCategory(it, answer?.normalized) } ?: "-"
+    val category = current?.let { HeartRhythmData.finalCategory(it, answer?.normalized) }
+        ?: if (startTs != null && endTs != null && (reading || sync.busy)) "Analyzing…" else "-"
     val tint = when {
-        category == "-" -> Palette.textTertiary
+        category == "-" || category == "Analyzing…" -> Palette.textTertiary
+        category == "Limited Assessment" -> Color(0xFFE9B968)
         category == "AFib" -> Color(0xFFE9B968)
         else -> when (status) {
         HeartRhythmEngine.Status.REGULAR -> Palette.restColor

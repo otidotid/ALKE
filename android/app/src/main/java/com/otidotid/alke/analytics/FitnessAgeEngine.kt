@@ -1,5 +1,7 @@
 package com.otidotid.alke.analytics
 
+// Science: Nes et al. (2011), Estimating VO2peak from a nonexercise prediction model: HUNT Study, PMID 21502897; https://pubmed.ncbi.nlm.nih.gov/21502897/. The inversion to fitness age and normative defaults are ALKE adaptations, not a validated biological age.
+
 // FitnessAgeEngine.kt — on-device "Fitness Age" from resting HR + activity + profile.
 // Byte-for-byte mirror of Strand/Packages/StrandAnalytics/Sources/StrandAnalytics/FitnessAgeEngine.swift.
 //

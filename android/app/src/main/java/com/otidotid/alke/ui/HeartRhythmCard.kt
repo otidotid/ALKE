@@ -84,7 +84,7 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
         HeartRhythmEngine.Status.POSSIBLE_AFIB -> "Consecutive eligible pulse-interval windows matched the experimental AF-like pattern criteria. Other rhythms or sensor artifacts can resemble AFib."
         HeartRhythmEngine.Status.IRREGULAR -> "Recurring high pulse-interval variability was observed. The specific rhythm has not been identified."
         HeartRhythmEngine.Status.CANNOT_DETERMINE -> "An isolated, ambiguous or conflicting pattern was observed. Rhythm type remains unresolved."
-        else -> current?.pulseTrend?.description()?.plus(" Beat-interval evidence is insufficient to assess rhythm.")
+        else -> current?.let { summary -> summary.pulseTrend?.description(((summary.to-summary.from)/60L).toInt()) }?.plus(" Beat-interval evidence is insufficient to assess rhythm.")
             ?: "There is insufficient eligible beat-interval evidence to assess rhythm."
     }
     AlkePanel(Modifier.fillMaxWidth().animateContentSize(), onClick = { expanded = !expanded }) {

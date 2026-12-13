@@ -159,6 +159,7 @@ internal object SleepHypopneaData {
         nowTs: Long = System.currentTimeMillis() / 1000L,
         syncInProgress: Boolean = false,
         canPin: () -> Boolean = { true },
+        persistResult: Boolean = true,
     ): SleepHypopneaRiskEngine.Assessment = withContext(Dispatchers.IO) {
         if (endTs > nowTs - 600L) {
             return@withContext SleepHypopneaRiskEngine.Assessment(
@@ -215,6 +216,7 @@ internal object SleepHypopneaData {
         val result = SleepHypopneaRiskEngine.selectSource(candidates)
         currentCoroutineContext().ensureActive()
         if (!canPin()) return@withContext SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.WAITING)
+        if (!persistResult) return@withContext result
         pinCompleted(context, activeStrapId, endTs, result, startTs)
         cached(context, activeStrapId, endTs) ?: result
     }

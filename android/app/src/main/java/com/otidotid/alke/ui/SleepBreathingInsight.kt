@@ -25,6 +25,9 @@ internal object SleepBreathingInsight {
         val apnea = AlkeSynthesisAi.clean(match.groupValues[2]).trim()
         if (hypopnea.isBlank() || apnea.isBlank() || hypopnea.equals(apnea, ignoreCase = true) ||
             hypopnea.length > 900 || apnea.length > 900) return null
+        // Clinical guidance is a fixed separate footer, not part of either AI interpretation.
+        val guidance = Regex("""(?i)\b(consult|doctor|clinician|healthcare professional|medical advice|seek medical)\b""")
+        if (guidance.containsMatchIn(hypopnea) || guidance.containsMatchIn(apnea)) return null
         return Sections(hypopnea, apnea)
     }
 
@@ -67,7 +70,7 @@ internal object SleepBreathingInsight {
         return try {
             val result = cloud.ask(
                 context = context, conversationId = null,
-                question = "Write exactly two plain-text paragraphs with the required prefixes HYPOPNEA: and APNEA: on separate lines, 1 to 2 concise sentences each. HYPOPNEA: interpret the recorded oxygen and respiratory observations in the selected sleep and dated 7/14-day history, explicitly explain that these signals cannot determine a hypopnea-specific category or identify partial airflow reductions. APNEA: interpret the supplied CVHR screening and its actual assessed-night history as a combined breathing-disturbance proxy, not proof of apnea events. Mention that a low result does not rule out sleep apnea. Distinguish sleep-history coverage from screening coverage; missing values are unknown. Explain relevant changes compared with personal history only if supported. No fabricated categories, event counts, AHI, diagnosis, sensor lecture, headings other than the two prefixes, or advice unrelated to the data. Keep each paragraph under 90 words.",
+                question = "Write exactly two plain-text paragraphs with the required prefixes HYPOPNEA: and APNEA: on separate lines, 1 to 2 concise sentences each. HYPOPNEA: interpret the recorded oxygen and respiratory observations in the selected sleep and dated 7/14-day history, explicitly explain that these signals cannot determine a hypopnea-specific category or identify partial airflow reductions. APNEA: interpret the supplied CVHR screening and its actual assessed-night history as a combined breathing-disturbance proxy, not proof of apnea events. The UI provides a separate fixed limitation and doctor-consultation footer; do not include generic disclaimers, consultation advice, or next steps in either paragraph. Do not imply a low result excludes apnea. Distinguish sleep-history coverage from screening coverage; missing values are unknown. Explain relevant changes compared with personal history only if supported. No fabricated categories, event counts, AHI, diagnosis, sensor lecture, headings other than the two prefixes, or medical recommendations. Keep each paragraph under 90 words.",
                 recentMessages = emptyList(), healthContext = data,
                 systemPrompt = "ALKE Sleep Breathing Insight. Explain only this module's explicit evidence. Never set or change scores. CVHR is an exploratory combined disturbance proxy. Distinguish unavailable data from low risk. No other health context or conversation memory.",
                 isolatedContext = true, personalDataConsent = true,

@@ -14,6 +14,23 @@ internal object SleepBreathingInsight {
     fun apneaLabel(a: SleepHypopneaRiskEngine.Assessment): String =
         if (a.isReady) a.risk.name else "—"
 
+    // CVHR is not a validated three-class apnea/hypopnea/normal classifier.
+    // Report what is actually measured; never turn a low proxy into a diagnosis of normal sleep.
+    internal enum class AbnormalitySignal(val label: String) {
+        LOW_SIGNAL("LOW SIGNAL"),
+        ELEVATED_SIGNAL("ELEVATED SIGNAL"),
+        HIGH_SIGNAL("HIGH SIGNAL"),
+        UNAVAILABLE("—"),
+    }
+
+    internal fun abnormalitySignal(a: SleepHypopneaRiskEngine.Assessment): AbnormalitySignal =
+        when (a.risk) {
+            SleepHypopneaRiskEngine.Risk.LOW -> AbnormalitySignal.LOW_SIGNAL
+            SleepHypopneaRiskEngine.Risk.MEDIUM -> AbnormalitySignal.ELEVATED_SIGNAL
+            SleepHypopneaRiskEngine.Risk.HIGH -> AbnormalitySignal.HIGH_SIGNAL
+            else -> AbnormalitySignal.UNAVAILABLE
+        }
+
     data class Sections(val hypopnea: String, val apnea: String)
 
     // A single isolated request supplies two clearly separated explanations, never two invented scores.
@@ -48,7 +65,7 @@ internal object SleepBreathingInsight {
         val bounded = history.filter { !it.first.isAfter(day) && !it.first.isBefore(day.minusDays(13)) }
         return listOf(
             "Selected local wake date: $day",
-            "Exploratory CVHR breathing-disturbance screening category: ${apneaLabel(a)}",
+            "Sleep Abnormalities card (exploratory combined CVHR signal): ${abnormalitySignal(a).label}",
             "Hypopnea-specific category: not distinguishable; airflow and clinical event labels unavailable.",
             "CVHR patterns per observed hour: ${a.cvhrPatternsPerHour?.takeIf { it.isFinite() } ?: "unavailable"}; NOT AHI.",
             "Observed pulse minutes: ${a.validMinutes}; source: ${a.source ?: "unknown"}; actual R-R used: ${a.usedRr}.",

@@ -121,6 +121,9 @@ jobs:
             --tests 'org.openstrap.protocol.services.*Test' \
             --tests 'com.otidotid.alke.helio.HelioNativeIntegrationTest' \
             --tests 'com.otidotid.alke.helio.HelioWearablePolicyTest' \
+            --tests 'com.otidotid.alke.helio.HelioVendorInputsTest' \
+            --tests 'com.otidotid.alke.analytics.DaytimeStressTest' \
+            --tests 'com.otidotid.alke.analytics.HeartRateRecoveryTest' \
             --tests 'com.otidotid.alke.ui.TodayHrReadoutTest' \
             --tests 'com.otidotid.alke.analytics.SleepHypopneaRiskEngineTest' \
             --tests 'com.otidotid.alke.analytics.HeartRhythmEngineTest' \

@@ -72,6 +72,7 @@ internal object HeartRhythmData {
             "usable stationary worn minutes=${summary.analyzedMinutes}/1440; " +
             "high irregularity windows=${summary.irregularCount}; ambiguous windows=${summary.ambiguousCount}; " +
             "longest consecutive high irregularity minutes on same source=${summary.longestIrregularMinutes}; " +
+            "AF-like matching windows=${summary.afLikeCount}; longest adjacent AF-like windows on one source=${summary.longestAfLikeMinutes} minutes; " +
             "recent flagged windows: ${times.ifBlank { "none observed" }}. Unobserved time is unknown."
     }
 
@@ -85,8 +86,8 @@ internal object HeartRhythmData {
         return try {
             val response = client.ask(context=context,conversationId=null,recentMessages=emptyList(),
                 healthContext=text,
-                question="Explain this exact Heart Rhythm status in 2 to 4 short sentences. REGULAR SIGNAL: no high or ambiguous patterns in eligible segments only; never infer the whole day is normal. IRREGULAR: describe observed recurrence and duration; many causes including ectopic beats and artifact are possible; never assign AFib. CANNOT DETERMINE: explain isolated or ambiguous patterns, disagreement or insufficient persistence; do not say all data are missing. INSUFFICIENT SIGNAL: explain restricted usable coverage, not absence of irregularity. Compare actual 7/14-day observed windows when supported, explicitly noting missing coverage and source changes. No diagnosis, probability of AF, treatment or consultation advice; UI has separate footer. Do not invent data.",
-                systemPrompt="ALKE Heart Rhythm exploratory PPG-derived pulse screening. Interpret only supplied evidence. No validated AF classifier is available. Never set or change the status. No other health context. No medical diagnosis.",
+                question="Explain this exact Heart Rhythm status in 2 to 4 short sentences. REGULAR SIGNAL: no high or ambiguous patterns in eligible segments only; never infer the whole day is normal. IRREGULAR: describe observed recurrence and duration; many causes including ectopic beats and artifact are possible; never assign AFib. POSSIBLE AFIB: explain that consecutive eligible windows matched the experimental 128-beat variability, turning-point and entropy criteria before and after local ectopy filtering. State observed recurrence and coverage, not a diagnosis or probability. Ectopy and artifacts may still mimic AF. CANNOT DETERMINE: explain isolated or ambiguous patterns, disagreement or insufficient persistence; do not say all data are missing. INSUFFICIENT SIGNAL: explain restricted usable coverage, not absence of irregularity. Compare actual 7/14-day observed windows when supported, explicitly noting missing coverage and source changes. No diagnosis, probability of AF, treatment or consultation advice; UI has separate footer. Do not invent data.",
+                systemPrompt="ALKE Heart Rhythm exploratory PPG-derived pulse screening. Interpret only supplied evidence. The experimental AF-like rule uses published ECG-derived criteria adapted for PPG; it is not device-validated and cannot establish or exclude AF. Never set or change the status. No other health context. No medical diagnosis.",
                 isolatedContext=true,personalDataConsent=true).answer
             if (allowed(context)) AlkeSynthesisAi.clean(response).takeIf { it.isNotBlank() } else null
         } catch (cancel: CancellationException) { throw cancel }

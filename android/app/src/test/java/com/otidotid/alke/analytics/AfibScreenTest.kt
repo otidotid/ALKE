@@ -1,0 +1,40 @@
+package com.otidotid.alke.analytics
+
+import org.junit.Assert.*
+import org.junit.Test
+import kotlin.random.Random
+
+class AfibScreenTest {
+    @Test fun regularIntervalsDoNotMatch() {
+        val s = AfibScreen.statistics(List(128){1000})!!
+        assertEquals(0.0,s.nrmssd,1e-9)
+        assertEquals(0.0,s.entropy,1e-9)
+        assertFalse(s.matches)
+        assertFalse(AfibScreen.evaluate(List(300){1000})!!.matches)
+    }
+    @Test fun alternatingEctopyLikePatternDoesNotMatch() {
+        val rr = List(300){if(it%2==0) 600 else 1400}
+        assertFalse(AfibScreen.evaluate(rr)!!.matches)
+    }
+    @Test fun randomnessAndDispersionAreRequiredTogether() {
+        val random = Random(17)
+        val rr = List(512){random.nextInt(450,1450)}
+        assertTrue(AfibScreen.evaluate(rr)!!.matches)
+        assertNull(AfibScreen.evaluate(List(127){900}))
+        assertNull(AfibScreen.evaluate(List(300){if(it==3) 20 else 900}))
+    }
+    @Test fun onlyRepeatedAfLikeWindowsFromSameSourceCanFlagPossibleAfib() {
+        val f = HeartRhythmEngine.Features(0.0,0.0,0.0)
+        val p = HeartRhythmEngine.Pattern.AF_LIKE
+        val w = HeartRhythmEngine.Window(0,"source-a",p,f)
+        fun status(vararg windows: HeartRhythmEngine.Window) =
+            HeartRhythmEngine.Summary(0,86400,windows.toList()).status
+        assertEquals(HeartRhythmEngine.Status.CANNOT_DETERMINE,status(w))
+        assertEquals(HeartRhythmEngine.Status.POSSIBLE_AFIB,status(w,w.copy(start=300)))
+        assertEquals(HeartRhythmEngine.Status.CANNOT_DETERMINE,status(w,w.copy(start=300,source="source-b")))
+        assertEquals(HeartRhythmEngine.Status.CANNOT_DETERMINE,status(w,w.copy(start=600)))
+        assertEquals(HeartRhythmEngine.Status.IRREGULAR,status(w,w.copy(start=300,pattern=HeartRhythmEngine.Pattern.HIGH)))
+        val resolved = HeartRhythmEngine.resolve(listOf(w,w.copy(source="source-b",pattern=HeartRhythmEngine.Pattern.LOW)))
+        assertEquals(HeartRhythmEngine.Pattern.AMBIGUOUS,resolved.single().pattern)
+    }
+}

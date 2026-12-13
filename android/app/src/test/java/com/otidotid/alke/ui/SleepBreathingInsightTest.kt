@@ -34,6 +34,23 @@ class SleepBreathingInsightTest {
             SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.WAITING)).label)
     }
 
+    @Test fun unknownEventTypeIsNotMissingSignalOrLowScreeningBurden() {
+        assertEquals("LOW SIGNAL", SleepBreathingInsight.displayStatus(low))
+        assertFalse(SleepBreathingInsight.typeUnresolved(low))
+        val elevated = SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.MEDIUM)
+        val high = SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.HIGH)
+        val missing = SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.UNAVAILABLE)
+        val waiting = SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.WAITING)
+        assertEquals("CANNOT DETERMINE", SleepBreathingInsight.displayStatus(elevated))
+        assertEquals("CANNOT DETERMINE", SleepBreathingInsight.displayStatus(high))
+        assertTrue(SleepBreathingInsight.typeUnresolved(elevated))
+        assertTrue(SleepBreathingInsight.typeUnresolved(high))
+        assertEquals("INSUFFICIENT SIGNAL", SleepBreathingInsight.displayStatus(missing))
+        assertEquals("AWAITING SLEEP", SleepBreathingInsight.displayStatus(waiting))
+        assertFalse(SleepBreathingInsight.typeUnresolved(missing))
+        assertFalse(SleepBreathingInsight.typeUnresolved(waiting))
+    }
+
     @Test fun oneProxyCannotBecomeTwoIndependentRisks() {
         assertEquals("Not assessed", SleepBreathingInsight.hypopneaLabel())
         assertEquals("LOW", SleepBreathingInsight.apneaLabel(low))

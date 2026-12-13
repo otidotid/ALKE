@@ -86,7 +86,7 @@ internal object SleepBreathingInsight {
             "Displayed status: ${displayStatus(a)}. Low signal is not proof of normal breathing. Cannot determine means elevated/high screening signal with event type unresolved, not missing sleep records. Insufficient signal means the screening did not qualify, not that all health data are absent.",
             "Hypopnea-specific category: not distinguishable; airflow and clinical event labels unavailable.",
             "CVHR patterns per observed hour: ${a.cvhrPatternsPerHour?.takeIf { it.isFinite() } ?: "unavailable"}; NOT AHI.",
-            "Observed pulse minutes: ${a.validMinutes}; source: ${a.source ?: "unknown"}; actual R-R used: ${a.usedRr}.",
+            "Observed pulse minutes: ${a.validMinutes}; partial contiguous-segment screening: ${a.partialCoverage} (only observed sections, not the entire night); source: ${a.source ?: "unknown"}; actual R-R used: ${a.usedRr}.",
             "Supporting recorded oxygen samples: ${a.spo2Samples}; breathing-rate samples: ${a.respiratorySamples}. Counts only, no values or waveform. Zero means no supporting observations, not zero events.",
             "7-day screening history: " + summary(bounded.filter { !it.first.isBefore(day.minusDays(6)) }),
             "14-day screening history: " + summary(bounded),

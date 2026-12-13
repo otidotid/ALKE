@@ -3,6 +3,7 @@ package com.otidotid.alke.ui
 import android.content.Context
 import com.otidotid.alke.analytics.HeartRhythmEngine
 import com.otidotid.alke.data.WhoopRepository
+import com.otidotid.alke.protocol.StandardHrContact
 import com.otidotid.alke.helio.HelioLab
 import com.otidotid.alke.ai.AiKeyStore
 import com.otidotid.alke.ai.CloudCoachClient
@@ -47,7 +48,26 @@ internal object HeartRhythmData {
                 }
                 val family = if (id.startsWith("whoop", ignoreCase = true) || id.startsWith("my-whoop")) "WHOOP" else "Wearable"
                 val source = "$family beat source ${id.hashCode().toUInt().toString(16)}"
-                val events = repo.stepWearEvents(id,start-14*DAY,end-1,65000).sortedBy { it.ts }
+                val events = repo.stepWearEvents(id,start-14*DAY,end-1,65000)
+                    .map { event -> HeartRhythmEngine.WearEvidence(event.ts, when {
+                        event.kind.startsWith("WRIST_ON(") -> true
+                        event.kind.startsWith("WRIST_OFF(") -> false
+                        else -> null
+                    }) }.toMutableList()
+                // Standard BLE sensor-contact evidence is another measured wear source.
+                // Unsupported contact does not imply off-body. Reset and contradictory
+                // evidence invalidate the window, and no Bluetooth link is treated as wear.
+                val contacts = try { repo.standardHrContacts(id,start-14*DAY,end-1,65000) }
+                    catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { emptyList() }
+                for (contact in contacts) {
+                    val worn = when (contact.contact) {
+                        StandardHrContact.SUPPORTED_DETECTED -> true
+                        StandardHrContact.SUPPORTED_NOT_DETECTED -> false
+                        else -> continue
+                    }
+                    events += HeartRhythmEngine.WearEvidence(contact.ts,worn)
+                }
                 var beatCount = 0
                 var motionCount = 0
                 var eligibleCount = 0
@@ -67,10 +87,7 @@ internal object HeartRhythmData {
                         for ((ts,beats) in rrGroups) {
                             // Confirm recorded on-wrist; clock reset or unknown is not a positive contact.
                             if (ts < from || ts+HeartRhythmEngine.WINDOW > to) continue
-                            val last = events.lastOrNull { it.ts <= ts }
-                            val worn = last?.kind?.startsWith("WRIST_ON(") == true &&
-                                events.none { it.ts > ts && it.ts < ts+HeartRhythmEngine.WINDOW &&
-                                    !it.kind.startsWith("WRIST_ON(") }
+                            val worn = HeartRhythmEngine.confirmedWear(ts,ts+HeartRhythmEngine.WINDOW,events)
                             HeartRhythmEngine.evaluate(ts,source,beats,motionGroups[ts].orEmpty(),worn) { reason ->
                                 rejected[reason] = (rejected[reason] ?: 0) + 1
                             }?.let { all += it; eligibleCount++ }
@@ -113,7 +130,7 @@ internal object HeartRhythmData {
             val response = client.ask(context=context,conversationId=null,recentMessages=emptyList(),
                 healthContext=text,
                 question="Explain this exact Heart Rhythm status in 2 to 4 short sentences. REGULAR SIGNAL: no high or ambiguous patterns in eligible segments only; never infer the whole day is normal. IRREGULAR: describe observed recurrence and duration; many causes including ectopic beats and artifact are possible; never assign AFib. POSSIBLE AFIB: explain that consecutive eligible windows matched the experimental 128-beat variability, turning-point and entropy criteria before and after local ectopy filtering. State observed recurrence and coverage, not a diagnosis or probability. Ectopy and artifacts may still mimic AF. CANNOT DETERMINE: explain isolated or ambiguous patterns, disagreement, insufficient persistence or recorded HR/beat inputs that did not pass rhythm screening. Use the actual pulse observations as descriptive context, not evidence of a rhythm type. Do not say all data are missing. INSUFFICIENT SIGNAL: explain restricted usable coverage, not absence of irregularity. Compare actual 7/14-day observed windows when supported, explicitly noting missing coverage and source changes. No diagnosis, probability of AF, treatment or consultation advice; UI has separate footer. Do not invent data.",
-                systemPrompt="ALKE Heart Rhythm exploratory PPG-derived pulse screening. Interpret only supplied evidence. The experimental AF-like rule uses published ECG-derived criteria adapted for PPG; it is not device-validated and cannot establish or exclude AF. Never set or change the status. No other health context. No medical diagnosis.",
+                systemPrompt="ALKE Heart Rhythm exploratory PPG-derived pulse screening. Interpret only supplied evidence. The experimental AF-like candidate failed reference validation and is disabled for classification; this screen cannot establish or exclude AF. Never set or change the status. No other health context. No medical diagnosis.",
                 isolatedContext=true,personalDataConsent=true).answer
             if (allowed(context)) AlkeSynthesisAi.clean(response).takeIf { it.isNotBlank() } else null
         } catch (cancel: CancellationException) { throw cancel }

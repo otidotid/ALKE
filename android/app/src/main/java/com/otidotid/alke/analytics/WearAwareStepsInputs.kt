@@ -74,6 +74,24 @@ internal object WearAwareStepsInputs {
         }
     }
 
+    /** Shared compatibility reader for pre-minute_wear backups. The importer writes
+     * minute_steps only under ActivitySample.isWorn, including zero steps. A present
+     * explicit unknown/off/conflicting wear record overrides legacy step evidence.
+     * Never expand one observed minute into neighbouring minutes. */
+    fun confirmedHelioMinutes(
+        explicit: List<Pair<Long, Double?>>,
+        legacySteps: List<Pair<Long, Double?>>,
+    ): Set<Long> {
+        val byMinute = explicit.groupBy { Math.floorDiv(it.first, 60L) }
+        val worn = byMinute.filterValues { records -> records.all { it.second == 1.0 } }.keys.toMutableSet()
+        for ((ts, steps) in legacySteps) {
+            val minute = Math.floorDiv(ts, 60L)
+            if (minute !in byMinute && steps != null && steps.isFinite() &&
+                steps in 0.0..254.0 && steps == kotlin.math.floor(steps)) worn.add(minute)
+        }
+        return worn
+    }
+
     /** Legacy minute_steps were stored only if the actual ActivitySample.isWorn was true.
      * Explicit off-body overrides legacy implicit worn evidence at that timestamp.
      */

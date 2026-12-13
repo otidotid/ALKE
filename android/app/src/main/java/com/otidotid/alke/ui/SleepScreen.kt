@@ -687,7 +687,7 @@ fun SleepScreen(
             containerColor = Palette.surfaceRaised,
             contentColor = Palette.textPrimary,
         ) {
-            SleepHypopneaDetailContent(hypopneaAssessment)
+            SleepHypopneaDetailContent(hypopneaAssessment, hypopneaWakeTs)
         }
     }
 

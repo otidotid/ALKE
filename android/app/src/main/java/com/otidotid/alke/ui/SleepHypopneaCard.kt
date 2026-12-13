@@ -149,7 +149,7 @@ internal fun SleepBreathingExpandableCard(
             attempted = true
         }
     }
-    val hypopneaFallback = "Available sleep observations cannot distinguish partial airflow reductions. A separate hypopnea risk has not been assessed."
+    val hypopneaFallback = if (assessment.isReady) "The combined overnight signal is ${SleepBreathingInsight.abnormalitySignal(assessment).label.lowercase()}. Partial airflow reductions cannot be identified separately from these wearable observations." else "Available sleep observations cannot identify partial airflow reductions."
     val apneaFallback = when (assessment.risk) {
         SleepHypopneaRiskEngine.Risk.LOW -> "Few recurring pulse disturbances were observed in the usable overnight recording."
         SleepHypopneaRiskEngine.Risk.MEDIUM, SleepHypopneaRiskEngine.Risk.HIGH ->
@@ -166,16 +166,16 @@ internal fun SleepBreathingExpandableCard(
             Column(horizontalAlignment = Alignment.End) {
                 Text(SleepBreathingInsight.displayStatus(assessment), style = AlkeType.subhead,
                     color = riskColor(assessment.risk))
-                if (SleepBreathingInsight.typeUnresolved(assessment)) {
-                    Text(SleepBreathingInsight.abnormalitySignal(assessment).label, style = AlkeType.footnote,
-                        color = riskColor(assessment.risk))
+                if (assessment.isReady) {
+                    Text("${assessment.validMinutes} min assessed", style = AlkeType.footnote,
+                        color = Palette.textTertiary)
                 }
             }
         }
         if (expanded) {
             androidx.compose.material3.HorizontalDivider(color = Palette.textTertiary.copy(alpha = 0.18f))
             if (SleepBreathingInsight.typeUnresolved(assessment)) {
-                Text("A disturbance signal was detected; its type cannot be determined.",
+                Text("An elevated overnight disturbance signal was detected. This wearable estimate cannot distinguish apnea from hypopnea.",
                     style = AlkeType.footnote, color = Palette.textSecondary)
             } else if (assessment.risk == SleepHypopneaRiskEngine.Risk.UNAVAILABLE) {
                 Text("The available overnight signals did not meet screening requirements.",

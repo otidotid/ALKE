@@ -15,7 +15,8 @@ import kotlin.math.ln
  */
 internal object HeartRhythmEngine {
     const val WINDOW = 300L
-    // Reference benchmark 49082056722 failed specificity. Candidate stays inactive
+    // Legacy reference benchmark 49086359148 failed specificity. RdR candidate unvalidated.
+    // Candidate stays inactive
     // in user-facing classification until independent validation and review.
     internal const val AFIB_SCREEN_VALIDATED = false
     // Review-only engineering tolerance: accept >=4 measured minutes of a five-minute

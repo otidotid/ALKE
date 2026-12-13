@@ -97,12 +97,18 @@ internal fun SleepHypopneaCard(
 }
 
 @Composable
-internal fun SleepHypopneaDetailContent(assessment: SleepHypopneaRiskEngine.Assessment, wakeTs: Long?) {
+internal fun SleepHypopneaDetailContent(assessment: SleepHypopneaRiskEngine.Assessment, wakeTs: Long?, startTs: Long?, vm: AppViewModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val permitted = SleepBreathingInsight.allowed(context)
-    val explanation by androidx.compose.runtime.key(wakeTs, assessment, permitted) {
+    val explanation by androidx.compose.runtime.key(wakeTs, startTs, assessment, permitted, vm.activeStrapId) {
         androidx.compose.runtime.produceState<String?>(null, wakeTs, assessment, permitted) {
-            if (wakeTs != null && permitted) value = SleepBreathingInsight.explain(context, wakeTs, assessment)
+            if (wakeTs != null && permitted) {
+                val observed = try {
+                    SleepBreathingSignalEvidence.read(vm.repo, vm.activeStrapId, startTs, wakeTs)
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { "Additional observations unavailable." }
+                if (SleepBreathingInsight.allowed(context)) value = SleepBreathingInsight.explain(context, wakeTs, assessment, observed)
+            }
         }
     }
     val fallback = when (assessment.risk) {

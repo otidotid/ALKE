@@ -1,5 +1,7 @@
 package com.otidotid.alke.analytics
 
+// Science: Task Force (1996), PMID 8598068 (bands); Lomb (1976), DOI 10.1007/BF00648343; Scargle (1982), DOI 10.1086/160554; Laguna, Moody & Mark (1998), DOI 10.1109/10.678605. Frequency estimator; ALKE span gates are engineering choices.
+
 import com.otidotid.alke.data.RrInterval
 import kotlin.math.PI
 import kotlin.math.atan2

@@ -994,6 +994,11 @@ interface WhoopDao : DeviceRegistryDao {
      * paired strap's "whoop-<mac>" / "whoop-<mac>-alke" rows — not just the canonical
      * "my-whoop" / "my-whoop-alke" pair.
      */
+    // Enumerate sources by recorded signal, not registry brand or active connection.
+    @Query("SELECT DISTINCT deviceId FROM hrSample WHERE ts >= :from AND ts < :to " +
+        "UNION SELECT DISTINCT deviceId FROM rrInterval WHERE ts >= :from AND ts < :to")
+    suspend fun recordedPulseSourceIds(from: Long, to: Long): List<String>
+
     @Query("SELECT DISTINCT deviceId FROM dailyMetric")
     suspend fun dailyMetricDeviceIds(): List<String>
 

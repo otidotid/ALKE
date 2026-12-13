@@ -14,7 +14,7 @@ internal class HelioHistoryStore(private val repo: WhoopRepository, private val 
     private val touched = sortedSetOf<LocalDate>()
     private fun date(ts: Long) = Instant.ofEpochSecond(ts).atZone(zone).toLocalDate()
     private fun goodTime(ts: Long) = ts in 1700000000L..(System.currentTimeMillis()/1000 + 300)
-    suspend fun accept(records: List<HistoryRecord>) {
+    suspend fun accept(records: List<HistoryRecord>, historyCode: Int? = null) {
         val hr = ArrayList<HrRow>()
         val events = ArrayList<EventEntry>()
         fun event(ts: Long, kind: String, value: Number) {
@@ -22,9 +22,14 @@ internal class HelioHistoryStore(private val repo: WhoopRepository, private val 
             events += EventEntry(ts, "helio_"+kind, JSONObject().put("value", value).toString())
             touched += date(ts)
         }
+        // Keep vendor observations separate from ALKE scores. Preserve fields
+        // without assigning an apnea/hypopnea label or treating ODI as AHI.
+        fun breathingEvidence(ts: Long, kind: String, payload: JSONObject) {
+            if (goodTime(ts)) events += EventEntry(ts, "helio_"+kind, payload.toString())
+        }
         for (r in records) {
             if (!goodTime(r.timestamp)) continue
-            touched += date(r.timestamp)
+            if (r !is SpO2OsaEvent && r !is OsaResult && r !is SleepRespiratoryEvent) touched += date(r.timestamp)
             when (r) {
                 is ActivitySample -> if (!r.isBlank) {
                     // Bank actual historical wear independently of HR and step validity.
@@ -50,6 +55,30 @@ internal class HelioHistoryStore(private val repo: WhoopRepository, private val 
                 is SpO2Reading -> if (r.isPlausible) event(r.timestamp, "spo2", r.spo2)
                 is SleepSpO2Sample -> if (r.spo2 in 80..100) event(r.timestamp, "sleep_spo2", r.spo2)
                 is SleepBreathRate -> if (r.breathRate in 4..40) event(r.timestamp, "resp", r.breathRate)
+                is SpO2OsaEvent -> {
+                    // Separate the short alternate format from the primary type
+                    // so it cannot replace the longer record at the same timestamp.
+                    val code = if (historyCode == 43) 43 else 39
+                    val payload = JSONObject().put("type", code).put("spo2Decrease", r.spo2Decrease)
+                    r.spo2?.let { payload.put("spo2", JSONArray(it)) }
+                    r.heartRate?.let { payload.put("heartRate", JSONArray(it)) }
+                    breathingEvidence(r.timestamp, "osa_event_$code", payload)
+                }
+                is OsaResult -> {
+                    val payload = JSONObject().put("type", 74)
+                        .put("odiValidTime", r.odiValidTime).put("odiRefined", r.odiRefined)
+                        .put("odiScore", r.odiScore).put("odiDispCode", r.odiDispCode)
+                        .put("version", r.version).put("odNumRefined", r.odNumRefined)
+                    val rawEvents = JSONArray()
+                    r.events.forEach { rawEvents.put(JSONObject().put("odTime", it.odTime)
+                        .put("odValue", it.odValue).put("odDuration", it.odDuration)) }
+                    breathingEvidence(r.timestamp, "odi_result", payload.put("rawEvents", rawEvents))
+                }
+                is SleepRespiratoryEvent -> if (r.raw.size == 569) {
+                    breathingEvidence(r.timestamp, "respiratory_event_raw",
+                        JSONObject().put("type", 57).put("tzQuarters", r.tzQuarters)
+                            .put("rawBase64", android.util.Base64.encodeToString(r.raw, android.util.Base64.NO_WRAP)))
+                }
                 is SkinTemperatureSample -> r.skinCelsius?.let { event(r.timestamp, "temp_c", it) }
                 is StressSample -> if (!r.isLikelyGap && r.stress in 1..100) event(r.timestamp, "vendor_stress", r.stress)
                 is SleepResult -> {

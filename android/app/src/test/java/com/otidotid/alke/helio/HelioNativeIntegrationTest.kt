@@ -169,6 +169,37 @@ class HelioNativeIntegrationTest {
         }
     }
 
+    @Test fun breathingEvidencePersistsWithoutCreatingRespiratoryMetrics() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), WhoopDatabase::class.java)
+            .allowMainThreadQueries().build()
+        try {
+            val repo = WhoopRepository(db)
+            val id = HelioLab.ID
+            repo.upsertDevice(id, null, "Helio breathing fixture")
+            val ts = System.currentTimeMillis()/1000 - 3600
+            val mapper = HelioHistoryStore(repo,id,ZoneOffset.UTC)
+            val raw = ByteArray(569) { (it % 251).toByte() }
+            val slots = List(240) { OsaDesaturation(if (it == 0) ts else 0L, if (it == 0) 4 else 0, 0) }
+            repeat(2) {
+                mapper.accept(listOf(SpO2OsaEvent(ts,4,List(240){96},List(240){62})),39)
+                mapper.accept(listOf(SpO2OsaEvent(ts,4,null,null)),43)
+                mapper.accept(listOf(SleepRespiratoryEvent(ts,0,raw)),57)
+                mapper.accept(listOf(OsaResult(ts,18000L,14L,90,1,1,1,slots)),74)
+            }
+            suspend fun evidence(kind: String) = org.json.JSONObject(
+                repo.stepEvidenceEvents(id,kind,ts-1,ts+1,10).single().payloadJSON)
+            assertEquals(240,evidence("helio_osa_event_39").getJSONArray("spo2").length())
+            assertFalse(evidence("helio_osa_event_43").has("spo2"))
+            assertEquals(240,evidence("helio_odi_result").getJSONArray("rawEvents").length())
+            assertEquals(14L,evidence("helio_odi_result").getLong("odiRefined"))
+            assertArrayEquals(raw,android.util.Base64.decode(
+                evidence("helio_respiratory_event_raw").getString("rawBase64"),android.util.Base64.DEFAULT))
+            assertTrue(repo.stepEvidenceEvents(id,"helio_resp",ts-1,ts+1,10).isEmpty())
+            assertTrue(repo.stepEvidenceEvents(id,"helio_sleep_spo2",ts-1,ts+1,10).isEmpty())
+            assertTrue(repo.rrIntervalsForDevice(id,ts-1,ts+1).isEmpty())
+        } finally { db.close() }
+    }
+
     @Test fun helioBatteryUsesOnlyReportedPercentage() {
         assertTrue(HelioLab.enabled)
         assertEquals(HeaderBatteryDisplay.State.Charge(72.0,false),

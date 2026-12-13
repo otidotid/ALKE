@@ -326,32 +326,42 @@ class HelioNativeSource(
             }, ctrl, data)
             val version = client.queryVersion()
             val advertised = version?.supportedTypes()
-            val specs = HistoryTypeSpecs.plan(advertised, s.features).filter { it.parser != null && it.code in setOf(1,2,5,18,19,37,38,46,56,58,72,73,76,78,86,87) }
+            // Optional breathing evidence: only request explicitly advertised types
+            // that also pass the pinned upstream feature gates.
+            val breathingEvidence = setOf(39,43,57,74)
+            val specs = HistoryTypeSpecs.plan(advertised, s.features).filter {
+                it.parser != null && (it.code in setOf(1,2,5,18,19,37,38,46,56,58,72,73,76,78,86,87) ||
+                    (it.code in breathingEvidence && advertised?.contains(it.code) == true))
+            }
             val store = HelioHistoryStore(repo, id, zone)
             val prefs = context.getSharedPreferences("helio-history-cursors", Context.MODE_PRIVATE)
             val now = System.currentTimeMillis() / 1000
             var failures = 0
+            var optionalFailures = 0
             var count = 0
             for ((index, spec) in specs.withIndex()) {
                 if (!gatt.connected.value) break
                 say("Sync ${index+1}/${specs.size} · ${spec.type}")
                 val key = "cursor_" + spec.code
-                var cursor = prefs.getLong(key, now - 7L * 86400).coerceIn(now-30L*86400, now)
+                val optional = spec.code in breathingEvidence
+                // Evidence capture is limited to recent sleep data; never trigger a historical bulk fetch.
+                val earliest = now - (if (optional) 2L else 30L) * 86400
+                var cursor = prefs.getLong(key, now - (if (optional) 2L else 7L) * 86400).coerceIn(earliest, now)
                 var previous: PreviousChunk? = null
                 var rounds = 0
                 while (rounds++ < 48 && gatt.connected.value) {
                     when (val chunk = client.fetch(spec.code, cursor, zone, previous)) {
                         GdspFetch.Empty -> break
-                        is GdspFetch.Failed -> { failures++; log("Helio history type ${spec.code}: refused/incomplete"); break }
+                        is GdspFetch.Failed -> { if (optional) optionalFailures++ else failures++; log("Helio history type ${spec.code}: refused/incomplete"); break }
                         is GdspFetch.Chunk -> {
                             val parser = spec.parser ?: break
                             val context = ParseContext(chunk.headerTime,
                                 activityRecordSize = if (spec.code == 1) ActivityLayout.recordSize(chunk.payload, chunk.sizeField, s.features) else 4)
                             when (val parsed = parser.parse(chunk.payload, context)) {
-                                is ParseResult.Failure -> { failures++; log("Helio history type ${spec.code}: decode failed"); break }
+                                is ParseResult.Failure -> { if (optional) optionalFailures++ else failures++; log("Helio history type ${spec.code}: decode failed"); break }
                                 is ParseResult.Success -> {
-                                    store.accept(parsed.records)
-                                    count += parsed.records.size
+                                    store.accept(parsed.records, spec.code)
+                                    if (!optional) count += parsed.records.size
                                     if (spec.followedBy != null) {
                                         val detail = client.fetch(spec.followedBy.code, cursor, zone)
                                         if (detail is GdspFetch.Chunk) {
@@ -372,10 +382,10 @@ class HelioNativeSource(
                         }
                     }
                 }
-                if (rounds > 48) failures++
+                if (rounds > 48) { if (optional) optionalFailures++ else failures++ }
             }
             store.refreshDays()
-            val complete = specs.isNotEmpty() && failures == 0 && gatt.connected.value
+            val complete = specs.any { it.code !in breathingEvidence } && failures == 0 && gatt.connected.value
             publishHistoryState(ready=true, syncing=false, completed=complete,
                 error=if (complete) null else "Helio history incomplete")
             if (count > 0) {
@@ -383,7 +393,7 @@ class HelioNativeSource(
                 CloudSleepSettings.schedule(context, immediate = true)
                 CloudActivityScheduler.afterOffload(context)
             }
-            HelioLab.historyStatus.value=if (specs.isEmpty()) "No supported history types" else "$count records · $failures incomplete types"
+            HelioLab.historyStatus.value=if (specs.isEmpty()) "No supported history types" else "$count records · $failures incomplete types" + (if (optionalFailures > 0) " · $optionalFailures optional breathing types unavailable" else "")
             say("Authenticated · history pass finished")
         } finally {
             listeners.cancel()

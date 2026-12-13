@@ -26,6 +26,38 @@ class SleepHypopneaRiskEngineTest {
         return out
     }
 
+    @Test fun helioSparseSummariesNeverFabricateAClassification() {
+        val result = SleepHypopneaRiskEngine.assessHelio(start, end, end + 3600L,
+            emptyList(), emptySet(), 240, 240)
+        assertEquals(SleepHypopneaRiskEngine.Risk.UNAVAILABLE, result.risk)
+        assertEquals(240, result.spo2Samples)
+        assertEquals(240, result.respiratorySamples)
+        assertFalse(result.usedRr)
+    }
+
+    @Test fun helioDenseHrNeedsConfirmedWearAndDoesNotPretendToBeRr() {
+        val hr = (start until end step 5L).map {
+            com.otidotid.alke.data.HrBucket(bucket = it, avgBpm = 65.0, minBpm = 65.0, maxBpm = 65.0)
+        }
+        val wear = (start / 60L until end / 60L).toSet()
+        val now = end + 3600L
+        assertEquals(SleepHypopneaRiskEngine.Risk.UNAVAILABLE,
+            SleepHypopneaRiskEngine.assessHelio(start, end, now, hr, emptySet(), 0, 0).risk)
+        val ready = SleepHypopneaRiskEngine.assessHelio(start, end, now, hr, wear, 0, 0)
+        assertEquals(SleepHypopneaRiskEngine.Risk.LOW, ready.risk)
+        assertFalse(ready.usedRr)
+        assertEquals(SleepHypopneaRiskEngine.Risk.UNAVAILABLE,
+            SleepHypopneaRiskEngine.assessHelio(start, end, now, hr.filterIndexed { i, _ -> i % 12 == 0 }, wear, 100, 100).risk)
+    }
+
+    @Test fun sourceSelectionDoesNotCombineOrAverageIndependentSensors() {
+        val engine = SleepHypopneaRiskEngine
+        val pulse = engine.assessHelio(start, end, end + 3600L, emptyList(), emptySet(), 100, 100)
+        val ready = engine.assess(start, end, end + 3600L, beats { 840 }, emptyList())
+        assertEquals(ready, engine.selectSource(listOf(pulse, ready)))
+        assertEquals(pulse, engine.selectSource(listOf(SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.UNAVAILABLE), pulse)))
+    }
+
     @Test fun missingNightIsUnavailableRatherThanReportedLow() {
         val a = SleepHypopneaRiskEngine.assess(start, end, end + 3600L, emptyList(), emptyList())
         assertEquals(SleepHypopneaRiskEngine.Risk.UNAVAILABLE, a.risk)

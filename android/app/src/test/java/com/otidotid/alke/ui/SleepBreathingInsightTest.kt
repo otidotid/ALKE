@@ -20,8 +20,15 @@ class SleepBreathingInsightTest {
         assertNull(SleepBreathingInsight.parseSections(
             "EVIDENCE: APNEA\nHYPOPNEA: Text one.\nAPNEA: Text two."))
         val elevated = low.copy(risk=SleepHypopneaRiskEngine.Risk.MEDIUM)
-        assertEquals("-", SleepBreathingInsight.displayStatus(elevated, 6L*3600L,
+        assertEquals("Sleep Apnea", SleepBreathingInsight.displayStatus(elevated, 6L*3600L,
             SleepBreathingInsight.NormalizedEvidence.COMBINED_DISTURBANCE))
+        assertEquals("Sleep Apnea", SleepBreathingInsight.displayStatus(elevated, 6L*3600L, null))
+        assertEquals("Sleep Apnea", SleepBreathingInsight.displayStatus(elevated, 6L*3600L,
+            SleepBreathingInsight.NormalizedEvidence.INSUFFICIENT))
+        assertEquals("-", SleepBreathingInsight.displayStatus(elevated, 12L*3600L+60L))
+        assertEquals("Sleep Apnea", SleepBreathingInsight.displayStatus(
+            elevated.copy(risk=SleepHypopneaRiskEngine.Risk.HIGH), 6L*3600L))
+
     }
 
     @Test fun independentInterpretationsMustNotContainConsultationAdvice() {

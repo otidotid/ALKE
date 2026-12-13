@@ -27,6 +27,23 @@ class SleepBreathingInsightTest {
         assertEquals(0, SleepBreathingSignalEvidence.summarize(emptyList(), 80.0..100.0).count)
     }
 
+    @Test fun actualRecordedSleepHistoryIsIndependentOfScreeningCache() {
+        val day = LocalDate.of(2026, 12, 13)
+        val nights = (0L..13L).map { offset ->
+            val date = day.minusDays(offset)
+            SleepBreathingHistory.Night(date,
+                com.otidotid.alke.data.DailyMetric(deviceId = "test", day = date.toString(),
+                    totalSleepMin = 420.0, respRateBpm = 14.0, spo2Pct = 97.0),
+                420L, if (offset == 0L) low else null)
+        }
+        val text = SleepBreathingHistory.describe(day, nights)
+        assertTrue(text.contains("7-day recorded sleep history: sleep evidence nights=7; CVHR assessed nights=1"))
+        assertTrue(text.contains("14-day recorded sleep history: sleep evidence nights=14; CVHR assessed nights=1"))
+        assertTrue(text.contains("2026-11-30:"))
+        assertTrue(text.contains("mean sleep respiratory rate=14.0"))
+        assertTrue(text.contains("CVHR screening=not assessed"))
+    }
+
     @Test fun selectedNightHistoryDoesNotCountMissingOrFutureNightsAsLow() {
         val day = LocalDate.of(2026, 12, 13)
         val missing = SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.UNAVAILABLE)
@@ -34,8 +51,8 @@ class SleepBreathingInsightTest {
             day to low, day.minusDays(1) to missing, day.minusDays(8) to low,
             day.plusDays(1) to low, day.minusDays(14) to low
         ))
-        assertTrue(context.contains("7-day cached screening history: observed nights=1"))
-        assertTrue(context.contains("14-day cached screening history: observed nights=2"))
+        assertTrue(context.contains("7-day screening history: observed nights=1"))
+        assertTrue(context.contains("14-day screening history: observed nights=2"))
         assertTrue(context.contains("NOT AHI"))
         assertTrue(context.contains("Hypopnea-specific category: not distinguishable"))
     }

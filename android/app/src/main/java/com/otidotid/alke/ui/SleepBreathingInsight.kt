@@ -57,7 +57,7 @@ internal object SleepBreathingInsight {
         return try {
             val result = cloud.ask(
                 context = context, conversationId = null,
-                question = "Explain the selected completed sleep breathing screening in 2 to 4 concise sentences. Interpret only the supplied evidence and its limits. Do not diagnose, classify individual apnea or hypopnea, estimate AHI, or invent oxygen values. If data are inadequate, say so. Give a practical next step if appropriate; a low signal cannot exclude sleep apnea.",
+                question = "Explain the selected completed sleep breathing screening in 3 to 5 concise, plain-language sentences. Start with what this night's result means for the user, then compare the observed 7/14-day history if it supports a comparison, then give a practical next step if warranted. Prioritize personal interpretation over sensor descriptions; do not recite the method or list sensors. Mention the limitation briefly. Interpret only supplied evidence. Do not diagnose, classify individual apnea or hypopnea, estimate AHI, or invent oxygen values. If data are inadequate, say so; a low signal cannot exclude sleep apnea.",
                 recentMessages = emptyList(), healthContext = data,
                 systemPrompt = "ALKE Sleep Breathing Insight. Explain only this module's explicit evidence. Never set or change scores. CVHR is an exploratory combined disturbance proxy. Distinguish unavailable data from low risk. No other health context or conversation memory.",
                 isolatedContext = true, personalDataConsent = true,

@@ -112,6 +112,7 @@ internal fun SleepBreathingExpandableCard(
     endTs: Long? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val durationSeconds = if (startTs != null && endTs != null && endTs > startTs) endTs - startTs else null
     val permitted = SleepBreathingInsight.allowed(context)
     val sync by remember(vm) { SleepHypopneaData.syncStates(vm) }
         .collectAsStateWithLifecycle(initialValue = SleepHypopneaData.currentSyncState(vm))
@@ -144,7 +145,7 @@ internal fun SleepBreathingExpandableCard(
         catch (_: Exception) { emptyList() } else emptyList()
         if (SleepBreathingInsight.allowed(context)) {
             answer = kotlinx.coroutines.withTimeoutOrNull(45_000L) {
-                SleepBreathingInsight.explain(context, selectedWake, assessment, observed, history)
+                SleepBreathingInsight.explain(context, selectedWake, assessment, observed, history, durationSeconds)
             }
             attempted = true
         }
@@ -164,7 +165,7 @@ internal fun SleepBreathingExpandableCard(
             Text("Sleep Irreg", modifier = Modifier.weight(1f), style = AlkeType.subhead,
                 color = Palette.textPrimary)
             Column(horizontalAlignment = Alignment.End) {
-                Text(SleepBreathingInsight.displayStatus(assessment), style = AlkeType.subhead,
+                Text(SleepBreathingInsight.displayStatus(assessment, durationSeconds), style = AlkeType.subhead,
                     color = riskColor(assessment.risk))
                 if (assessment.isReady) {
                     Text("Screening estimate", style = AlkeType.footnote,

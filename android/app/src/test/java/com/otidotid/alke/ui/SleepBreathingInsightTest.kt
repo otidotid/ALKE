@@ -106,16 +106,12 @@ class SleepBreathingInsightTest {
         assertTrue(text.contains("CVHR screening=not assessed"))
     }
 
-    @Test fun selectedNightHistoryDoesNotCountMissingOrFutureNightsAsLow() {
+    @Test fun selectedNightEvidenceContainsNoHistoricalContext() {
         val day = LocalDate.of(2026, 12, 13)
-        val missing = SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.UNAVAILABLE)
-        val context = SleepBreathingInsight.evidence(day, low, listOf(
-            day to low, day.minusDays(1) to missing, day.minusDays(8) to low,
-            day.plusDays(1) to low, day.minusDays(14) to low
-        ))
-        assertTrue(context.contains("7-day screening history: observed nights=1"))
-        assertTrue(context.contains("14-day screening history: observed nights=2"))
-        assertTrue(context.contains("NOT AHI"))
-        assertTrue(context.contains("Hypopnea-specific category: not distinguishable"))
+        val context = SleepBreathingInsight.evidence(day, low, 12L*3600L)
+        assertTrue(context.contains("Selected local wake date: 2026-12-13"))
+        assertTrue(context.contains("Assessed sleep coverage: 50.0%"))
+        assertFalse(context.contains("7-day screening history"))
+        assertFalse(context.contains("14-day screening history"))
     }
 }

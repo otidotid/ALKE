@@ -8,6 +8,10 @@ import kotlin.math.sqrt
  * DOI 10.1007/s10439-009-9740-z, Table 1. Not an ECG diagnosis.
  * Five-minute quality-gated wearable windows, local rather than record-wide
  * ectopy filtering, and raw/filtered agreement are ALKE adaptations.
+ * Candidate v2: Lian, Wang & Muessig (2011), PMID 21420064,
+ * DOI 10.1016/j.amjcard.2011.01.028. Published RdR 25-ms cells and
+ * 128-point cutoff 65. Overlapping blocks and majority aggregation are ALKE
+ * adaptations, not published clinical thresholds. Legacy Dash remains diagnostic.
  * An ECG-reference benchmark is NOT device-specific PPG validation.
  */
 internal object AfibScreen {
@@ -17,9 +21,11 @@ internal object AfibScreen {
     }
     data class Evidence(val rawBlocks: Int, val rawMatches: Int,
                         val filteredBlocks: Int, val filteredMatches: Int,
-                        val excludedIntervals: Int) {
-        val matches get() = rawBlocks > 0 && filteredBlocks > 0 &&
+                        val excludedIntervals: Int,
+                        val rdrBlocks: Int = 0, val rdrMatches: Int = 0) {
+        val legacyMatches get() = rawBlocks > 0 && filteredBlocks > 0 &&
             rawMatches * 2 >= rawBlocks && filteredMatches * 2 >= filteredBlocks
+        val matches get() = rdrBlocks > 0 && rdrMatches * 2 > rdrBlocks
     }
 
     fun statistics(rr: List<Int>): Statistics? {
@@ -81,11 +87,32 @@ internal object AfibScreen {
         return starts.size to starts.count { statistics(rr.subList(it,it+N))?.matches == true }
     }
 
+    /** 128 genuine (RR_i, RR_i - RR_{i-1}) points require 129 ordered intervals.
+     * Floor division preserves the 25-ms grid on both sides of zero.
+     * No deletion or joining across an omitted beat in this candidate. */
+    internal fun rdrOccupiedCells(rr: List<Int>): Int? {
+        if (rr.size != N+1 || rr.any { it !in 250..2200 }) return null
+        return rr.zipWithNext { previous,current ->
+            Math.floorDiv(current,25) to Math.floorDiv(current-previous,25)
+        }.toSet().size
+    }
+
+    private fun rdrBlocks(rr: List<Int>): Pair<Int,Int> {
+        val size = N+1
+        if (rr.size < size) return 0 to 0
+        val starts = (0..rr.size-size step 64).toMutableList()
+        if (starts.last() != rr.size-size) starts += rr.size-size
+        return starts.size to starts.count {
+            (rdrOccupiedCells(rr.subList(it,it+size)) ?: 0) > 65
+        }
+    }
+
     fun evaluate(rr: List<Int>): Evidence? {
-        if (rr.size < N || rr.any { it !in 250..2200 }) return null
+        if (rr.size < N+1 || rr.any { it !in 250..2200 }) return null
         val filtered = filter(rr)
         val raw = blocks(rr)
         val clean = blocks(filtered)
-        return Evidence(raw.first,raw.second,clean.first,clean.second,rr.size-filtered.size)
+        val rdr = rdrBlocks(rr)
+        return Evidence(raw.first,raw.second,clean.first,clean.second,rr.size-filtered.size,rdr.first,rdr.second)
     }
 }

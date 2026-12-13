@@ -43,7 +43,7 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
     }
     var current by remember(activeId) { mutableStateOf<HeartRhythmEngine.Summary?>(null) }
     var expanded by remember(activeId) { mutableStateOf(false) }
-    var answer by remember(activeId,current,permitted) { mutableStateOf<String?>(null) }
+    var answer by remember(activeId,current,permitted) { mutableStateOf<HeartRhythmData.Explanation?>(null) }
     var attempted by remember(activeId,current,permitted) { mutableStateOf(false) }
     var reading by remember(activeId) { mutableStateOf(true) }
     LaunchedEffect(activeId,clock,sync,expanded) {
@@ -57,7 +57,7 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
     }
     LaunchedEffect(expanded,current,permitted) {
         val snapshot = current ?: return@LaunchedEffect
-        if (!expanded || attempted || !permitted) return@LaunchedEffect
+        if ((!expanded && snapshot.rhythmCoverage < 0.50) || attempted || !permitted) return@LaunchedEffect
         try {
             val history = mutableListOf<HeartRhythmEngine.Summary>()
             kotlinx.coroutines.withTimeoutOrNull(30_000L) {
@@ -76,8 +76,10 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
         catch (_: Exception) { attempted = true }
     }
     val status = current?.status
+    val category = current?.let { HeartRhythmData.finalCategory(it, answer?.normalized) } ?: "-"
     val tint = when {
-        current?.displayStatus == "AFib" -> Color(0xFFE9B968)
+        category == "-" -> Palette.textTertiary
+        category == "AFib" -> Color(0xFFE9B968)
         else -> when (status) {
         HeartRhythmEngine.Status.REGULAR -> Palette.restColor
         HeartRhythmEngine.Status.POSSIBLE_AFIB -> Color(0xFFF08283)
@@ -100,7 +102,7 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
             Icon(Icons.Filled.Favorite, contentDescription = null, tint = Palette.restColor, modifier = Modifier.size(20.dp))
             Text("Heart Rhythm", modifier = Modifier.weight(1f), style = AlkeType.subhead, color = Palette.textPrimary)
             Column(horizontalAlignment = Alignment.End) {
-                Text(current?.displayStatus ?: "-",
+                Text(category,
                     style = AlkeType.subhead, color = tint)
                 current?.let { summary ->
                     Text(summary.displayDetail, style = AlkeType.footnote, color = Palette.textTertiary)
@@ -119,7 +121,7 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
                     else -> "Experimental AF-like pattern: no match in ${summary.dashEligibleMinutes} eligible minutes. This does not exclude AFib."
                 }
             }
-            Text(answer ?: listOfNotNull(fallback, experimental).joinToString(" "),
+            Text(answer?.text ?: listOfNotNull(fallback, experimental).joinToString(" "),
                 style = AlkeType.body, color = Palette.textPrimary)
             if (answer == null && permitted && !attempted) {
                 Text(if (current == null) "Reading signal…" else "Analyzing rhythm history…",

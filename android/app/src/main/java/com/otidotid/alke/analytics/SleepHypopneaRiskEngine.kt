@@ -45,6 +45,39 @@ internal object SleepHypopneaRiskEngine {
     private const val MIN_RR_COVERAGE = 0.60
     private const val MIN_HR_COVERAGE = 0.80
 
+    /**
+     * Exact coverage of the current exploratory detector inputs. These are engineering
+     * eligibility checks, not clinically validated sensitivity or confidence probabilities.
+     * Keep these diagnostics aligned with the same bin filters as assess().
+     */
+    data class InputCoverage(
+        val durationSeconds: Long,
+        val rrBinCount: Int,
+        val hrBinCount: Int,
+        val totalBins: Int,
+        val pulseSupport: Boolean,
+    ) {
+        val rrFraction: Double get() = if (totalBins > 0) rrBinCount.toDouble() / totalBins else 0.0
+        val hrFraction: Double get() = if (totalBins > 0) hrBinCount.toDouble() / totalBins else 0.0
+        val rrEligible: Boolean get() = totalBins > 0 && rrFraction >= MIN_RR_COVERAGE &&
+            rrBinCount * BIN_SECONDS >= MIN_OBSERVED_SECONDS
+        val hrEligible: Boolean get() = totalBins > 0 && hrFraction >= MIN_HR_COVERAGE && pulseSupport &&
+            hrBinCount * BIN_SECONDS >= MIN_OBSERVED_SECONDS
+    }
+
+    fun inputCoverage(
+        startTs: Long, endTs: Long,
+        rr: List<RrInterval>, hr: List<HrBucket>,
+        pulseSupport: Boolean,
+    ): InputCoverage {
+        val duration = endTs - startTs
+        if (duration !in MIN_SLEEP_SECONDS..MAX_SLEEP_SECONDS)
+            return InputCoverage(duration, 0, 0, 0, pulseSupport)
+        val total = ((duration + BIN_SECONDS - 1L) / BIN_SECONDS).toInt()
+        return InputCoverage(duration, rrIntervalsInBins(startTs, endTs, rr).size,
+            heartRateInBins(startTs, endTs, hr).size, total, pulseSupport)
+    }
+
     /** Requires final sleep bounds, adequate wearable samples and no active sleep. */
     fun assess(
         startTs: Long,

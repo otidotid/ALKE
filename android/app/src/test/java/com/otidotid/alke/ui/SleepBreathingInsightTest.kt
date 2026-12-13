@@ -35,7 +35,9 @@ class SleepBreathingInsightTest {
     }
 
     @Test fun unknownEventTypeIsNotMissingSignalOrLowScreeningBurden() {
-        assertEquals("Normal", SleepBreathingInsight.displayStatus(low))
+        assertEquals("Normal", SleepBreathingInsight.displayStatus(low, 12L * 3600L))
+        assertEquals("-", SleepBreathingInsight.displayStatus(low, 12L * 3600L + 60L))
+        assertEquals("-", SleepBreathingInsight.displayStatus(low))
         assertFalse(SleepBreathingInsight.typeUnresolved(low))
         val elevated = SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.MEDIUM)
         val high = SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.HIGH)

@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
  * revision so Today can update immediately without a per-heartbeat observer.
  */
 internal object SleepHypopneaData {
-    private const val PREFS = "alke_completed_night_hypopnea_v2"
+    private const val PREFS = "alke_completed_night_hypopnea_v3"
     private val completedRevision = MutableStateFlow(0)
     val revision: StateFlow<Int> = completedRevision
 
@@ -31,7 +31,7 @@ internal object SleepHypopneaData {
     )
 
     private fun resultKey(activeStrapId: String, wakeTs: Long): String =
-        "completed:" + activeStrapId + ":" + localDayString(wakeTs)
+        "completed:" + localDayString(wakeTs)
 
     fun cached(
         context: Context,
@@ -46,11 +46,15 @@ internal object SleepHypopneaData {
         return if (risk == SleepHypopneaRiskEngine.Risk.LOW ||
                    risk == SleepHypopneaRiskEngine.Risk.MEDIUM ||
                    risk == SleepHypopneaRiskEngine.Risk.HIGH) {
-            SleepHypopneaRiskEngine.Assessment(risk)
+            val fields = saved.split('|')
+            SleepHypopneaRiskEngine.Assessment(risk, fields.getOrNull(3)?.toDoubleOrNull(),
+                fields.getOrNull(4)?.toIntOrNull() ?: 0, fields.getOrNull(5) == "true",
+                fields.getOrNull(6)?.takeIf { it.isNotBlank() }, fields.getOrNull(7)?.toIntOrNull() ?: 0,
+                fields.getOrNull(8)?.toIntOrNull() ?: 0)
         } else null
     }
 
-    private fun pinCompleted(
+    @Synchronized private fun pinCompleted(
         context: Context,
         activeStrapId: String,
         wakeTs: Long,
@@ -63,7 +67,10 @@ internal object SleepHypopneaData {
         // Never revise a completed wake-day during an unrelated sync. Only the
         // following morning (a different key) can produce a new classification.
         if (prefs.contains(key)) return
-        if (prefs.edit().putString(key, "${assessment.risk.name}|$startTs|$wakeTs").commit()) {
+        val saved = listOf(assessment.risk.name, startTs, wakeTs, assessment.cvhrPatternsPerHour ?: "",
+            assessment.validMinutes, assessment.usedRr, assessment.source.orEmpty(),
+            assessment.spo2Samples, assessment.respiratorySamples).joinToString("|")
+        if (prefs.edit().putString(key, saved).commit()) {
             completedRevision.value = completedRevision.value + 1
         }
     }
@@ -85,6 +92,7 @@ internal object SleepHypopneaData {
         activeStrapId: String,
         habitualMidsleepSec: Long? = null,
         nowTs: Long = System.currentTimeMillis() / 1000L,
+        syncInProgress: Boolean = false,
     ): LatestNight = withContext(Dispatchers.IO) {
         val from = nowTs - 7L * 86_400L
         val imported = repo.sleepSessionsUnion(activeStrapId, from, nowTs)
@@ -97,10 +105,12 @@ internal object SleepHypopneaData {
             .groupBy { localDayString(it.endTs) }
             .toSortedMap(reverseOrder())
             .entries.firstOrNull()
-        if (latestDay == null) {
+        val currentWakeDay = localDayString(nowTs)
+        if (latestDay == null || latestDay.key != currentWakeDay) {
             return@withContext LatestNight(
-                null, null, null,
-                SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.UNAVAILABLE),
+                currentWakeDay, null, null,
+                cached(context, activeStrapId, nowTs)
+                    ?: SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.UNAVAILABLE),
             )
         }
         // Critically: DO NOT skip an invalid new morning and silently fall
@@ -115,7 +125,7 @@ internal object SleepHypopneaData {
         } else {
             forWindow(
                 context, repo, activeStrapId,
-                mainNight.first, mainNight.second, nowTs,
+                mainNight.first, mainNight.second, nowTs, syncInProgress,
             )
         }
         LatestNight(
@@ -133,6 +143,7 @@ internal object SleepHypopneaData {
         startTs: Long,
         endTs: Long,
         nowTs: Long = System.currentTimeMillis() / 1000L,
+        syncInProgress: Boolean = false,
     ): SleepHypopneaRiskEngine.Assessment = withContext(Dispatchers.IO) {
         if (endTs > nowTs - 600L) {
             return@withContext SleepHypopneaRiskEngine.Assessment(
@@ -147,14 +158,46 @@ internal object SleepHypopneaData {
         // Pinned classifications take priority over ongoing daytime BLE offload.
         cached(context, activeStrapId, endTs)?.let { return@withContext it }
 
-        // Keep the scoring-safe provenance and artifact exclusions unchanged.
-        val rr = repo.rrIntervalsUnion(activeStrapId, startTs, endTs, limit = 120_000)
-        val hr = repo.hrBucketsUnion(activeStrapId, startTs, endTs, bucketSeconds = 5L)
-        val gravity = repo.gravitySamplesUnion(activeStrapId, startTs, endTs, limit = 65_000)
-        val resp = repo.respSamples(activeStrapId, startTs, endTs, limit = 65_000)
-        val result = withContext(Dispatchers.Default) {
-            SleepHypopneaRiskEngine.assess(startTs, endTs, nowTs, rr, hr, resp, gravity)
+        if (syncInProgress) return@withContext SleepHypopneaRiskEngine.Assessment(
+            SleepHypopneaRiskEngine.Risk.WAITING,
+        )
+
+        val candidates = mutableListOf<SleepHypopneaRiskEngine.Assessment>()
+        val helioId = com.otidotid.alke.helio.HelioLab.ID
+        for (id in repo.hypopneaSourceIds(activeStrapId)) {
+            val rr = repo.hypopneaRrForSource(activeStrapId, id, startTs, endTs)
+            val hr = repo.hrBucketsForDevice(id, startTs, endTs, bucketSeconds = 5L)
+            val result = if (id == helioId) {
+                // Zepp vendor summaries are stored as typed events. Never reinterpret them as
+                // an airflow waveform, continuous SpO2 or beat intervals.
+                fun value(event: com.otidotid.alke.data.EventRow): Double? =
+                    runCatching { org.json.JSONObject(event.payloadJSON).optDouble("value") }
+                        .getOrNull()?.takeIf { it.isFinite() }
+                val wear = repo.stepEvidenceEvents(id, "helio_minute_wear", startTs, endTs - 1L, 2000)
+                    .filter { value(it) == 1.0 }.mapTo(HashSet()) { it.ts / 60L }
+                val spo2 = repo.stepEvidenceEvents(id, "helio_sleep_spo2", startTs, endTs - 1L, 65000)
+                    .count { value(it)?.let { v -> v in 80.0..100.0 } == true }
+                val resp = repo.stepEvidenceEvents(id, "helio_resp", startTs, endTs - 1L, 65000)
+                    .count { value(it)?.let { v -> v in 4.0..40.0 } == true }
+                withContext(Dispatchers.Default) {
+                    val genuineRr = SleepHypopneaRiskEngine.assess(startTs, endTs, nowTs, rr, emptyList())
+                    if (genuineRr.isReady) genuineRr.copy(source = "Helio · beat intervals",
+                        spo2Samples = spo2, respiratorySamples = resp)
+                    else SleepHypopneaRiskEngine.assessHelio(startTs, endTs, nowTs, hr, wear, spo2, resp)
+                }
+            } else {
+                val gravity = repo.gravitySamplesForDevice(id, startTs, endTs, limit = 65_000)
+                val resp = repo.respSamples(id, startTs, endTs, limit = 65_000)
+                withContext(Dispatchers.Default) {
+                    SleepHypopneaRiskEngine.assess(startTs, endTs, nowTs, rr, hr, resp, gravity)
+                        .let { it.copy(source = if (it.usedRr) "Wearable · beat intervals" else "Wearable · pulse HR") }
+                }
+            }
+            candidates += result
+            // Earlier adequately observed beat intervals retain existing priority.
+            if (result.isReady && result.usedRr) break
         }
+        val result = SleepHypopneaRiskEngine.selectSource(candidates)
         pinCompleted(context, activeStrapId, endTs, result, startTs)
         cached(context, activeStrapId, endTs) ?: result
     }

@@ -36,28 +36,24 @@ internal object SleepBreathingInsight {
             "CVHR patterns per observed hour: ${a.cvhrPatternsPerHour?.takeIf { it.isFinite() } ?: "unavailable"}; NOT AHI.",
             "Observed pulse minutes: ${a.validMinutes}; source: ${a.source ?: "unknown"}; actual R-R used: ${a.usedRr}.",
             "Supporting recorded oxygen samples: ${a.spo2Samples}; breathing-rate samples: ${a.respiratorySamples}. Counts only, no values or waveform. Zero means no supporting observations, not zero events.",
-            "7-day cached screening history: " + summary(bounded.filter { !it.first.isBefore(day.minusDays(6)) }),
-            "14-day cached screening history: " + summary(bounded),
+            "7-day screening history: " + summary(bounded.filter { !it.first.isBefore(day.minusDays(6)) }),
+            "14-day screening history: " + summary(bounded),
             "Missing nights are not normal nights. Categories are unvalidated wearable proxies, not clinical apnea or hypopnea diagnoses."
         ).joinToString("\n")
     }
 
-    suspend fun explain(context: Context, wakeTs: Long, a: SleepHypopneaRiskEngine.Assessment, signalEvidence: String = ""): String? {
+    suspend fun explain(context: Context, wakeTs: Long, a: SleepHypopneaRiskEngine.Assessment, signalEvidence: String = "", recordedHistory: List<SleepBreathingHistory.Night> = emptyList()): String? {
         if (!allowed(context) || wakeTs <= 0L) return null
         val day = java.time.Instant.ofEpochSecond(wakeTs).atZone(ZoneId.systemDefault()).toLocalDate()
-        val history = (0L..13L).mapNotNull { offset ->
-            val d = day.minusDays(offset)
-            val ts = d.atTime(12, 0).atZone(ZoneId.systemDefault()).toEpochSecond()
-            val saved = if (offset == 0L) a else SleepHypopneaData.cached(context, "", ts)
-            saved?.let { d to it }
-        }
-        val data = evidence(day, a, history) + "\nAdditional source-specific observations:\n" + signalEvidence
+        val history = recordedHistory.mapNotNull { row -> row.screening?.let { row.day to it } }
+        val data = evidence(day, a, history) + "\n" + SleepBreathingHistory.describe(day, recordedHistory) +
+            "\nAdditional source-specific observations:\n" + signalEvidence
         val cloud = CloudCoachClient()
         if (!cloud.configured || !allowed(context)) return null
         return try {
             val result = cloud.ask(
                 context = context, conversationId = null,
-                question = "Explain the selected completed sleep breathing screening in 3 to 5 concise, plain-language sentences. Start with what this night's result means for the user, then compare the observed 7/14-day history if it supports a comparison, then give a practical next step if warranted. Prioritize personal interpretation over sensor descriptions; do not recite the method or list sensors. Mention the limitation briefly. Interpret only supplied evidence. Do not diagnose, classify individual apnea or hypopnea, estimate AHI, or invent oxygen values. Interpret sampled oxygen and breathing-rate summaries only as observations, not continuous coverage or respiratory events. If data are inadequate, say so; a low signal cannot exclude sleep apnea.",
+                question = "Explain the selected completed sleep breathing screening in 3 to 5 concise, plain-language sentences. Start with what this night's result means for the user, then compare the actual dated 7/14-day sleep history and assessed-night history separately if evidence supports it; never say only one day of sleep data exists merely because only one night has a CVHR assessment, then give a practical next step if warranted. Prioritize personal interpretation over sensor descriptions; do not recite the method or list sensors. Mention the limitation briefly. Interpret only supplied evidence. Do not diagnose, classify individual apnea or hypopnea, estimate AHI, or invent oxygen values. Interpret sampled oxygen and breathing-rate summaries only as observations, not continuous coverage or respiratory events. If data are inadequate, say so; a low signal cannot exclude sleep apnea.",
                 recentMessages = emptyList(), healthContext = data,
                 systemPrompt = "ALKE Sleep Breathing Insight. Explain only this module's explicit evidence. Never set or change scores. CVHR is an exploratory combined disturbance proxy. Distinguish unavailable data from low risk. No other health context or conversation memory.",
                 isolatedContext = true, personalDataConsent = true,

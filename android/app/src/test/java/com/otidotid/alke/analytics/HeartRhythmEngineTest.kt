@@ -62,6 +62,14 @@ class HeartRhythmEngineTest {
         assertNull(data.parseExplanation("EVIDENCE: DIAGNOSIS\nInvalid"))
     }
 
+    @Test fun localDayWindowStartsAtMidnightWithoutReadingPreviousDay() {
+        val zone = java.time.ZoneId.of("Asia/Jakarta")
+        val end = java.time.ZonedDateTime.of(2026,12,13,4,30,0,0,zone).toEpochSecond()
+        val dayStart = com.otidotid.alke.ui.HeartRhythmData.dayStart(end,zone)
+        assertEquals(270L*60L,end-dayStart)
+        assertEquals(dayStart,com.otidotid.alke.ui.HeartRhythmData.dayStart(dayStart,zone))
+    }
+
     @Test fun rhythmHeadlineRequiresHalfOfRequestedObservation() {
         val windows = (0..5).map { window(it,HeartRhythmEngine.Pattern.LOW) }
         val half = HeartRhythmEngine.Summary(start,start+3600,windows)

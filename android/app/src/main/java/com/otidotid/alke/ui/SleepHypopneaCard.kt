@@ -117,27 +117,35 @@ internal fun SleepBreathingExpandableCard(
         .collectAsStateWithLifecycle(initialValue = SleepHypopneaData.currentSyncState(vm))
     val activeId = vm.activeStrapId
     var expanded by remember(activeId, wakeDay) { mutableStateOf(false) }
-    var answer by remember(activeId, wakeDay, assessment, startTs, endTs, sync, permitted) {
+    var answer by remember(activeId, wakeDay, assessment, startTs, endTs, permitted) {
         mutableStateOf<SleepBreathingInsight.Sections?>(null)
     }
-    var attempted by remember(activeId, wakeDay, assessment, startTs, endTs, sync, permitted) {
+    var attempted by remember(activeId, wakeDay, assessment, startTs, endTs, permitted) {
         mutableStateOf(false)
     }
-    LaunchedEffect(expanded, activeId, wakeDay, assessment, startTs, endTs, sync, permitted) {
-        if (!expanded || !permitted || sync.busy || attempted || wakeDay == null) return@LaunchedEffect
+    // Once a completed-night result is pinned, unrelated daytime sync cannot restart its AI interpretation.
+    val waitingForNight = sync.busy && !assessment.isReady
+    LaunchedEffect(expanded, activeId, wakeDay, assessment, startTs, endTs, waitingForNight, permitted) {
+        if (!expanded || !permitted || waitingForNight || attempted || wakeDay == null) return@LaunchedEffect
         val day = runCatching { java.time.LocalDate.parse(wakeDay) }.getOrNull() ?: return@LaunchedEffect
         val selectedWake = endTs ?: day.atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toEpochSecond()
         val observed = try {
-            SleepBreathingSignalEvidence.read(vm.repo, activeId, startTs, endTs)
+            kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+                SleepBreathingSignalEvidence.read(vm.repo, activeId, startTs, endTs)
+            } ?: "Additional raw observations timed out; their values are unknown."
         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
         catch (_: Exception) { "Additional observations unavailable." }
         val history = if (SleepBreathingInsight.allowed(context)) try {
-            SleepBreathingHistory.read(context, vm.repo, activeId, day, assessment,
-                idle = { !SleepHypopneaData.currentSyncState(vm).busy })
+            kotlinx.coroutines.withTimeoutOrNull(30_000L) {
+                SleepBreathingHistory.read(context, vm.repo, activeId, day, assessment,
+                    idle = { !SleepHypopneaData.currentSyncState(vm).busy })
+            } ?: emptyList()
         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
         catch (_: Exception) { emptyList() } else emptyList()
-        if (!SleepHypopneaData.currentSyncState(vm).busy && SleepBreathingInsight.allowed(context)) {
-            answer = SleepBreathingInsight.explain(context, selectedWake, assessment, observed, history)
+        if (SleepBreathingInsight.allowed(context)) {
+            answer = kotlinx.coroutines.withTimeoutOrNull(45_000L) {
+                SleepBreathingInsight.explain(context, selectedWake, assessment, observed, history)
+            }
             attempted = true
         }
     }
@@ -180,7 +188,7 @@ internal fun SleepBreathingExpandableCard(
                 style = AlkeType.overline, color = Palette.restColor)
             Text(answer?.apnea ?: apneaFallback, style = AlkeType.body, color = Palette.textPrimary)
             if (answer == null && permitted && wakeDay != null && !attempted) {
-                Text(if (sync.busy) "Syncing sleep data…" else "Analyzing sleep history…",
+                Text(if (waitingForNight) "Waiting for completed sleep data…" else "Analyzing sleep history…",
                     style = AlkeType.footnote, color = Palette.textSecondary)
             } else if (answer == null && attempted) {
                 Text("AI unavailable · local interpretation shown", style = AlkeType.footnote, color = Palette.textSecondary)

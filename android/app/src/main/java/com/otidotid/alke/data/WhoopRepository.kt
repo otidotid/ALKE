@@ -2094,6 +2094,9 @@ class WhoopRepository(
      * assessed independently; never splice pulse, motion, or R-R from different devices. */
     internal suspend fun hypopneaSourceIds(activeDeviceId: String): List<String> = wearableReadIds(activeDeviceId)
 
+    internal suspend fun sleepBreathingWaveformSeconds(sourceId: String, from: Long, to: Long): Int =
+        dao.sleepBreathingWaveformSeconds(sourceId, from, to)
+
     internal suspend fun hypopneaRrForSource(activeDeviceId: String, sourceId: String,
                                              from: Long, to: Long): List<RrInterval> =
         rrIntervalsForDevice(sourceId, from, to, 120_000,

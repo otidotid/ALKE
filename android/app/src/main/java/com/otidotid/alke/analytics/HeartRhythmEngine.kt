@@ -22,7 +22,12 @@ internal object HeartRhythmEngine {
     enum class Pattern { LOW, HIGH, AF_LIKE, AMBIGUOUS }
     data class Features(val nrmssd: Double, val turningRatio: Double, val entropy: Double)
     data class Window(val start: Long, val source: String, val pattern: Pattern, val features: Features, val afEvidence: AfibScreen.Evidence? = null)
-    data class Summary(val from: Long, val to: Long, val windows: List<Window>, val inputReport: List<String> = emptyList()) {
+    /** Descriptive measured HR is NOT a rhythm classifier. Keep observed pulse coverage
+     * separate from eligible ordered-beat coverage, including for Helio. */
+    data class PulseObservation(val source: String, val observedMinutes: Int, val minBpm: Double, val maxBpm: Double)
+    data class Summary(val from: Long, val to: Long, val windows: List<Window>, val inputReport: List<String> = emptyList(),
+                       val pulseObservations: List<PulseObservation> = emptyList(), val measuredIntervals: Int = 0) {
+        val hasRecordedInput get() = measuredIntervals > 0 || pulseObservations.any { it.observedMinutes > 0 }
         val analyzedMinutes get() = windows.size * 5
         val irregularCount get() = windows.count { it.pattern == Pattern.HIGH || it.pattern == Pattern.AF_LIKE }
         val ambiguousCount get() = windows.count { it.pattern == Pattern.AMBIGUOUS }
@@ -47,6 +52,7 @@ internal object HeartRhythmEngine {
             longestIrregularMinutes >= 10 -> Status.IRREGULAR
             irregularCount > 0 || ambiguousCount > 0 -> Status.CANNOT_DETERMINE
             analyzedMinutes >= 30 -> Status.REGULAR
+            hasRecordedInput || analyzedMinutes > 0 -> Status.CANNOT_DETERMINE
             else -> Status.INSUFFICIENT
         }
     }

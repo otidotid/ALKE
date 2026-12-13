@@ -33,8 +33,29 @@ internal object SleepBreathingSignalEvidence {
                 endTs > System.currentTimeMillis()/1000L - 600L) return@withContext "Selected completed sleep window unavailable."
             val lines = mutableListOf<String>()
             for (id in repo.hypopneaSourceIds(activeId)) {
+                // Match the actual detector's eligibility rules for each source. Do not combine
+                // sparse samples across devices to manufacture adequate coverage.
+                val rr = repo.hypopneaRrForSource(activeId, id, startTs, endTs)
+                val hr = repo.hrBucketsForDevice(id, startTs, endTs, bucketSeconds = 5L)
+                val isHelio = id == HelioLab.ID
+                val wear = if (isHelio) repo.stepEvidenceEvents(id, "helio_minute_wear", startTs, endTs-1L, 2000)
+                    .filter { event -> runCatching { JSONObject(event.payloadJSON).optDouble("value") }.getOrNull() == 1.0 }
+                    .mapTo(HashSet()) { it.ts / 60L } else emptySet<Long>()
+                val support = if (isHelio) wear.isNotEmpty() else
+                    repo.respSamples(id, startTs, endTs, limit = 65000).any { it.ts in startTs until endTs } ||
+                    repo.gravitySamplesForDevice(id, startTs, endTs, limit = 65000).any { it.ts in startTs until endTs }
+                val effectiveHr = if (isHelio) hr.filter { it.bucket / 60L in wear } else hr
+                val quality = com.otidotid.alke.analytics.SleepHypopneaRiskEngine.inputCoverage(
+                    startTs, endTs, rr, effectiveHr, support)
+                val rrPct = String.format(Locale.US, "%.1f", quality.rrFraction * 100.0)
+                val hrPct = String.format(Locale.US, "%.1f", quality.hrFraction * 100.0)
+                val source = if (isHelio) "Helio" else "Wearable source"
+                lines += "$source detector coverage: usable beat-interval bins $rrPct%; usable pulse bins $hrPct%; " +
+                    "beat-interval eligible=${quality.rrEligible}; pulse eligible=${quality.hrEligible}; supporting wear/motion/respiration present=$support. " +
+                    "These are engineering eligibility checks only, not diagnostic confidence."
+                if (isHelio) lines += "Helio confirmed-wear minutes: ${wear.size}; pulse eligibility uses only confirmed worn minutes."
                 val seconds = repo.sleepBreathingWaveformSeconds(id, startTs, endTs)
-                if (seconds > 0) lines += "A wearable source contains $seconds raw PPG-record seconds out of ${endTs-startTs} seconds. This is availability only, not quality or a valid classifier input."
+                lines += "$source raw PPG-record seconds: $seconds out of ${endTs-startTs}. Presence alone is not waveform quality or classifier eligibility. Zero means no waveform records available, not zero breathing events."
                 if (id == HelioLab.ID) {
                     fun value(payload: String) = runCatching { JSONObject(payload).optDouble("value") }
                         .getOrNull() ?: Double.NaN

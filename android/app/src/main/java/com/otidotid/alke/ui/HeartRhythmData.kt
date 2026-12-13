@@ -17,16 +17,12 @@ import java.time.ZoneId
 /** Single-source pulse screening. No synthetic intervals from HR/HRV summaries. */
 internal object HeartRhythmData {
     private const val CHUNK = 14400L
-    fun anchor(now: Long = System.currentTimeMillis()/1000L): Long =
-        (now / HeartRhythmEngine.WINDOW) * HeartRhythmEngine.WINDOW
+    internal fun validSleepWindow(start: Long, end: Long): Boolean =
+        start > 0 && end - start in 3L*3600L..16L*3600L
 
-    internal fun dayStart(end: Long, zone: ZoneId = ZoneId.systemDefault()): Long =
-        Instant.ofEpochSecond(end).atZone(zone).toLocalDate().atStartOfDay(zone).toEpochSecond()
-
-    suspend fun read(repo: WhoopRepository, activeId: String, end: Long): HeartRhythmEngine.Summary =
+    suspend fun read(repo: WhoopRepository, activeId: String, start: Long, end: Long): HeartRhythmEngine.Summary =
         withContext(Dispatchers.IO) {
-            val start = dayStart(end)
-            if (end <= start) return@withContext HeartRhythmEngine.Summary(start,end,emptyList())
+            if (!validSleepWindow(start,end)) return@withContext HeartRhythmEngine.Summary(start,end,emptyList())
             val all = mutableListOf<HeartRhythmEngine.Window>()
             val reports = mutableListOf<String>()
             val pulseObservations = mutableListOf<HeartRhythmEngine.PulseObservation>()
@@ -108,8 +104,8 @@ internal object HeartRhythmData {
             .takeLast(12).joinToString(", ") {
                 "${Instant.ofEpochSecond(it.start).atZone(zone).toLocalDateTime()}: ${it.pattern.name} (${it.source})"
             }
-        return "Current local day from midnight through $label; status=${summary.status.label}; " +
-            "Local screening candidate=${summary.displayStatus}; detail=${summary.displayDetail}; measured eligible rhythm coverage=${summary.rhythmCoverage * 100.0}%; user-selected minimum coverage=50% of elapsed local day; not a probability or accuracy. " +
+        return "Completed main sleep session from ${Instant.ofEpochSecond(summary.from).atZone(zone).toLocalDateTime()} through $label; status=${summary.status.label}; " +
+            "Local screening candidate=${summary.displayStatus}; detail=${summary.displayDetail}; measured eligible rhythm coverage=${summary.rhythmCoverage * 100.0}%; user-selected minimum coverage=50% of completed sleep session; not a probability or accuracy. " +
             "measured pulse trend=${summary.pulseTrend?.description(((summary.to-summary.from)/60L).toInt()) ?: "no valid HR minute bins"}; " +
             "usable stationary signal minutes=${summary.analyzedMinutes}/${(summary.to-summary.from)/60L}; " +
             "high irregularity windows=${summary.irregularCount}; ambiguous windows=${summary.ambiguousCount}; " +
@@ -159,7 +155,7 @@ internal object HeartRhythmData {
         return try {
             val response = client.ask(context=context,conversationId=null,recentMessages=emptyList(),
                 healthContext=text,
-                question="Normalize the supplied measured evidence. Return a first line EVIDENCE: REGULAR, IRREGULAR, AF_LIKE or INSUFFICIENT (choose exactly one token), followed by 2 to 4 concise explanatory sentences. REGULAR requires a supported local normal screening candidate and at least 50% usable beat coverage. IRREGULAR requires recurrent measured nonspecific irregularity and at least 50% coverage. AF_LIKE requires recurrent measured Dash-pattern matches and at least 50% coverage. Otherwise INSUFFICIENT. Never infer rhythm from mean HR or HRV alone. ALKE maps the normalized evidence to a fixed category; do not invent labels, diagnosis, data, probabilities or coverage. Explain actual observed patterns from the current local day only; never retrieve or compare earlier days; if coverage or evidence is insufficient, explain which signal is missing rather than assuming the device was removed. Describe AF-like matches as exploratory only, and a nonmatch cannot exclude AF. No treatment advice. The UI has its own footer.",
+                question="Normalize the supplied measured evidence. Return a first line EVIDENCE: REGULAR, IRREGULAR, AF_LIKE or INSUFFICIENT (choose exactly one token), followed by 2 to 4 concise explanatory sentences. REGULAR requires a supported local normal screening candidate and at least 50% usable beat coverage. IRREGULAR requires recurrent measured nonspecific irregularity and at least 50% coverage. AF_LIKE requires recurrent measured Dash-pattern matches and at least 50% coverage. Otherwise INSUFFICIENT. Never infer rhythm from mean HR or HRV alone. ALKE maps the normalized evidence to a fixed category; do not invent labels, diagnosis, data, probabilities or coverage. Explain actual observed patterns from this completed sleep session only; never retrieve or compare earlier sessions; if coverage or evidence is insufficient, explain which signal is missing rather than assuming the device was removed. Describe AF-like matches as exploratory only, and a nonmatch cannot exclude AF. No treatment advice. The UI has its own footer.",
                 systemPrompt="ALKE Heart Rhythm exploratory PPG-derived pulse screening. Interpret only supplied evidence. The user approved Dash for exploratory pattern display using a revised 60% retrospective specificity acceptance floor for five-minute windows and the MITDB ectopy challenge only. This is a product research acceptance decision, not a clinical threshold, independent validation, or a change to the detection algorithm. The selected Dash adaptation failed the original internal 95% specificity gate; sensitivity, coverage, abstentions and paired results must not be assumed to pass. AFIB_SCREEN_VALIDATED remains false. The evidence comes from retrospective ECG reference datasets, not the user's ALKE backup. Retrospective ECG benchmark run 49087433852: eligible five-minute specificity AFDB 1398/1530 (91.4%), MITDB 168/222 (75.7%), LTAFDB 8674/9563 (90.7%); with annotated ectopy MITDB 104/158 (65.8%). These are dataset-level metrics, not this user's risk, predictive value, wearable accuracy or a personalized probability. The ECG benchmark does not validate wearable PPG. Use experimental evidence only as a description of interval patterns. Do not change generic status, assert AFib, infer burden, or say AF is excluded. Explain limitations naturally and briefly; do not recite benchmark numbers unless requested. Return only the allowed normalized evidence token and explanation; ALKE owns the final status. Never set or change the status yourself. No other health context. No medical diagnosis.",
                 isolatedContext=true,personalDataConsent=true).answer
             if (allowed(context)) parseExplanation(response) else null

@@ -16,30 +16,34 @@ import kotlin.math.ln
 internal object HeartRhythmEngine {
     const val WINDOW = 300L
     enum class Status(val label: String) {
-        REGULAR("REGULAR SIGNAL"), IRREGULAR("IRREGULAR"),
+        REGULAR("REGULAR SIGNAL"), IRREGULAR("IRREGULAR"), POSSIBLE_AFIB("POSSIBLE AFIB"),
         CANNOT_DETERMINE("CANNOT DETERMINE"), INSUFFICIENT("INSUFFICIENT SIGNAL")
     }
-    enum class Pattern { LOW, HIGH, AMBIGUOUS }
+    enum class Pattern { LOW, HIGH, AF_LIKE, AMBIGUOUS }
     data class Features(val nrmssd: Double, val turningRatio: Double, val entropy: Double)
-    data class Window(val start: Long, val source: String, val pattern: Pattern, val features: Features)
+    data class Window(val start: Long, val source: String, val pattern: Pattern, val features: Features, val afEvidence: AfibScreen.Evidence? = null)
     data class Summary(val from: Long, val to: Long, val windows: List<Window>) {
         val analyzedMinutes get() = windows.size * 5
-        val irregularCount get() = windows.count { it.pattern == Pattern.HIGH }
+        val irregularCount get() = windows.count { it.pattern == Pattern.HIGH || it.pattern == Pattern.AF_LIKE }
         val ambiguousCount get() = windows.count { it.pattern == Pattern.AMBIGUOUS }
-        val longestIrregularMinutes: Int get() {
+        val afLikeCount get() = windows.count { it.pattern == Pattern.AF_LIKE }
+        val longestIrregularMinutes get() = longest { it == Pattern.HIGH || it == Pattern.AF_LIKE }
+        val longestAfLikeMinutes get() = longest { it == Pattern.AF_LIKE }
+        private fun longest(qualifies: (Pattern) -> Boolean): Int {
             var run = 0
             var best = 0
             var previous: Window? = null
             for (w in windows.sortedBy { it.start }) {
-                run = if (w.pattern != Pattern.HIGH) 0
-                else if (previous?.pattern == Pattern.HIGH && previous?.source == w.source &&
-                    w.start - previous!!.start == WINDOW) run + 1 else 1
+                run = if (!qualifies(w.pattern)) 0
+                else if (previous != null && qualifies(previous.pattern) && previous.source == w.source &&
+                    w.start - previous.start == WINDOW) run + 1 else 1
                 best = maxOf(best, run)
                 previous = w
             }
             return best * 5
         }
         val status get() = when {
+            longestAfLikeMinutes >= 10 -> Status.POSSIBLE_AFIB
             longestIrregularMinutes >= 10 -> Status.IRREGULAR
             irregularCount > 0 || ambiguousCount > 0 -> Status.CANNOT_DETERMINE
             analyzedMinutes >= 30 -> Status.REGULAR
@@ -93,20 +97,22 @@ internal object HeartRhythmEngine {
         if (changes.size < 220 || changes.count { it > 0.05 }.toDouble()/changes.size > 0.05 ||
             m.count { (it.dynAccel ?: 0.0) > 0.10 }.toDouble()/m.size > 0.05) return null
         val f = features(ordered.map { it.rrMs }) ?: return null
-        // Exploratory broad bands; avoid a specific AF label without device-matched validation.
+        val afEvidence = AfibScreen.evaluate(ordered.map { it.rrMs })
+        // Experimental AF-like evidence is stronger than generic variability. It is not a diagnosis.
         val pattern = when {
+            afEvidence?.matches == true -> Pattern.AF_LIKE
             f.nrmssd >= 0.12 && f.entropy >= 0.55 && f.turningRatio in 0.45..0.85 -> Pattern.HIGH
             f.nrmssd < 0.08 && f.entropy < 0.45 -> Pattern.LOW
             else -> Pattern.AMBIGUOUS
         }
-        return Window(start, source, pattern, f)
+        return Window(start, source, pattern, f, afEvidence)
     }
 
     /** One time window, one physical source. Prefer conservative uncertainty when sources disagree. */
     fun resolve(candidates: List<Window>): List<Window> =
         candidates.groupBy { it.start }.toSortedMap().values.map { group ->
             val first = group.first()
-            if (group.any { it.pattern != first.pattern }) first.copy(pattern = Pattern.AMBIGUOUS)
+            if (group.any { it.pattern != first.pattern }) first.copy(pattern = Pattern.AMBIGUOUS, afEvidence = null)
             else first
         }
 }

@@ -30,6 +30,9 @@ internal object SleepHypopneaRiskEngine {
         val cvhrPatternsPerHour: Double? = null,
         val validMinutes: Int = 0,
         val usedRr: Boolean = false,
+        val source: String? = null,
+        val spo2Samples: Int = 0,
+        val respiratorySamples: Int = 0,
     ) {
         val isReady: Boolean get() = risk == Risk.LOW || risk == Risk.MEDIUM || risk == Risk.HIGH
     }
@@ -51,6 +54,7 @@ internal object SleepHypopneaRiskEngine {
         hr: List<HrBucket>,
         respiration: List<RespSample> = emptyList(),
         motion: List<GravitySample> = emptyList(),
+        confirmedWearSupport: Boolean = false,
     ): Assessment {
         if (endTs > nowTs - SETTLE_AFTER_WAKE_SECONDS) return Assessment(Risk.WAITING)
         val duration = endTs - startTs
@@ -65,7 +69,7 @@ internal object SleepHypopneaRiskEngine {
         // wear/respiration signal. It cannot be described as Hayano ECG-ACAT.
         val rawRespPresent = respiration.any { it.ts in startTs until endTs }
         val motionPresent = motion.any { it.ts in startTs until endTs }
-        if (!useRr && !(hrFraction >= MIN_HR_COVERAGE && (rawRespPresent || motionPresent))) {
+        if (!useRr && !(hrFraction >= MIN_HR_COVERAGE && (rawRespPresent || motionPresent || confirmedWearSupport))) {
             return Assessment(Risk.UNAVAILABLE)
         }
         val selected = if (useRr) rrBins else hrBins
@@ -90,6 +94,31 @@ internal object SleepHypopneaRiskEngine {
         }
         return Assessment(risk, cvhrPerHour, (observed / 60L).toInt(), useRr)
     }
+
+    /** Helio's vendor respiration/SpO2 are sparse summaries, not airflow or continuous oximetry.
+     * Only dense measured HR inside confirmed worn minutes can enter the existing exploratory
+     * pulse-CVHR detector. Do not synthesize R-R, interpolate missing bins, or infer a low risk
+     * from normal-looking SpO2/respiratory summaries. Counts are descriptive provenance only. */
+    fun assessHelio(
+        startTs: Long, endTs: Long, nowTs: Long,
+        hr: List<HrBucket>, wornMinutes: Set<Long>,
+        spo2Samples: Int, respiratorySamples: Int,
+    ): Assessment {
+        val validHr = hr.filter { it.bucket / 60L in wornMinutes }
+        val result = assess(startTs, endTs, nowTs, emptyList(), validHr,
+            confirmedWearSupport = wornMinutes.isNotEmpty())
+        return result.copy(source = "Helio · pulse HR",
+            spo2Samples = spo2Samples, respiratorySamples = respiratorySamples)
+    }
+
+    /** Never average risk categories across physical sensors. Prefer adequate real beat intervals,
+     * then the established candidate order; retain descriptive evidence when no result qualifies. */
+    fun selectSource(candidates: List<Assessment>): Assessment =
+        candidates.firstOrNull { it.isReady && it.usedRr }
+            ?: candidates.firstOrNull { it.isReady }
+            ?: candidates.firstOrNull { it.spo2Samples > 0 || it.respiratorySamples > 0 }
+            ?: candidates.firstOrNull()
+            ?: Assessment(Risk.UNAVAILABLE)
 
     private fun rrIntervalsInBins(
         from: Long, to: Long, rr: List<RrInterval>,

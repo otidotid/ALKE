@@ -438,29 +438,23 @@ fun TodayScreen(
         .collectAsStateWithLifecycle(initialValue = SleepHypopneaData.currentSyncState(viewModel))
     // v617: completed-night CVHR screening. Only changed days / sync transitions
     // trigger a database scan; per-second live HR is not a dependency.
-    var todayHypopnea by remember { mutableStateOf(
-        com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Assessment(
-            com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.WAITING,
-        ),
-    ) }
+    var todayBreathingNight by remember(viewModel.activeStrapId) { mutableStateOf<SleepHypopneaData.LatestNight?>(null) }
+    val todayHypopnea = todayBreathingNight?.assessment ?: com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Assessment(
+        com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.WAITING)
     LaunchedEffect(
         days, viewModel.activeStrapId, liveSnap.backfilling,
         liveSnap.analyzingHistory, liveSnap.lastSyncAt, hypopneaSync,
     ) {
-        todayHypopnea = if (liveSnap.backfilling || liveSnap.analyzingHistory || hypopneaSync.busy) {
-            com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Assessment(
-                com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.WAITING,
-            )
-        } else try {
-            SleepHypopneaData.latest(hypopneaReadContext, viewModel.repo, viewModel.activeStrapId,
-                syncInProgress = hypopneaSync.busy,
-                canPin = { !SleepHypopneaData.currentSyncState(viewModel).busy })
-        } catch (cancel: kotlinx.coroutines.CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Assessment(
-                com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.UNAVAILABLE,
-            )
+        if (!liveSnap.backfilling && !liveSnap.analyzingHistory && !hypopneaSync.busy) {
+            todayBreathingNight = try {
+                SleepHypopneaData.latestNight(hypopneaReadContext, viewModel.repo, viewModel.activeStrapId,
+                    syncInProgress = hypopneaSync.busy,
+                    canPin = { !SleepHypopneaData.currentSyncState(viewModel).busy })
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
         }
     }
     // #849: seed from the ViewModel cache so a re-mount (tab-return / post-import) restores the last footer
@@ -1852,7 +1846,8 @@ fun TodayScreen(
                             // LOW during sync, with a missing night, or on a browsed past day.
                             if (selectedDayOffset == 0 && todayHypopnea.isReady) {
                                 SleepBreathingExpandableCard(todayHypopnea,
-                                    java.time.LocalDate.now().toString(), viewModel)
+                                    todayBreathingNight?.wakeDay, viewModel,
+                                    todayBreathingNight?.startTs, todayBreathingNight?.endTs)
                             }
                         }
                         // LIVE SESSIONS (beta): the compact "Start session · BETA" entry. Today only

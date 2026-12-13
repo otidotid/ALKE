@@ -25,32 +25,29 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.otidotid.alke.analytics.HeartRhythmEngine
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 
 @Composable
-internal fun HeartRhythmCard(vm: AppViewModel) {
+internal fun HeartRhythmCard(vm: AppViewModel, startTs: Long?, endTs: Long?) {
     val context = LocalContext.current
     val activeId = vm.activeStrapId
     val sync by remember(vm) { SleepHypopneaData.syncStates(vm) }
         .collectAsStateWithLifecycle(initialValue = SleepHypopneaData.currentSyncState(vm))
     val permitted = HeartRhythmData.allowed(context)
-    var clock by remember { mutableStateOf(HeartRhythmData.anchor()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(60_000)
-            clock = HeartRhythmData.anchor()
-        }
-    }
-    var current by remember(activeId) { mutableStateOf<HeartRhythmEngine.Summary?>(null) }
+    var current by remember(activeId,startTs,endTs) { mutableStateOf<HeartRhythmEngine.Summary?>(null) }
     var expanded by remember(activeId) { mutableStateOf(false) }
     var answer by remember(activeId,current,permitted) { mutableStateOf<HeartRhythmData.Explanation?>(null) }
     var attempted by remember(activeId,current,permitted) { mutableStateOf(false) }
-    var reading by remember(activeId) { mutableStateOf(true) }
-    LaunchedEffect(activeId,clock,sync,expanded) {
-        if (sync.busy || (expanded && current != null)) return@LaunchedEffect
+    var reading by remember(activeId,startTs,endTs) { mutableStateOf(true) }
+    LaunchedEffect(activeId,startTs,endTs,sync) {
+        if (startTs == null || endTs == null || !HeartRhythmData.validSleepWindow(startTs,endTs)) {
+            current = null
+            reading = false
+            return@LaunchedEffect
+        }
+        if (sync.busy || endTs > System.currentTimeMillis()/1000L - 600L || current != null) return@LaunchedEffect
         reading = true
         try {
-            current = HeartRhythmData.read(vm.repo,activeId,clock)
+            current = HeartRhythmData.read(vm.repo,activeId,startTs,endTs)
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { current = null }
         finally { reading = false }
@@ -115,7 +112,7 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
             Text(answer?.text ?: listOfNotNull(fallback, experimental).joinToString(" "),
                 style = AlkeType.body, color = Palette.textPrimary)
             if (answer == null && permitted && !attempted) {
-                Text(if (current == null) "Reading signal…" else "Analyzing today's rhythm…",
+                Text(if (current == null) "Reading signal…" else "Analyzing last sleep rhythm…",
                     style = AlkeType.footnote, color = Palette.textSecondary)
             } else if (answer == null && attempted) {
                 Text("AI unavailable · local interpretation shown", style = AlkeType.footnote, color = Palette.textSecondary)

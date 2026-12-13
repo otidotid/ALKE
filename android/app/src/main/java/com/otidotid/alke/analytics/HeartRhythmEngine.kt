@@ -51,9 +51,28 @@ internal object HeartRhythmEngine {
     /** Descriptive measured HR is NOT a rhythm classifier. Keep observed pulse coverage
      * separate from eligible ordered-beat coverage, including for Helio. */
     data class PulseObservation(val source: String, val observedMinutes: Int, val minBpm: Double, val maxBpm: Double)
+    /** Minute-level measured HR is descriptive, not beat-to-beat rhythm evidence.
+     * Resolve overlaps deterministically by median of the available per-source averages;
+     * only the observed minute is counted, not the number of reporting devices. */
+    data class PulseMinute(val minute: Long, val average: Double, val minimum: Double, val maximum: Double)
+    data class PulseTrend(val minutes: Int, val average: Double, val minimum: Double, val maximum: Double) {
+        fun description(): String =
+            "Pulse recorded in $minutes of 1440 minute bins. Observed HR range ${minimum.toInt()}–${maximum.toInt()} bpm; mean minute HR ${kotlin.math.round(average).toInt()} bpm. This describes heart rate, not rhythm type."
+    }
+    fun pulseTrend(samples: List<PulseMinute>): PulseTrend? {
+        val valid = samples.filter { it.average in 30.0..220.0 && it.minimum in 30.0..220.0 &&
+            it.maximum in 30.0..220.0 && it.minimum <= it.average && it.average <= it.maximum }
+        if (valid.isEmpty()) return null
+        val groups = valid.groupBy { it.minute }.values
+        val mean = groups.map { group ->
+            val values = group.map { it.average }.sorted()
+            (values[(values.size-1)/2]+values[values.size/2])/2.0
+        }.average()
+        return PulseTrend(groups.size,mean,valid.minOf { it.minimum },valid.maxOf { it.maximum })
+    }
     data class Summary(val from: Long, val to: Long, val windows: List<Window>, val inputReport: List<String> = emptyList(),
-                       val pulseObservations: List<PulseObservation> = emptyList(), val measuredIntervals: Int = 0) {
-        val hasRecordedInput get() = measuredIntervals > 0 || pulseObservations.any { it.observedMinutes > 0 }
+                       val pulseObservations: List<PulseObservation> = emptyList(), val measuredIntervals: Int = 0, val pulseTrend: PulseTrend? = null) {
+        val hasRecordedInput get() = pulseTrend != null || measuredIntervals > 0 || pulseObservations.any { it.observedMinutes > 0 }
         val analyzedMinutes get() = (windows.sumOf { it.observedSeconds } / 60L).toInt()
         val irregularCount get() = windows.count { it.pattern == Pattern.HIGH || (AFIB_SCREEN_VALIDATED && it.pattern == Pattern.AF_LIKE) }
         val ambiguousCount get() = windows.count { it.pattern == Pattern.AMBIGUOUS }

@@ -26,6 +26,25 @@ class SleepHypopneaRiskEngineTest {
         return out
     }
 
+    @Test fun coverageReportsActualUsableBinsAndSupportRatherThanMissingHistory() {
+        val engine = SleepHypopneaRiskEngine
+        val hr = (start until end step 5L).map {
+            com.otidotid.alke.data.HrBucket(bucket = it, avgBpm = 65.0, minBpm = 65.0, maxBpm = 65.0)
+        }
+        val dense = engine.inputCoverage(start, end, beats { 840 }, hr, true)
+        assertEquals(1.0, dense.rrFraction, 0.0001)
+        assertEquals(1.0, dense.hrFraction, 0.0001)
+        assertTrue(dense.rrEligible)
+        assertTrue(dense.hrEligible)
+        val sparse = engine.inputCoverage(start, end, emptyList(), hr.filterIndexed { i, _ -> i % 12 == 0 }, true)
+        assertEquals(1.0 / 12.0, sparse.hrFraction, 0.0001)
+        assertFalse(sparse.hrEligible)
+        assertFalse(engine.inputCoverage(start, end, emptyList(), hr, false).hrEligible)
+        val flagged = engine.inputCoverage(start, end, beats { 840 }.map { it.copy(tsSuspect = 1) }, emptyList(), false)
+        assertEquals(0.0, flagged.rrFraction, 0.0001)
+        assertFalse(flagged.rrEligible)
+    }
+
     @Test fun helioSparseSummariesNeverFabricateAClassification() {
         val result = SleepHypopneaRiskEngine.assessHelio(start, end, end + 3600L,
             emptyList(), emptySet(), 240, 240)

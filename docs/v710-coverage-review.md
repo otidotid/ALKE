@@ -17,3 +17,9 @@ User requested more tolerant signal coverage for non-medical indication estimate
 
 ## Review gate
 Tests for actual observed time, partial nights, source selection, sparse motion, missing/conflicting wear evidence and absent rhythm classification with recorded pulse added. Await CI results and user's review before packaging. Real-device data coverage not established by synthetic or ECG benchmark.
+
+## Flexible wearable rotation (source review)
+- Legacy Helio imports: minute_steps was emitted only for ActivitySample.isWorn; a valid integer 0..254 is historical wear evidence for that minute. Explicit off-body, unknown or conflicting wear always overrides it. This is an importer compatibility rule, not an inference from HR or movement.
+- If the existing single-source completed-night result is unavailable or partial, assess independent continuous worn HR sections from both devices. Each section remains source-specific; select nonoverlapping bins and require >=10 min per section and >=2 h total. Pool CVHR pattern counts over observed time, not risk categories. A source change cannot itself form a pulse disturbance. Prefer the existing adequate single-source result; a rotation fallback must improve observed duration over a partial result. Preserve pinned morning results.
+- Rotation tests cover WHOOP/Helio order, overlapping intervals, aliases, lack of confirmed wear and constant-but-different HR baselines. Added legacy wear tests. These are engineering coverage policies, not clinical subtype validation.
+- Heart Rhythm already resolves one source per eligible window. Helio pulse HR is context only until an ordered, validated beat stream is available. No synthetic R-R and no AF subtype activation. Other production scoring engines were not changed or revalidated by this rotation patch.

@@ -77,6 +77,18 @@ class SleepHypopneaRiskEngineTest {
         assertEquals(pulse, engine.selectSource(listOf(SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.UNAVAILABLE), pulse)))
     }
 
+    @Test fun rrFractionAloneMustNotHideEligiblePulseFallback() {
+        val shortEnd = start + 3L * 3600L
+        val rr = beats { 840 }.filter { it.ts < start + 6600L }
+        val hr = (start until shortEnd step 5L).map {
+            com.otidotid.alke.data.HrBucket(it, 65.0, 65.0, 65.0)
+        }
+        val result = SleepHypopneaRiskEngine.assess(start, shortEnd, end + 3600L,
+            rr, hr, confirmedWearSupport = true)
+        assertTrue(result.isReady)
+        assertFalse(result.usedRr)
+    }
+
     @Test fun missingNightIsUnavailableRatherThanReportedLow() {
         val a = SleepHypopneaRiskEngine.assess(start, end, end + 3600L, emptyList(), emptyList())
         assertEquals(SleepHypopneaRiskEngine.Risk.UNAVAILABLE, a.risk)

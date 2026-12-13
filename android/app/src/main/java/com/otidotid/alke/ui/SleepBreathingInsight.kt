@@ -39,13 +39,21 @@ internal object SleepBreathingInsight {
         if (durationSeconds != null && durationSeconds > 0)
             (a.validMinutes * 60.0 / durationSeconds).coerceIn(0.0,1.0) else 0.0
 
+    // Sleep Apnea denotes the general sleep-apnea screening indication, including
+    // possible hypopneas. It does not claim a complete cessation of airflow.
+    // AI can normalize the evidence but cannot contradict the measured CVHR result.
     internal fun displayStatus(a: SleepHypopneaRiskEngine.Assessment, durationSeconds: Long? = null,
-                               normalized: NormalizedEvidence? = null): String =
-        if (coverage(a,durationSeconds) >= 0.50 && a.isReady &&
-            a.risk == SleepHypopneaRiskEngine.Risk.LOW &&
-            (normalized == null || normalized == NormalizedEvidence.LOW_DISTURBANCE)) "Normal" else "-"
-    // A combined elevated CVHR signal cannot identify apnea versus hypopnea.
-    // Report its actual result in detail rather than assigning an invented subtype.
+                               normalized: NormalizedEvidence? = null): String {
+        if (coverage(a,durationSeconds) < 0.50 || !a.isReady) return "-"
+        val measured = if (a.risk == SleepHypopneaRiskEngine.Risk.LOW)
+            NormalizedEvidence.LOW_DISTURBANCE else NormalizedEvidence.COMBINED_DISTURBANCE
+        val accepted = normalized?.takeIf { it == measured } ?: measured
+        return when (accepted) {
+            NormalizedEvidence.LOW_DISTURBANCE -> "Normal"
+            NormalizedEvidence.COMBINED_DISTURBANCE -> "Sleep Apnea"
+            NormalizedEvidence.INSUFFICIENT -> "-"
+        }
+    }
 
     internal fun typeUnresolved(a: SleepHypopneaRiskEngine.Assessment): Boolean =
         a.risk == SleepHypopneaRiskEngine.Risk.MEDIUM ||
@@ -96,7 +104,7 @@ internal object SleepBreathingInsight {
         return listOf(
             "Selected local wake date: $day",
             "Sleep Abnormalities card (exploratory combined CVHR signal): ${abnormalitySignal(a).label}",
-            "Displayed status: ${displayStatus(a,durationSeconds)}. Assessed sleep coverage: ${coverage(a,durationSeconds)*100.0}%; minimum 50% (user-selected coverage policy, not a diagnostic threshold). Normal is an exploratory low combined disturbance result, not proof of normal breathing. A dash means insufficient evidence to assign the requested category; recorded data and elevated combined disturbance may still exist. Do not infer apnea versus hypopnea from CVHR alone.",
+            "Displayed status: ${displayStatus(a,durationSeconds)}. Assessed sleep coverage: ${coverage(a,durationSeconds)*100.0}%; minimum 50% (user-selected coverage policy, not a diagnostic threshold). Normal is an exploratory low combined disturbance result, not proof of normal breathing. A dash means insufficient usable sleep evidence. Sleep Apnea is the umbrella screening indication for combined breathing disturbances (including possible hypopneas), not a diagnosis or a claim of complete airflow loss. Do not infer apnea versus hypopnea from CVHR alone.",
             "Hypopnea-specific category: not distinguishable; airflow and clinical event labels unavailable.",
             "CVHR patterns per observed hour: ${a.cvhrPatternsPerHour?.takeIf { it.isFinite() } ?: "unavailable"}; NOT AHI.",
             "Observed pulse minutes: ${a.validMinutes}; partial contiguous-segment screening: ${a.partialCoverage} (only observed sections, not the entire night); source: ${a.source ?: "unknown"}; actual R-R used: ${a.usedRr}.",
@@ -118,9 +126,9 @@ internal object SleepBreathingInsight {
         return try {
             val result = cloud.ask(
                 context = context, conversationId = null,
-                question = "Normalize the supplied measured evidence first. Return exactly three lines: EVIDENCE: LOW_DISTURBANCE, COMBINED_DISTURBANCE or INSUFFICIENT (choose exactly one token); HYPOPNEA: concise interpretation of actual oxygen/respiratory observations; APNEA: concise interpretation of actual combined CVHR and history. LOW_DISTURBANCE requires a ready low combined result with at least 50% assessed sleep coverage. COMBINED_DISTURBANCE requires a ready elevated/high combined result with at least 50% coverage. Otherwise INSUFFICIENT. Do not infer complete or partial airflow reductions from HR, oxygen summaries or CVHR. ALKE alone maps this evidence to its fixed output; do not generate a new category, diagnosis, AHI, probability or invented data. Explain the observed result and relevant history naturally, noting uncertainty and no data gaps as normal. Do not suggest treatment. Keep each paragraph under 90 words.",
+                question = "Normalize the supplied measured evidence first. Return exactly three lines: EVIDENCE: LOW_DISTURBANCE, COMBINED_DISTURBANCE or INSUFFICIENT (choose exactly one token); HYPOPNEA: concise interpretation of actual oxygen/respiratory observations; APNEA: concise interpretation of actual combined CVHR and history. LOW_DISTURBANCE requires a ready low combined result with at least 50% assessed sleep coverage. COMBINED_DISTURBANCE requires a ready elevated/high combined result with at least 50% coverage. Otherwise INSUFFICIENT. ALKE displays Sleep Apnea for a supported combined disturbance indication, including possible hypopneas, and Normal for a supported low result. Explain that the wearable estimate may be based on limited HR, RR, oxygen or respiratory evidence and cannot distinguish complete from partial airflow loss. If signals are missing, name them; do not assume the device was removed. Do not infer complete or partial airflow reductions from HR, oxygen summaries or CVHR. ALKE alone maps this evidence to its fixed output; do not generate a new category, diagnosis, AHI, probability or invented data. Explain the observed result and relevant history naturally, noting uncertainty and no data gaps as normal. Do not suggest treatment. Keep each paragraph under 90 words.",
                 recentMessages = emptyList(), healthContext = data,
-                systemPrompt = "ALKE Sleep Breathing Insight. Explain only this module's explicit evidence. Never set or change scores. CVHR is an exploratory combined disturbance proxy. Distinguish unavailable data from low risk. No other health context or conversation memory.",
+                systemPrompt = "ALKE Sleep Breathing Insight. Normalize and explain only this module's measured evidence. ALKE owns the final screening label. Never change measurements or scores. CVHR is an exploratory combined disturbance proxy. Distinguish unavailable data from low risk. No other health context or conversation memory.",
                 isolatedContext = true, personalDataConsent = true,
             ).answer
             if (allowed(context)) parseSections(result) else null

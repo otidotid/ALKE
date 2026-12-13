@@ -105,7 +105,16 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
             HorizontalDivider(color = Palette.textTertiary.copy(alpha = 0.18f))
             Text(if (answer != null) "HEART RHYTHM · AI" else "HEART RHYTHM ANALYSIS",
                 style = AlkeType.overline, color = Palette.restColor)
-            Text(answer ?: fallback, style = AlkeType.body, color = Palette.textPrimary)
+            val experimental = current?.let { summary ->
+                when {
+                    summary.dashEligibleWindows == 0 -> "Experimental AF-like pattern: not assessed."
+                    summary.dashMatchingWindows > 0 ->
+                        "Experimental AF-like pattern: matched in ${summary.dashMatchingMinutes} of ${summary.dashEligibleMinutes} eligible minutes. This is interval-pattern evidence only, not AFib identification."
+                    else -> "Experimental AF-like pattern: no match in ${summary.dashEligibleMinutes} eligible minutes. This does not exclude AFib."
+                }
+            }
+            Text(answer ?: listOfNotNull(fallback, experimental).joinToString(" "),
+                style = AlkeType.body, color = Palette.textPrimary)
             if (status == HeartRhythmEngine.Status.INSUFFICIENT) {
                 current?.inputReport?.forEach { report -> Text(report, style = AlkeType.footnote, color = Palette.textSecondary) }
             }

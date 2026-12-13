@@ -77,7 +77,7 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
     }
     val status = current?.status
     val tint = when {
-        (current?.dashMatchingWindows ?: 0) > 0 -> Color(0xFFE9B968)
+        current?.displayStatus == "AFib" -> Color(0xFFE9B968)
         else -> when (status) {
         HeartRhythmEngine.Status.REGULAR -> Palette.restColor
         HeartRhythmEngine.Status.POSSIBLE_AFIB -> Color(0xFFF08283)
@@ -100,7 +100,7 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
             Icon(Icons.Filled.Favorite, contentDescription = null, tint = Palette.restColor, modifier = Modifier.size(20.dp))
             Text("Heart Rhythm", modifier = Modifier.weight(1f), style = AlkeType.subhead, color = Palette.textPrimary)
             Column(horizontalAlignment = Alignment.End) {
-                Text(current?.displayStatus ?: if (reading || sync.busy) "READING SIGNAL" else "UNAVAILABLE",
+                Text(current?.displayStatus ?: "-",
                     style = AlkeType.subhead, color = tint)
                 current?.let { summary ->
                     Text(summary.displayDetail, style = AlkeType.footnote, color = Palette.textTertiary)

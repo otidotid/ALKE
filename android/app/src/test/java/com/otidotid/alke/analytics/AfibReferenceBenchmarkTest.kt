@@ -13,7 +13,7 @@ import java.util.Locale
  */
 class AfibReferenceBenchmarkTest {
     private data class Row(val dataset: String,val record: String,val start: Long,
-                           val label: String,val ectopy: Int,val result: Boolean?)
+                           val label: String,val ectopy: Int,val result: Boolean?,val legacy: Boolean?)
     private data class Counts(var tp:Int=0,var tn:Int=0,var fp:Int=0,var fn:Int=0,
                               var rejectedAf:Int=0,var rejectedNonAf:Int=0,var mixed:Int=0) {
         fun add(label:String,result:Boolean?) {
@@ -37,7 +37,8 @@ class AfibReferenceBenchmarkTest {
         val rows = File(requireNotNull(input)).useLines { lines -> lines.drop(1).map { line ->
             val a=line.split('\t')
             val intervals=if(a[5]=="-") emptyList() else a[5].split(',').map{it.toInt()}
-            Row(a[0],a[1],a[2].toLong(),a[3],a[4].toInt(),AfibScreen.evaluate(intervals)?.matches)
+            val evidence = AfibScreen.evaluate(intervals)
+            Row(a[0],a[1],a[2].toLong(),a[3],a[4].toInt(),evidence?.matches,evidence?.legacyMatches)
         }.toList() }
         val report=StringBuilder("dataset,unit,tp,tn,fp,fn,rejected_af,rejected_non_af,mixed_or_unknown,sensitivity_eligible,sensitivity_all_af,specificity_eligible,coverage\n")
         val failures=mutableListOf<String>()
@@ -47,9 +48,16 @@ class AfibReferenceBenchmarkTest {
             val single=Counts()
             val pair=Counts()
             val ectopic=Counts()
+            val legacySingle=Counts()
+            val legacyPair=Counts()
+            val legacyEctopic=Counts()
             for(r in group) {
                 single.add(r.label,r.result)
-                if(r.ectopy>0) ectopic.add(r.label,r.result)
+                legacySingle.add(r.label,r.legacy)
+                if(r.ectopy>0) {
+                    ectopic.add(r.label,r.result)
+                    legacyEctopic.add(r.label,r.legacy)
+                }
             }
             for(record in group.groupBy{it.record}.values) {
                 for((a,b) in record.sortedBy{it.start}.zipWithNext()) {
@@ -57,11 +65,15 @@ class AfibReferenceBenchmarkTest {
                     val label=if(a.label==b.label) a.label else "MIXED"
                     val result=if(a.result==null || b.result==null) null else a.result && b.result
                     pair.add(label,result)
+                    legacyPair.add(label,if(a.legacy==null || b.legacy==null) null else a.legacy && b.legacy)
                 }
             }
             report.append("$dataset,5min,${single.csv()}\n")
             report.append("$dataset,10min_nonoverlapping,${pair.csv()}\n")
             if(dataset!="afdb") report.append("$dataset,5min_with_annotated_ectopy,${ectopic.csv()}\n")
+            report.append("$dataset,legacy_dash_5min,${legacySingle.csv()}\n")
+            report.append("$dataset,legacy_dash_10min,${legacyPair.csv()}\n")
+            if(dataset!="afdb") report.append("$dataset,legacy_dash_ectopy,${legacyEctopic.csv()}\n")
             // Explicit conservative engineering floor, NOT a regulatory standard.
             // No positive release from tiny samples or a classifier that always abstains.
             // MITDB's short mixed-rhythm records are a non-AF/ectopy challenge.

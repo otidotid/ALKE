@@ -91,6 +91,15 @@ class WearAwareStepsFusionTest {
         assertNull(WearAwareStepsFusion.resolve(WearAwareStepsInputs.whoop(gravity,emptyList(),cal,0,5),0,5).total)
     }
 
+    @Test fun legacyWearMinutesRequireActualValidStepRecordAndExplicitEvidenceWins() {
+        val confirmed = WearAwareStepsInputs.confirmedHelioMinutes(
+            listOf(60L to 0.0,120L to -1.0,180L to 1.0,180L to 0.0,240L to 1.0),
+            listOf(0L to 0.0,60L to 12.0,120L to 1.0,180L to 4.0,
+                300L to 255.0,360L to 1.5,420L to null)
+        )
+        assertEquals(setOf(0L,4L),confirmed)
+    }
+
     @Test fun explicitHelioOffBodyOverridesLegacyStepEvidence() {
         val sample = WearAwareStepsInputs.helio(60L,100.0,Wear.OFF_BODY)
         assertNull(WearAwareStepsFusion.resolve(listOf(sample),1,2).total)

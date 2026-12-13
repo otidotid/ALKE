@@ -1,0 +1,82 @@
+package com.otidotid.alke.analytics
+
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+import java.util.Locale
+
+/**
+ * Runs the same Kotlin candidate that the app uses, not a Python look-alike.
+ * Reports homogeneous annotated ECG windows only; mixed/unknown are excluded
+ * explicitly. Unusable intervals are abstentions and never become true negatives.
+ */
+class AfibReferenceBenchmarkTest {
+    private data class Row(val dataset: String,val record: String,val start: Long,
+                           val label: String,val ectopy: Int,val result: Boolean?)
+    private data class Counts(var tp:Int=0,var tn:Int=0,var fp:Int=0,var fn:Int=0,
+                              var rejectedAf:Int=0,var rejectedNonAf:Int=0,var mixed:Int=0) {
+        fun add(label:String,result:Boolean?) {
+            when(label) {
+                "AF" -> if(result==null) rejectedAf++ else if(result) tp++ else fn++
+                "NON_AF" -> if(result==null) rejectedNonAf++ else if(result) fp++ else tn++
+                else -> mixed++
+            }
+        }
+        private fun ratio(a:Int,b:Int)= if(b==0) Double.NaN else a.toDouble()/b
+        val sensitivity get()=ratio(tp,tp+fn)
+        val sensitivityAll get()=ratio(tp,tp+fn+rejectedAf)
+        val specificity get()=ratio(tn,tn+fp)
+        val coverage get()=ratio(tp+tn+fp+fn,tp+tn+fp+fn+rejectedAf+rejectedNonAf)
+        fun csv()=listOf(tp,tn,fp,fn,rejectedAf,rejectedNonAf,mixed,
+            sensitivity,sensitivityAll,specificity,coverage).joinToString(",")
+    }
+    @Test fun ecgReferenceWindows() {
+        val input = System.getenv("ALKE_AFIB_REFERENCE_TSV")
+        assumeTrue("Run with the versioned PhysioNet reference fixture", !input.isNullOrBlank())
+        val rows = File(requireNotNull(input)).useLines { lines -> lines.drop(1).map { line ->
+            val a=line.split('\t')
+            val intervals=if(a[5]=="-") emptyList() else a[5].split(',').map{it.toInt()}
+            Row(a[0],a[1],a[2].toLong(),a[3],a[4].toInt(),AfibScreen.evaluate(intervals)?.matches)
+        }.toList() }
+        val report=StringBuilder("dataset,unit,tp,tn,fp,fn,rejected_af,rejected_non_af,mixed_or_unknown,sensitivity_eligible,sensitivity_all_af,specificity_eligible,coverage\n")
+        val failures=mutableListOf<String>()
+        for(dataset in listOf("afdb","mitdb")) {
+            val group=rows.filter{it.dataset==dataset}
+            assertTrue("Dataset empty: $dataset",group.isNotEmpty())
+            val single=Counts()
+            val pair=Counts()
+            val ectopic=Counts()
+            for(r in group) {
+                single.add(r.label,r.result)
+                if(r.ectopy>0) ectopic.add(r.label,r.result)
+            }
+            for(record in group.groupBy{it.record}.values) {
+                for((a,b) in record.sortedBy{it.start}.zipWithNext()) {
+                    if(b.start-a.start != 300L || a.start%600L != 0L) continue
+                    val label=if(a.label==b.label) a.label else "MIXED"
+                    val result=if(a.result==null || b.result==null) null else a.result && b.result
+                    pair.add(label,result)
+                }
+            }
+            report.append("$dataset,5min,${single.csv()}\n")
+            report.append("$dataset,10min_nonoverlapping,${pair.csv()}\n")
+            if(dataset=="mitdb") report.append("$dataset,5min_with_annotated_ectopy,${ectopic.csv()}\n")
+            // Explicit conservative engineering floor, NOT a regulatory standard.
+            // No positive release from tiny samples or a classifier that always abstains.
+            if(single.tp+single.fn<10 || single.tn+single.fp<30 ||
+                single.specificity<0.95 || single.sensitivityAll<0.70 || single.coverage<0.70 ||
+                !single.specificity.isFinite() || !single.sensitivityAll.isFinite())
+                failures += "$dataset 5min engineering floor not met"
+            if(pair.tp+pair.fn<5 || pair.tn+pair.fp<15 ||
+                pair.specificity<0.95 || pair.sensitivityAll<0.60 ||
+                !pair.specificity.isFinite() || !pair.sensitivityAll.isFinite())
+                failures += "$dataset 10min engineering floor not met"
+        }
+        val out=File(System.getenv("ALKE_AFIB_REFERENCE_REPORT") ?: "build/afib-reference-report.csv")
+        out.parentFile?.mkdirs()
+        out.writeText(report.toString())
+        println(report)
+        assertTrue(failures.joinToString("; "),failures.isEmpty())
+    }
+}

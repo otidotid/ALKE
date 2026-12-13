@@ -622,7 +622,6 @@ fun SleepScreen(
     var hypopneaWakeTs by remember(vm.activeStrapId) { mutableStateOf<Long?>(null) }
     val hypopneaSync by remember(vm) { SleepHypopneaData.syncStates(vm) }
         .collectAsStateWithLifecycle(initialValue = SleepHypopneaData.currentSyncState(vm))
-    var showHypopneaDetail by remember { mutableStateOf(false) }
     LaunchedEffect(
         days, vm.activeStrapId, night?.session?.startTs, night?.session?.endTs,
         night?.heroOnsetTs, night?.heroWakeTs,
@@ -672,26 +671,6 @@ fun SleepScreen(
             }
         }
     }
-    // Today shortcut is a true deep link: open the newest night and this sheet.
-    LaunchedEffect(SleepHypopneaNavigation.showDetailRequested, sleepRowsReady) {
-        if (sleepRowsReady && SleepHypopneaNavigation.consumeDetail()) {
-            nightOffset = 0
-            showHypopneaDetail = true
-        }
-    }
-    if (showHypopneaDetail) {
-        val hypopneaSheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showHypopneaDetail = false },
-            sheetState = hypopneaSheet,
-            containerColor = Palette.surfaceRaised,
-            contentColor = Palette.textPrimary,
-        ) {
-            SleepHypopneaDetailContent(hypopneaAssessment, hypopneaWakeTs,
-                night?.heroOnsetTs ?: night?.session?.effectiveStartTs, vm)
-        }
-    }
-
     // Jump straight to a night by its (local) wake-day — the center date block opens a picker.
     // navDays is newest-day-first, so the day's index IS its offset (0 = last night). (#160, #59)
     val onPickNightDate: (LocalDate) -> Unit = { targetDate ->
@@ -960,7 +939,9 @@ fun SleepScreen(
             }
             // If the user hides architecture, the post-wake assessment still has a visible home.
             if (SleepSection.STAGES in hiddenSections) item(key = "sleep-hypopnea-risk") {
-                SleepHypopneaCard(hypopneaAssessment, onOpen = { showHypopneaDetail = true })
+                SleepBreathingExpandableCard(hypopneaAssessment,
+                    hypopneaWakeTs?.let { localDayString(it) }, vm,
+                    night?.heroOnsetTs ?: night?.session?.effectiveStartTs, hypopneaWakeTs)
             }
             // Cloud Sleep setup and detailed status live in Automations, not the sleep results feed.
             // Arrange and Alarms live in the header.
@@ -1163,7 +1144,9 @@ fun SleepScreen(
                 }
               }
               if (section == SleepSection.STAGES) item(key = "sleep-hypopnea-risk") {
-                  SleepHypopneaCard(hypopneaAssessment, onOpen = { showHypopneaDetail = true })
+                  SleepBreathingExpandableCard(hypopneaAssessment,
+                    hypopneaWakeTs?.let { localDayString(it) }, vm,
+                    night?.heroOnsetTs ?: night?.session?.effectiveStartTs, hypopneaWakeTs)
               }
             }
         }

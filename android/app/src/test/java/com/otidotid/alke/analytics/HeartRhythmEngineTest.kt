@@ -50,6 +50,14 @@ class HeartRhythmEngineTest {
         assertNull(e.evaluate(start,"arbitrary",beats,motion,e.wearState(start,start+300,off)))
     }
 
+    @Test fun rhythmHeadlineRequiresHalfOfRequestedObservation() {
+        val windows = (0..5).map { window(it,HeartRhythmEngine.Pattern.LOW) }
+        val half = HeartRhythmEngine.Summary(start,start+3600,windows)
+        assertEquals(0.5,half.rhythmCoverage,0.0001)
+        assertEquals("Normal",half.displayStatus)
+        assertEquals("-",half.copy(to=start+3601).displayStatus)
+    }
+
     @Test fun measuredPulseTrendDeduplicatesMinutesAndNeverClassifiesRhythm() {
         val samples = listOf(
             HeartRhythmEngine.PulseMinute(1,60.0,55.0,65.0),

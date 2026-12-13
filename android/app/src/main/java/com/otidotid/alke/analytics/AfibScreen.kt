@@ -60,12 +60,13 @@ internal object AfibScreen {
         val sorted = ratios.sorted()
         val lo = percentile(sorted,0.01)
         val hi = percentile(sorted,0.99)
-        val reverse25 = percentile(ratios.map { 1.0/it }.sorted(),0.25)
+        // Dash p.1703: Perc25 is from the same forward ratio distribution.
+        val ratio25 = percentile(sorted,0.25)
         val excluded = BooleanArray(rr.size)
-        for (i in 1 until rr.size-2) {
+        for (i in 1 until rr.lastIndex) {
             val before = ratios[i-1]
             val after = ratios[i]
-            if (before < lo && after > hi && rr[i+1].toDouble()/rr[i+2] > reverse25) {
+            if (i+2 < rr.size && before < lo && after > hi && rr[i+1].toDouble()/rr[i+2] > ratio25) {
                 excluded[i] = true
                 excluded[i+1] = true
             } else if (before > hi && after < lo) excluded[i] = true

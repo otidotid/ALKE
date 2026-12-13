@@ -50,6 +50,18 @@ class HeartRhythmEngineTest {
         assertNull(e.evaluate(start,"arbitrary",beats,motion,e.wearState(start,start+300,off)))
     }
 
+    @Test fun aiNormalizationCannotUpgradeUnsupportedRhythmCategory() {
+        val normal = HeartRhythmEngine.Summary(start,start+3600,
+            (0..5).map { window(it,HeartRhythmEngine.Pattern.LOW) })
+        val data = com.otidotid.alke.ui.HeartRhythmData
+        val parsed = data.parseExplanation("EVIDENCE: REGULAR\nMeasured intervals were stable.")
+        assertEquals(com.otidotid.alke.ui.HeartRhythmData.NormalizedEvidence.REGULAR,parsed?.normalized)
+        assertEquals("Normal",data.finalCategory(normal,parsed?.normalized))
+        assertEquals("-",data.finalCategory(normal.copy(to=start+3601),parsed?.normalized))
+        assertEquals("-",data.finalCategory(normal,com.otidotid.alke.ui.HeartRhythmData.NormalizedEvidence.AF_LIKE))
+        assertNull(data.parseExplanation("EVIDENCE: DIAGNOSIS\nInvalid"))
+    }
+
     @Test fun rhythmHeadlineRequiresHalfOfRequestedObservation() {
         val windows = (0..5).map { window(it,HeartRhythmEngine.Pattern.LOW) }
         val half = HeartRhythmEngine.Summary(start,start+3600,windows)

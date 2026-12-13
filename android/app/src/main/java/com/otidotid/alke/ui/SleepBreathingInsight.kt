@@ -90,17 +90,7 @@ internal object SleepBreathingInsight {
         AiKeyStore.readConsent(context) && AlkePrefs.coachEnabled(context) && AlkePrefs.coachSignals(context)
 
     internal fun evidence(day: LocalDate, a: SleepHypopneaRiskEngine.Assessment,
-                          history: List<Pair<LocalDate, SleepHypopneaRiskEngine.Assessment>>, durationSeconds: Long? = null): String {
-        fun summary(rows: List<Pair<LocalDate, SleepHypopneaRiskEngine.Assessment>>): String {
-            val valid = rows.distinctBy { it.first }.filter { it.second.isReady }
-            return "observed nights=${valid.size}; " +
-                SleepHypopneaRiskEngine.Risk.values().filter { it in listOf(
-                    SleepHypopneaRiskEngine.Risk.LOW, SleepHypopneaRiskEngine.Risk.MEDIUM,
-                    SleepHypopneaRiskEngine.Risk.HIGH) }.joinToString(", ") { risk ->
-                    "${risk.name}=${valid.count { it.second.risk == risk }}"
-                }
-        }
-        val bounded = history.filter { !it.first.isAfter(day) && !it.first.isBefore(day.minusDays(13)) }
+                          durationSeconds: Long? = null): String {
         return listOf(
             "Selected local wake date: $day",
             "Sleep Abnormalities card (exploratory combined CVHR signal): ${abnormalitySignal(a).label}",
@@ -109,24 +99,21 @@ internal object SleepBreathingInsight {
             "CVHR patterns per observed hour: ${a.cvhrPatternsPerHour?.takeIf { it.isFinite() } ?: "unavailable"}; NOT AHI.",
             "Observed pulse minutes: ${a.validMinutes}; partial contiguous-segment screening: ${a.partialCoverage} (only observed sections, not the entire night); source: ${a.source ?: "unknown"}; actual R-R used: ${a.usedRr}.",
             "Supporting recorded oxygen samples: ${a.spo2Samples}; breathing-rate samples: ${a.respiratorySamples}. Counts only, no values or waveform. Zero means no supporting observations, not zero events.",
-            "7-day screening history: " + summary(bounded.filter { !it.first.isBefore(day.minusDays(6)) }),
-            "14-day screening history: " + summary(bounded),
-            "Missing nights are not normal nights. Categories are unvalidated wearable proxies, not clinical apnea or hypopnea diagnoses."
+            "Only the selected completed sleep session is supplied; do not compare earlier nights. Categories are unvalidated wearable proxies, not clinical apnea or hypopnea diagnoses."
         ).joinToString("\n")
     }
 
-    suspend fun explain(context: Context, wakeTs: Long, a: SleepHypopneaRiskEngine.Assessment, signalEvidence: String = "", recordedHistory: List<SleepBreathingHistory.Night> = emptyList(), durationSeconds: Long? = null): Sections? {
+    suspend fun explain(context: Context, wakeTs: Long, a: SleepHypopneaRiskEngine.Assessment, signalEvidence: String = "", durationSeconds: Long? = null): Sections? {
         if (!allowed(context) || wakeTs <= 0L) return null
         val day = java.time.Instant.ofEpochSecond(wakeTs).atZone(ZoneId.systemDefault()).toLocalDate()
-        val history = recordedHistory.mapNotNull { row -> row.screening?.let { row.day to it } }
-        val data = evidence(day, a, history, durationSeconds) + "\n" + SleepBreathingHistory.describe(day, recordedHistory) +
+        val data = evidence(day, a, durationSeconds) +
             "\nAdditional source-specific observations:\n" + signalEvidence
         val cloud = CloudCoachClient()
         if (!cloud.configured || !allowed(context)) return null
         return try {
             val result = cloud.ask(
                 context = context, conversationId = null,
-                question = "Normalize the supplied measured evidence first. Return exactly three lines: EVIDENCE: LOW_DISTURBANCE, COMBINED_DISTURBANCE or INSUFFICIENT (choose exactly one token); HYPOPNEA: concise interpretation of actual oxygen/respiratory observations; APNEA: concise interpretation of actual combined CVHR and history. LOW_DISTURBANCE requires a ready low combined result with at least 50% assessed sleep coverage. COMBINED_DISTURBANCE requires a ready elevated/high combined result with at least 50% coverage. Otherwise INSUFFICIENT. ALKE displays Sleep Apnea for a supported combined disturbance indication, including possible hypopneas, and Normal for a supported low result. Explain that the wearable estimate may be based on limited HR, RR, oxygen or respiratory evidence and cannot distinguish complete from partial airflow loss. If signals are missing, name them; do not assume the device was removed. Do not infer complete or partial airflow reductions from HR, oxygen summaries or CVHR. ALKE alone maps this evidence to its fixed output; do not generate a new category, diagnosis, AHI, probability or invented data. Explain the observed result and relevant history naturally, noting uncertainty and no data gaps as normal. Do not suggest treatment. Keep each paragraph under 90 words.",
+                question = "Normalize the supplied measured evidence first. Return exactly three lines: EVIDENCE: LOW_DISTURBANCE, COMBINED_DISTURBANCE or INSUFFICIENT (choose exactly one token); HYPOPNEA: concise interpretation of actual oxygen/respiratory observations; APNEA: concise interpretation of actual combined CVHR from the selected sleep session. LOW_DISTURBANCE requires a ready low combined result with at least 50% assessed sleep coverage. COMBINED_DISTURBANCE requires a ready elevated/high combined result with at least 50% coverage. Otherwise INSUFFICIENT. ALKE displays Sleep Apnea for a supported combined disturbance indication, including possible hypopneas, and Normal for a supported low result. Explain that the wearable estimate may be based on limited HR, RR, oxygen or respiratory evidence and cannot distinguish complete from partial airflow loss. If signals are missing, name them; do not assume the device was removed. Do not infer complete or partial airflow reductions from HR, oxygen summaries or CVHR. ALKE alone maps this evidence to its fixed output; do not generate a new category, diagnosis, AHI, probability or invented data. Explain the observed result for this sleep session only, without historical comparisons, noting uncertainty and no data gaps as normal. Do not suggest treatment. Keep each paragraph under 90 words.",
                 recentMessages = emptyList(), healthContext = data,
                 systemPrompt = "ALKE Sleep Breathing Insight. Normalize and explain only this module's measured evidence. ALKE owns the final screening label. Never change measurements or scores. CVHR is an exploratory combined disturbance proxy. Distinguish unavailable data from low risk. No other health context or conversation memory.",
                 isolatedContext = true, personalDataConsent = true,

@@ -814,6 +814,12 @@ fun AlkeTodayExperience(
     // The morning verdict remains stable within one wake-day but cannot leak
     // into the next day's UNAVAILABLE or WAITING assessment.
     val hypopneaRevision by SleepHypopneaData.revision.collectAsStateWithLifecycle()
+    val hypopneaSync by remember(vm) { SleepHypopneaData.syncStates(vm) }
+        .collectAsStateWithLifecycle(initialValue = SleepHypopneaData.currentSyncState(vm))
+    val hypopneaClock by produceState(System.currentTimeMillis() / 60_000L) {
+        while (true) { delay(60_000L); value = System.currentTimeMillis() / 60_000L }
+    }
+    val hypopneaWakeDay = Instant.ofEpochSecond(hypopneaClock * 60L).atZone(ZoneId.systemDefault()).toLocalDate().toString()
     val hypopneaContext = LocalContext.current
     var todayHypopneaState by remember(vm.activeStrapId) {
         mutableStateOf(HypopneaTodaySelection.State(
@@ -833,17 +839,20 @@ fun AlkeTodayExperience(
             null
         }
     }
-    LaunchedEffect(vm.activeStrapId, recentDays, hypopneaRevision, todayHabitualMidsleep) {
+    val hypopneaRetry = if (todayHypopneaState.assessment.isReady && todayHypopneaState.wakeDay == hypopneaWakeDay) 0L else hypopneaClock
+    LaunchedEffect(vm.activeStrapId, recentDays, hypopneaRevision, todayHabitualMidsleep, hypopneaSync, hypopneaWakeDay, hypopneaRetry) {
         val nextNight = try {
             SleepHypopneaData.latestNight(
                 hypopneaContext, vm.repo, vm.activeStrapId,
                 habitualMidsleepSec = todayHabitualMidsleep,
+                syncInProgress = hypopneaSync.busy,
+                canPin = { !SleepHypopneaData.currentSyncState(vm).busy },
             )
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
         } catch (_: Exception) {
             SleepHypopneaData.LatestNight(
-                null, null, null,
+                hypopneaWakeDay, null, null,
                 com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Assessment(
                     com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.UNAVAILABLE,
                 ),
@@ -854,7 +863,8 @@ fun AlkeTodayExperience(
             HypopneaTodaySelection.State(nextNight.wakeDay, nextNight.assessment),
         )
     }
-    val hypopneaToday = todayHypopneaState.assessment
+    val hypopneaToday = todayHypopneaState.assessment.takeIf { todayHypopneaState.wakeDay == hypopneaWakeDay }
+        ?: com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Assessment(com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.UNAVAILABLE)
     // The existing Steps detail resolver provides real, imported, and estimated
     // readings with the same precedence as Progress. Show ONLY today's reading
     // in the Today tile; a prior date must never masquerade as today's steps.
@@ -1023,6 +1033,10 @@ fun AlkeTodayExperience(
                 onClick = onHypopneaDetail,
                 accent = riskTone,
             )
+        } else if (todayHypopneaState.wakeDay == hypopneaWakeDay &&
+            hypopneaToday.risk == com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.UNAVAILABLE) {
+            AlkeLinkRow(title = "Sleep Breathing Quality", subtitle = "Insufficient data · Open Sleep details",
+                icon = AlkeIcons.Rest, onClick = onHypopneaDetail, accent = A.muted)
         }
         // Sleep and Train are already available in the metric tiles above.
         // The old three-row "My Day" recap repeated the same readings and was

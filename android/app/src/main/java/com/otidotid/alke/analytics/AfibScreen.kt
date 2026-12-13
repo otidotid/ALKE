@@ -8,10 +8,11 @@ import kotlin.math.sqrt
  * DOI 10.1007/s10439-009-9740-z, Table 1. Not an ECG diagnosis.
  * Five-minute quality-gated wearable windows, local rather than record-wide
  * ectopy filtering, and raw/filtered agreement are ALKE adaptations.
- * Candidate v2: Lian, Wang & Muessig (2011), PMID 21420064,
+ * Research comparator only: Lian, Wang & Muessig (2011), PMID 21420064,
  * DOI 10.1016/j.amjcard.2011.01.028. Published RdR 25-ms cells and
  * 128-point cutoff 65. Overlapping blocks and majority aggregation are ALKE
- * adaptations, not published clinical thresholds. Legacy Dash remains diagnostic.
+ * adaptations, not published clinical thresholds. Dash is the selected exploratory
+ * method, NOT validated for diagnosis or reliable AF identification.
  * An ECG-reference benchmark is NOT device-specific PPG validation.
  */
 internal object AfibScreen {
@@ -23,9 +24,12 @@ internal object AfibScreen {
                         val filteredBlocks: Int, val filteredMatches: Int,
                         val excludedIntervals: Int,
                         val rdrBlocks: Int = 0, val rdrMatches: Int = 0) {
-        val legacyMatches get() = rawBlocks > 0 && filteredBlocks > 0 &&
+        val assessable get() = rawBlocks > 0 && filteredBlocks > 0
+        // Selected experimental indication: Dash only, not a hybrid classifier.
+        val matches get() = assessable &&
             rawMatches * 2 >= rawBlocks && filteredMatches * 2 >= filteredBlocks
-        val matches get() = rdrBlocks > 0 && rdrMatches * 2 > rdrBlocks
+        val legacyMatches get() = matches
+        val rdrComparatorMatches get() = rdrBlocks > 0 && rdrMatches * 2 > rdrBlocks
     }
 
     fun statistics(rr: List<Int>): Statistics? {
@@ -107,12 +111,12 @@ internal object AfibScreen {
         }
     }
 
-    fun evaluate(rr: List<Int>): Evidence? {
-        if (rr.size < N+1 || rr.any { it !in 250..2200 }) return null
+    fun evaluate(rr: List<Int>, includeResearchComparator: Boolean = false): Evidence? {
+        if (rr.size < N || rr.any { it !in 250..2200 }) return null
         val filtered = filter(rr)
         val raw = blocks(rr)
         val clean = blocks(filtered)
-        val rdr = rdrBlocks(rr)
+        val rdr = if (includeResearchComparator) rdrBlocks(rr) else 0 to 0
         return Evidence(raw.first,raw.second,clean.first,clean.second,rr.size-filtered.size,rdr.first,rdr.second)
     }
 }

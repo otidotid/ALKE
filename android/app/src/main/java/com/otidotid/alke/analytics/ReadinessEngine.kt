@@ -1,5 +1,7 @@
 package com.otidotid.alke.analytics
 
+// Science: Plews et al. (2013), DOI 10.1007/s40279-013-0071-8; Buchheit (2014), DOI 10.3389/fphys.2014.00073; Foster (1998), PMID 9662690; Gabbett (2016), DOI 10.1136/bjsports-2015-095788. Training-monitoring background; combined score and thresholds are not validated clinical or injury-risk predictors.
+
 import com.otidotid.alke.data.DailyMetric
 import kotlin.math.exp
 import kotlin.math.ln

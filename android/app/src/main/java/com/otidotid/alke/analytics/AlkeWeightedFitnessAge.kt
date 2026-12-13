@@ -1,5 +1,7 @@
 package com.otidotid.alke.analytics
 
+// Provenance: ALKE weighted composite policy. 60/25/15 weights are not derived from a published coefficient set; see component engines and docs/SCIENTIFIC_REFERENCES.md.
+
 /**
  * ALKE's single Fitness Age headline (product wellness estimate, not clinical age).
  *

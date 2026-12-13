@@ -617,6 +617,10 @@ interface WhoopDao : DeviceRegistryDao {
     )
     suspend fun ppgHrSamples(deviceId: String, from: Long, to: Long, limit: Int): List<PpgHrSample>
 
+    /** Count recorded waveform seconds only. Presence is not signal quality or classifier eligibility. */
+    @Query("SELECT COUNT(DISTINCT ts) FROM ppgWaveformSample WHERE deviceId = :deviceId AND ts >= :from AND ts < :to AND length(samples) >= 48")
+    suspend fun sleepBreathingWaveformSeconds(deviceId: String, from: Long, to: Long): Int
+
     /** RAW v26 optical PPG waveform rows in [from, to] (ascending), packed i16 BLOB. (#156 follow-up) */
     @Query(
         "SELECT * FROM ppgWaveformSample WHERE deviceId = :deviceId AND ts >= :from AND ts <= :to " +

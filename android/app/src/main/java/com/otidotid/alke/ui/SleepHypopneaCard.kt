@@ -149,13 +149,14 @@ internal fun SleepBreathingExpandableCard(
         else -> "Not enough usable overnight evidence for a screening estimate."
     }
     AlkePanel(Modifier.fillMaxWidth().animateContentSize(), onClick = { expanded = !expanded }) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Hypopnea Risk", modifier = Modifier.weight(1f), style = AlkeType.subhead, color = Palette.textPrimary)
-            Text(SleepBreathingInsight.hypopneaLabel(), style = AlkeType.headline, color = Palette.textTertiary)
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Sleep Apnea Risk", modifier = Modifier.weight(1f), style = AlkeType.subhead, color = Palette.textPrimary)
-            Text(SleepBreathingInsight.apneaLabel(assessment), style = AlkeType.headline, color = riskColor(assessment.risk))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(Icons.Filled.Bedtime, contentDescription = null, tint = Palette.restColor,
+                modifier = Modifier.size(20.dp))
+            Text("Sleep Abnormalities", modifier = Modifier.weight(1f), style = AlkeType.subhead,
+                color = Palette.textPrimary)
+            Text(SleepBreathingInsight.abnormalitySignal(assessment).label, style = AlkeType.headline,
+                color = riskColor(assessment.risk))
         }
         if (expanded) {
             androidx.compose.material3.HorizontalDivider(color = Palette.textTertiary.copy(alpha = 0.18f))
@@ -172,7 +173,7 @@ internal fun SleepBreathingExpandableCard(
                 Text("AI unavailable · local interpretation shown", style = AlkeType.footnote, color = Palette.textSecondary)
             }
             androidx.compose.material3.HorizontalDivider(color = Palette.textTertiary.copy(alpha = 0.18f))
-            Text("Screening indications only, not a diagnosis. A low result does not rule out sleep apnea. If disturbances persist or symptoms occur, consult a doctor.",
+            Text("Screening indications only, not a diagnosis. This screening cannot distinguish apnea from hypopnea. A low signal does not rule out sleep apnea. If disturbances persist or symptoms occur, consult a doctor.",
                 style = AlkeType.footnote, color = Palette.textTertiary)
         }
     }

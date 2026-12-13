@@ -181,7 +181,7 @@ internal object SleepHypopneaData {
         val candidates = mutableListOf<SleepHypopneaRiskEngine.Assessment>()
         val rotationInputs = mutableListOf<SleepHypopneaRiskEngine.RotationInput>()
         val helioId = com.otidotid.alke.helio.HelioLab.ID
-        for (id in repo.hypopneaSourceIds(activeStrapId)) {
+        for (id in repo.recordedPulseSourceIds(startTs, endTs)) {
             val rr = repo.hypopneaRrForSource(activeStrapId, id, startTs, endTs)
             val hr = repo.hrBucketsForDevice(id, startTs, endTs, bucketSeconds = 5L)
             val result = if (id == helioId) {
@@ -228,9 +228,11 @@ internal object SleepHypopneaData {
                     }
                     events += com.otidotid.alke.analytics.HeartRhythmEngine.WearEvidence(contact.ts, worn)
                 }
+                val supportedMinutes = (gravity.map { it.ts / 60L } + resp.map { it.ts / 60L }).toHashSet()
                 val wear = (startTs / 60L..(endTs - 1L) / 60L).filterTo(hashSetOf()) { minute ->
-                    com.otidotid.alke.analytics.HeartRhythmEngine.confirmedWear(
+                    val state = com.otidotid.alke.analytics.HeartRhythmEngine.wearState(
                         maxOf(startTs, minute * 60L), minOf(endTs, minute * 60L + 60L), events)
+                    state == true || (state == null && minute in supportedMinutes)
                 }
                 rotationInputs += SleepHypopneaRiskEngine.RotationInput(id, hr, wear, gravity)
                 withContext(Dispatchers.Default) {

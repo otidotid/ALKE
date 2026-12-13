@@ -12,16 +12,16 @@ class HeartRhythmEngineTest {
         HeartRhythmEngine.Window(start+offset*300L,source,pattern,HeartRhythmEngine.Features(0.0,0.0,0.0))
 
     @Test fun missingAndBriefCoverageCannotBeReportedRegular() {
-        assertEquals(HeartRhythmEngine.Status.INSUFFICIENT, e.Summary(start,start+86400,emptyList()).status)
-        assertEquals(HeartRhythmEngine.Status.INSUFFICIENT, e.Summary(start,start+86400,listOf(window(0,HeartRhythmEngine.Pattern.LOW))).status)
-        assertEquals(HeartRhythmEngine.Status.REGULAR,e.Summary(start,start+86400,(0..5).map{window(it,HeartRhythmEngine.Pattern.LOW)}).status)
+        assertEquals(HeartRhythmEngine.Status.INSUFFICIENT, HeartRhythmEngine.Summary(start,start+86400,emptyList()).status)
+        assertEquals(HeartRhythmEngine.Status.INSUFFICIENT, HeartRhythmEngine.Summary(start,start+86400,listOf(window(0,HeartRhythmEngine.Pattern.LOW))).status)
+        assertEquals(HeartRhythmEngine.Status.REGULAR,HeartRhythmEngine.Summary(start,start+86400,(0..5).map{window(it,HeartRhythmEngine.Pattern.LOW)}).status)
     }
 
     @Test fun recurrenceRequiresAdjacentWindowsFromSameSource() {
         val high = HeartRhythmEngine.Pattern.HIGH
-        assertEquals(HeartRhythmEngine.Status.CANNOT_DETERMINE,e.Summary(start,start+86400,listOf(window(0,high),window(2,high))).status)
-        assertEquals(HeartRhythmEngine.Status.CANNOT_DETERMINE,e.Summary(start,start+86400,listOf(window(0,high),window(1,high,"b"))).status)
-        assertEquals(HeartRhythmEngine.Status.IRREGULAR,e.Summary(start,start+86400,listOf(window(0,high),window(1,high))).status)
+        assertEquals(HeartRhythmEngine.Status.CANNOT_DETERMINE,HeartRhythmEngine.Summary(start,start+86400,listOf(window(0,high),window(2,high))).status)
+        assertEquals(HeartRhythmEngine.Status.CANNOT_DETERMINE,HeartRhythmEngine.Summary(start,start+86400,listOf(window(0,high),window(1,high,"b"))).status)
+        assertEquals(HeartRhythmEngine.Status.IRREGULAR,HeartRhythmEngine.Summary(start,start+86400,listOf(window(0,high),window(1,high))).status)
     }
 
     @Test fun overlappingSourcesAreNotCountedTwiceAndDisagreementAbstains() {

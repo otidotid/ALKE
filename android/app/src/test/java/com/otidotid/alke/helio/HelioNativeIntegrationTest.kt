@@ -125,6 +125,50 @@ class HelioNativeIntegrationTest {
         } finally { db.close() }
     }
 
+    @Test fun hypopneaHelioNightPinsOnlyAfterSyncAndSurvivesAnchorChange() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val db = Room.inMemoryDatabaseBuilder(context, WhoopDatabase::class.java)
+            .allowMainThreadQueries().build()
+        val prefs = context.getSharedPreferences("alke_completed_night_hypopnea_v3", android.content.Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        try {
+            val repo = WhoopRepository(db)
+            val id = HelioLab.ID
+            repo.upsertDevice("my-whoop", null, "WHOOP fixture")
+            repo.upsertDevice(id, null, "Helio fixture")
+            db.whoopDao().upsertPairedDevice(PairedDeviceRow(
+                id = id, brand = "Amazfit", model = "Helio Strap", nickname = null,
+                sourceKind = SourceKind.liveBLE.name, capabilities = "hr",
+                status = DeviceStatus.paired.name, addedAt = 200, lastSeenAt = 200,
+            ))
+            val now = System.currentTimeMillis() / 1000L
+            val start = (now - 5 * 3600L) / 60L * 60L
+            val end = start + 4 * 3600L
+            repo.insertHr((start until end step 5L).map { HrSample(deviceId = id, ts = it, bpm = 65) })
+            for (ts in start until end step 60L) repo.recordEvent(id, ts, "helio_minute_wear", "{\"value\":1}")
+            repo.recordEvent(id, start, "helio_sleep_spo2", "{\"value\":97}")
+            repo.recordEvent(id, start, "helio_resp", "{\"value\":14}")
+            val store = com.otidotid.alke.ui.SleepHypopneaData
+            val waiting = store.forWindow(context, repo, "my-whoop", start, end, now, syncInProgress = true)
+            assertFalse(waiting.isReady)
+            assertNull(store.cached(context, "my-whoop", end))
+            val aborted = store.forWindow(context, repo, "my-whoop", start, end, now, canPin = { false })
+            assertFalse(aborted.isReady)
+            assertNull(store.cached(context, id, end))
+            val result = store.forWindow(context, repo, "my-whoop", start, end, now)
+            assertTrue(result.isReady)
+            assertEquals("Helio · pulse HR", result.source)
+            assertFalse(result.usedRr)
+            assertEquals(1, result.spo2Samples)
+            assertEquals(1, result.respiratorySamples)
+            assertEquals(result, store.cached(context, id, end))
+            assertNull(store.cached(context, id, end + 86400L))
+        } finally {
+            prefs.edit().clear().commit()
+            db.close()
+        }
+    }
+
     @Test fun helioBatteryUsesOnlyReportedPercentage() {
         assertTrue(HelioLab.enabled)
         assertEquals(HeaderBatteryDisplay.State.Charge(72.0,false),

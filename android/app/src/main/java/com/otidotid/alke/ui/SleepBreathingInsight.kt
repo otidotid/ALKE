@@ -36,13 +36,7 @@ internal object SleepBreathingInsight {
      * Elevated/high CVHR cannot identify apnea versus hypopnea.
      * Missing or insufficient screening evidence is not a classification failure. */
     internal fun displayStatus(a: SleepHypopneaRiskEngine.Assessment): String =
-        when (a.risk) {
-            SleepHypopneaRiskEngine.Risk.LOW -> "LOW SIGNAL"
-            SleepHypopneaRiskEngine.Risk.MEDIUM -> "ELEVATED SIGNAL"
-            SleepHypopneaRiskEngine.Risk.HIGH -> "HIGH SIGNAL"
-            SleepHypopneaRiskEngine.Risk.WAITING -> "AWAITING SLEEP"
-            SleepHypopneaRiskEngine.Risk.UNAVAILABLE -> "INSUFFICIENT SIGNAL"
-        }
+        if (a.isReady && a.risk == SleepHypopneaRiskEngine.Risk.LOW && a.validMinutes > 0) "Normal" else "-"
 
     internal fun typeUnresolved(a: SleepHypopneaRiskEngine.Assessment): Boolean =
         a.risk == SleepHypopneaRiskEngine.Risk.MEDIUM ||
@@ -83,7 +77,7 @@ internal object SleepBreathingInsight {
         return listOf(
             "Selected local wake date: $day",
             "Sleep Abnormalities card (exploratory combined CVHR signal): ${abnormalitySignal(a).label}",
-            "Displayed status: ${displayStatus(a)}. Low signal is not proof of normal breathing. Elevated/high is an actual combined screening result; event type remains unresolved, not missing sleep records. Insufficient signal means the screening did not qualify, not that all health data are absent.",
+            "Displayed status: ${displayStatus(a)}. Normal is an exploratory low combined disturbance result, not proof of normal breathing. A dash means insufficient evidence to assign the requested category; recorded data and elevated combined disturbance may still exist. Do not infer apnea versus hypopnea from CVHR alone.",
             "Hypopnea-specific category: not distinguishable; airflow and clinical event labels unavailable.",
             "CVHR patterns per observed hour: ${a.cvhrPatternsPerHour?.takeIf { it.isFinite() } ?: "unavailable"}; NOT AHI.",
             "Observed pulse minutes: ${a.validMinutes}; partial contiguous-segment screening: ${a.partialCoverage} (only observed sections, not the entire night); source: ${a.source ?: "unknown"}; actual R-R used: ${a.usedRr}.",

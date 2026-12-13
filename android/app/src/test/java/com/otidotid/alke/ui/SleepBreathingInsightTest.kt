@@ -22,6 +22,18 @@ class SleepBreathingInsightTest {
         assertNull(SleepBreathingInsight.parseSections(text + " Consult a doctor."))
     }
 
+    @Test fun unifiedScreeningDoesNotClaimNormalApneaOrHypopnea() {
+        assertEquals("LOW SIGNAL", SleepBreathingInsight.abnormalitySignal(low).label)
+        assertEquals("ELEVATED SIGNAL", SleepBreathingInsight.abnormalitySignal(
+            SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.MEDIUM)).label)
+        assertEquals("HIGH SIGNAL", SleepBreathingInsight.abnormalitySignal(
+            SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.HIGH)).label)
+        assertEquals("—", SleepBreathingInsight.abnormalitySignal(
+            SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.UNAVAILABLE)).label)
+        assertEquals("—", SleepBreathingInsight.abnormalitySignal(
+            SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.WAITING)).label)
+    }
+
     @Test fun oneProxyCannotBecomeTwoIndependentRisks() {
         assertEquals("Not assessed", SleepBreathingInsight.hypopneaLabel())
         assertEquals("LOW", SleepBreathingInsight.apneaLabel(low))

@@ -1,0 +1,115 @@
+package com.otidotid.alke.ui
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.otidotid.alke.analytics.HeartRhythmEngine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+
+@Composable
+internal fun HeartRhythmCard(vm: AppViewModel) {
+    val context = LocalContext.current
+    val activeId = vm.activeStrapId
+    val sync by remember(vm) { SleepHypopneaData.syncStates(vm) }
+        .collectAsStateWithLifecycle(initialValue = SleepHypopneaData.currentSyncState(vm))
+    val permitted = HeartRhythmData.allowed(context)
+    var clock by remember { mutableStateOf(HeartRhythmData.anchor()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000)
+            clock = HeartRhythmData.anchor()
+        }
+    }
+    var current by remember(activeId) { mutableStateOf<HeartRhythmEngine.Summary?>(null) }
+    var expanded by remember(activeId) { mutableStateOf(false) }
+    var answer by remember(activeId,current,permitted) { mutableStateOf<String?>(null) }
+    var attempted by remember(activeId,current,permitted) { mutableStateOf(false) }
+    var reading by remember(activeId) { mutableStateOf(true) }
+    LaunchedEffect(activeId,clock,sync) {
+        if (sync.busy) return@LaunchedEffect
+        reading = true
+        try {
+            current = HeartRhythmData.read(vm.repo,activeId,clock)
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { current = null }
+        finally { reading = false }
+    }
+    LaunchedEffect(expanded,current,permitted,sync) {
+        val snapshot = current ?: return@LaunchedEffect
+        if (!expanded || attempted || !permitted || sync.busy || reading) return@LaunchedEffect
+        try {
+            val history = (1L..13L).mapNotNull { offset ->
+                if (!HeartRhythmData.allowed(context) || SleepHypopneaData.currentSyncState(vm).busy) return@LaunchedEffect
+                try { HeartRhythmData.read(vm.repo,activeId,snapshot.to-offset*86400L) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { null }
+            }
+            if (HeartRhythmData.allowed(context) && !SleepHypopneaData.currentSyncState(vm).busy) {
+                answer = HeartRhythmData.explain(context,snapshot,history)
+                attempted = true
+            }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { attempted = true }
+    }
+    val status = current?.status
+    val tint = when (status) {
+        HeartRhythmEngine.Status.REGULAR -> Palette.restColor
+        HeartRhythmEngine.Status.IRREGULAR -> Color(0xFFF08283)
+        HeartRhythmEngine.Status.CANNOT_DETERMINE -> Color(0xFFE9B968)
+        else -> Palette.textTertiary
+    }
+    val fallback = when(status) {
+        HeartRhythmEngine.Status.REGULAR -> "No high or ambiguous irregularity patterns in the eligible segments."
+        HeartRhythmEngine.Status.IRREGULAR -> "Recurring high pulse-interval variability was observed. The specific rhythm has not been identified."
+        HeartRhythmEngine.Status.CANNOT_DETERMINE -> "An isolated, ambiguous or conflicting pattern was observed. Rhythm type remains unresolved."
+        else -> "There is insufficient eligible stationary, worn beat-interval evidence to assess rhythm."
+    }
+    AlkePanel(Modifier.fillMaxWidth().animateContentSize(), onClick = { expanded = !expanded }) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(Icons.Filled.Favorite, contentDescription = null, tint = Palette.restColor, modifier = Modifier.size(20.dp))
+            Text("Heart Rhythm", modifier = Modifier.weight(1f), style = AlkeType.subhead, color = Palette.textPrimary)
+            Column(horizontalAlignment = Alignment.End) {
+                Text(status?.label ?: if (reading || sync.busy) "READING SIGNAL" else "UNAVAILABLE",
+                    style = AlkeType.subhead, color = tint)
+                current?.let { Text("${it.analyzedMinutes} min observed", style = AlkeType.footnote, color = Palette.textTertiary) }
+            }
+        }
+        if (expanded) {
+            HorizontalDivider(color = Palette.textTertiary.copy(alpha = 0.18f))
+            Text(if (answer != null) "HEART RHYTHM · AI" else "HEART RHYTHM ANALYSIS",
+                style = AlkeType.overline, color = Palette.restColor)
+            Text(answer ?: fallback, style = AlkeType.body, color = Palette.textPrimary)
+            if (answer == null && permitted && !attempted) {
+                Text(if (sync.busy || reading) "Reading signal…" else "Analyzing rhythm history…",
+                    style = AlkeType.footnote, color = Palette.textSecondary)
+            } else if (answer == null && attempted) {
+                Text("AI unavailable · local interpretation shown", style = AlkeType.footnote, color = Palette.textSecondary)
+            }
+            HorizontalDivider(color = Palette.textTertiary.copy(alpha = 0.18f))
+            Text("Exploratory wearable estimates only, not a diagnosis. AFib cannot be confirmed or excluded by this screen. If irregularity recurs or symptoms occur, consult a doctor for an ECG. Seek urgent medical help for chest pain, fainting or severe breathlessness.",
+                style = AlkeType.footnote, color = Palette.textTertiary)
+        }
+    }
+}

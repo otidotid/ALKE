@@ -61,7 +61,7 @@ internal object SleepHypopneaData {
             SleepHypopneaRiskEngine.Assessment(risk, fields.getOrNull(3)?.toDoubleOrNull(),
                 fields.getOrNull(4)?.toIntOrNull() ?: 0, fields.getOrNull(5) == "true",
                 fields.getOrNull(6)?.takeIf { it.isNotBlank() }, fields.getOrNull(7)?.toIntOrNull() ?: 0,
-                fields.getOrNull(8)?.toIntOrNull() ?: 0)
+                fields.getOrNull(8)?.toIntOrNull() ?: 0, fields.getOrNull(9) == "true")
         } else null
     }
 
@@ -80,7 +80,7 @@ internal object SleepHypopneaData {
         if (prefs.contains(key)) return
         val saved = listOf(assessment.risk.name, startTs, wakeTs, assessment.cvhrPatternsPerHour ?: "",
             assessment.validMinutes, assessment.usedRr, assessment.source.orEmpty(),
-            assessment.spo2Samples, assessment.respiratorySamples).joinToString("|")
+            assessment.spo2Samples, assessment.respiratorySamples, assessment.partialCoverage).joinToString("|")
         if (prefs.edit().putString(key, saved).commit()) {
             completedRevision.value = completedRevision.value + 1
         }
@@ -211,7 +211,7 @@ internal object SleepHypopneaData {
             }
             candidates += result
             // Earlier adequately observed beat intervals retain existing priority.
-            if (result.isReady && result.usedRr) break
+            if (result.isReady && result.usedRr && !result.partialCoverage) break
         }
         val result = SleepHypopneaRiskEngine.selectSource(candidates)
         currentCoroutineContext().ensureActive()

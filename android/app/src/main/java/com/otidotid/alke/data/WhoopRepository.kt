@@ -2094,6 +2094,12 @@ class WhoopRepository(
      * assessed independently; never splice pulse, motion, or R-R from different devices. */
     internal suspend fun hypopneaSourceIds(activeDeviceId: String): List<String> = wearableReadIds(activeDeviceId)
 
+    /** All stored physiological sources with relevant input, independent of active pairing.
+     * Per-source transport integrity and overlap handling remain in the scoring readers. */
+    internal suspend fun recordedPulseSourceIds(from: Long, to: Long): List<String> =
+        dao.recordedPulseSourceIds(from, to).distinct().sorted()
+
+
     internal suspend fun sleepBreathingWaveformSeconds(sourceId: String, from: Long, to: Long): Int =
         dao.sleepBreathingWaveformSeconds(sourceId, from, to)
 

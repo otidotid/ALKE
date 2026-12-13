@@ -112,7 +112,15 @@ class HelioNativeSource(
         suspend fun acceptHr(bpm: Int, rr: List<Int> = emptyList(), channel: Boolean = false) = hrLock.withLock {
             if (bpm !in 30..220) return@withLock
             val arrival = android.os.SystemClock.elapsedRealtime()
-            if (!channel && lastChannelHr > 0 && arrival-lastChannelHr < 5000) return@withLock
+            if (!channel && lastChannelHr > 0 && arrival-lastChannelHr < 5000) {
+                // Suppress duplicate bpm, not actual measured standard BLE beat intervals.
+                // The authenticated push currently contains bpm only.
+                if (rr.isNotEmpty()) {
+                    HelioLab.liveState.update { it.withRRIntervals(rr) }
+                    repo.insert(StreamBatch(rr=rr.map { RrRow(System.currentTimeMillis()/1000,it) }),id)
+                }
+                return@withLock
+            }
             if (channel) lastChannelHr=arrival
             lastHrArrival=arrival
             received++
@@ -328,10 +336,10 @@ class HelioNativeSource(
             val advertised = version?.supportedTypes()
             // Optional breathing evidence: only request explicitly advertised types
             // that also pass the pinned upstream feature gates.
-            val breathingEvidence = setOf(39,43,57,74)
+            val optionalEvidence = setOf(13,39,43,57,59,61,66,70,74,88)
             val specs = HistoryTypeSpecs.plan(advertised, s.features).filter {
                 it.parser != null && (it.code in setOf(1,2,5,18,19,37,38,46,56,58,72,73,76,78,86,87) ||
-                    (it.code in breathingEvidence && advertised?.contains(it.code) == true))
+                    (it.code in optionalEvidence && advertised?.contains(it.code) == true))
             }
             val store = HelioHistoryStore(repo, id, zone)
             val prefs = context.getSharedPreferences("helio-history-cursors", Context.MODE_PRIVATE)
@@ -343,7 +351,7 @@ class HelioNativeSource(
                 if (!gatt.connected.value) break
                 say("Sync ${index+1}/${specs.size} · ${spec.type}")
                 val key = "cursor_" + spec.code
-                val optional = spec.code in breathingEvidence
+                val optional = spec.code in optionalEvidence
                 // Evidence capture is limited to recent sleep data; never trigger a historical bulk fetch.
                 val earliest = now - (if (optional) 2L else 30L) * 86400
                 var cursor = prefs.getLong(key, now - (if (optional) 2L else 7L) * 86400).coerceIn(earliest, now)
@@ -366,7 +374,7 @@ class HelioNativeSource(
                                         val detail = client.fetch(spec.followedBy.code, cursor, zone)
                                         if (detail is GdspFetch.Chunk) {
                                             val decoded = HistoryTypeSpecs.forCode(spec.followedBy.code)?.parser?.parse(detail.payload, ParseContext(detail.headerTime))
-                                            if (decoded is ParseResult.Success) store.accept(decoded.records)
+                                            if (decoded is ParseResult.Success) store.accept(decoded.records, spec.followedBy.code)
                                         } else if (detail is GdspFetch.Failed) failures++
                                     }
                                     // Each cursor advances only after records were written; repeat a revised sleep day on next sync.
@@ -385,7 +393,7 @@ class HelioNativeSource(
                 if (rounds > 48) { if (optional) optionalFailures++ else failures++ }
             }
             store.refreshDays()
-            val complete = specs.any { it.code !in breathingEvidence } && failures == 0 && gatt.connected.value
+            val complete = specs.any { it.code !in optionalEvidence } && failures == 0 && gatt.connected.value
             publishHistoryState(ready=true, syncing=false, completed=complete,
                 error=if (complete) null else "Helio history incomplete")
             if (count > 0) {
@@ -393,7 +401,7 @@ class HelioNativeSource(
                 CloudSleepSettings.schedule(context, immediate = true)
                 CloudActivityScheduler.afterOffload(context)
             }
-            HelioLab.historyStatus.value=if (specs.isEmpty()) "No supported history types" else "$count records · $failures incomplete types" + (if (optionalFailures > 0) " · $optionalFailures optional breathing types unavailable" else "")
+            HelioLab.historyStatus.value=if (specs.isEmpty()) "No supported history types" else "$count records · $failures incomplete types" + (if (optionalFailures > 0) " · $optionalFailures optional evidence types unavailable" else "")
             say("Authenticated · history pass finished")
         } finally {
             listeners.cancel()

@@ -200,6 +200,34 @@ class HelioNativeIntegrationTest {
         } finally { db.close() }
     }
 
+    @Test fun extendedVendorFieldsArePreservedWithoutReplacingAlkeMetrics() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), WhoopDatabase::class.java)
+            .allowMainThreadQueries().build()
+        try {
+            val repo = WhoopRepository(db)
+            val id = HelioLab.ID
+            repo.upsertDevice(id,null,"Helio extended fixture")
+            val ts = System.currentTimeMillis()/1000 - 3600
+            val mapper = HelioHistoryStore(repo,id,ZoneOffset.UTC)
+            val records = listOf<HistoryRecord>(
+                DailyMaxHeartRate(ts,0,178), RecoveryHeartRate(ts,listOf(150,140,130)),
+                TodayActivityExtended(ts,1,0,0,5,6,7,8,9,10,11,1200),
+                RestHrRealtime(ts,0,55,57,1), SleepBreathRate(ts,0,14,25,1),
+                ActivitySample(ts,1,12,8,65,null))
+            repeat(2) { mapper.accept(records) }
+            suspend fun evidence(kind: String) = org.json.JSONObject(
+                repo.stepEvidenceEvents(id,kind,ts-1,ts+1,10).single().payloadJSON)
+            assertEquals(178,evidence("helio_daily_max_exercise_hr").getInt("value"))
+            assertEquals(3,evidence("helio_recovery_hr_raw").getJSONArray("samples").length())
+            assertEquals(1200,evidence("helio_extended_activity_raw").getInt("distanceCm"))
+            assertEquals(57,evidence("helio_rhr_baseline_raw").getInt("baseline"))
+            assertEquals(25,evidence("helio_resp_quality_raw").getInt("snr"))
+            assertEquals(12,evidence("helio_activity_detail").getInt("intensity"))
+            assertEquals(8,evidence("helio_minute_steps").getInt("value"))
+            assertTrue(repo.rrIntervalsForDevice(id,ts-1,ts+1).isEmpty())
+        } finally { db.close() }
+    }
+
     @Test fun helioBatteryUsesOnlyReportedPercentage() {
         assertTrue(HelioLab.enabled)
         assertEquals(HeaderBatteryDisplay.State.Charge(72.0,false),

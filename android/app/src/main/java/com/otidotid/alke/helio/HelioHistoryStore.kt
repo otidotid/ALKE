@@ -22,6 +22,14 @@ internal class HelioHistoryStore(private val repo: WhoopRepository, private val 
             events += EventEntry(ts, "helio_"+kind, JSONObject().put("value", value).toString())
             touched += date(ts)
         }
+        // Vendor fields are preserved as provenance, never substituted for
+        // ALKE-derived scores or converted from unverified units.
+        fun fields(vararg pairs: Pair<String,Any?>): JSONObject = JSONObject().apply {
+            for ((key, v) in pairs) {
+                if (v == null || (v is Float && !v.isFinite()) || (v is Double && !v.isFinite())) continue
+                put(key,v)
+            }
+        }
         // Keep vendor observations separate from ALKE scores. Preserve fields
         // without assigning an apnea/hypopnea label or treating ODI as AHI.
         fun breathingEvidence(ts: Long, kind: String, payload: JSONObject) {
@@ -44,6 +52,11 @@ internal class HelioHistoryStore(private val repo: WhoopRepository, private val 
                     if (r.isWorn) {
                         r.heartRate?.let { hr += HrRow(r.timestamp, it) }
                         if (r.steps in 0..254) event(r.timestamp, "minute_steps", r.steps)
+                        val extra = fields("rawMode" to r.rawMode,"mode" to r.mode,"intensity" to r.intensity)
+                        r.sleepExtra?.let { extra.put("sleepExtra",fields("retain" to it.retain,
+                            "sleepPostureAndProb" to it.sleepPostureAndProb,"sleepProbDeep" to it.sleepProbDeep,
+                            "sleepProbRem" to it.sleepProbRem)) }
+                        breathingEvidence(r.timestamp,"activity_detail",extra)
                     }
                 }
                 is SecondHeartRate -> r.heartRate?.let { hr += HrRow(r.timestamp, it) }
@@ -51,10 +64,52 @@ internal class HelioHistoryStore(private val repo: WhoopRepository, private val 
                 is HrvRmssd -> if (r.rmssd in 1..250) event(r.timestamp, "rmssd", r.rmssd)
                 is HrvSdnn -> if (r.sdnnMs in 1.0..400.0) event(r.timestamp, "sdnn", r.sdnnMs)
                 is RestingHeartRate -> if (r.heartRate in 30..120) event(r.timestamp, "rhr", r.heartRate)
-                is RestHrRealtime -> if (r.realtimeRestHr in 30..120) event(r.timestamp, "rhr_realtime", r.realtimeRestHr)
-                is SpO2Reading -> if (r.isPlausible) event(r.timestamp, "spo2", r.spo2)
-                is SleepSpO2Sample -> if (r.spo2 in 80..100) event(r.timestamp, "sleep_spo2", r.spo2)
-                is SleepBreathRate -> if (r.breathRate in 4..40) event(r.timestamp, "resp", r.breathRate)
+                is RestHrRealtime -> {
+                    if (r.realtimeRestHr in 30..120) event(r.timestamp, "rhr_realtime", r.realtimeRestHr)
+                    breathingEvidence(r.timestamp,"rhr_baseline_raw",fields("baseline" to r.restHrBaseline,"level" to r.level))
+                }
+                is SpO2Reading -> if (r.isPlausible) {
+                    event(r.timestamp, "spo2", r.spo2)
+                    r.history?.let { breathingEvidence(r.timestamp,"spo2_history_raw",
+                        fields("auto" to r.isAuto,"history" to JSONArray(it))) }
+                }
+                is SleepSpO2Sample -> if (r.spo2 in 80..100) {
+                    event(r.timestamp, "sleep_spo2", r.spo2)
+                    val payload = fields("timeRaw" to r.time)
+                    r.v2?.let {
+                        fun enc(v: ByteArray) = android.util.Base64.encodeToString(v,android.util.Base64.NO_WRAP)
+                        payload.put("high",enc(it.high)).put("low",enc(it.low))
+                            .put("signalQuality",enc(it.signalQuality)).put("extend",enc(it.extend))
+                    }
+                    breathingEvidence(r.timestamp,"sleep_spo2_quality_raw",payload)
+                }
+                is SleepBreathRate -> if (r.breathRate in 4..40) {
+                    event(r.timestamp, "resp", r.breathRate)
+                    breathingEvidence(r.timestamp,"resp_quality_raw",fields("snr" to r.snr,"channel" to r.channel))
+                }
+                is DailyMaxHeartRate -> if (r.heartRate in 30..220)
+                    breathingEvidence(r.timestamp,"daily_max_exercise_hr",fields("value" to r.heartRate))
+                is RecoveryHeartRate -> breathingEvidence(r.timestamp,"recovery_hr_raw",
+                    fields("trackId" to r.trackId,"samples" to JSONArray(r.samples)))
+                is TodayActivityExtended -> breathingEvidence(r.timestamp,"extended_activity_raw",fields(
+                    "version" to r.version,"distanceType" to r.distanceType,"floorCount" to r.floorCount,
+                    "runDuration" to r.runDuration,"fatBurnDuration" to r.fatBurnDuration,
+                    "standDuration" to r.standDuration,"walkDuration" to r.walkDuration,"sitDuration" to r.sitDuration,
+                    "steps" to r.steps,"calories" to r.calories,"distanceCm" to r.distanceCm))
+                is PaiRecord -> breathingEvidence(r.timestamp,"pai_vendor",fields(
+                    "dailyPai" to r.dailyPai,"totalPai" to r.totalPai,"lowZonePai" to r.lowZonePai,
+                    "mediumZonePai" to r.mediumZonePai,"highZonePai" to r.highZonePai,
+                    "lowZoneMinutes" to r.lowZoneMinutes,"mediumZoneMinutes" to r.mediumZoneMinutes,
+                    "highZoneMinutes" to r.highZoneMinutes,"restHr" to r.restHr,"maxHr" to r.maxHr))
+                is SportEffect -> breathingEvidence(r.timestamp,"sport_effect_vendor",fields(
+                    "maximalHeartRate" to r.maximalHeartRate,"epoc" to r.epoc,"vo2max" to r.vo2max,
+                    "aerobicTrainingEffect" to r.aerobicTrainingEffect,"anaerobicTrainingEffect" to r.anaerobicTrainingEffect,
+                    "recoveryTimeMinutes" to r.recoveryTimeMinutes,"trainingLoadWeekly" to r.trainingLoadWeekly,
+                    "trainingLoadMonthly" to r.trainingLoadMonthly,"optimalLoadMin" to r.optimalLoadMin,
+                    "optimalLoadMax" to r.optimalLoadMax,"lastValidVo2max" to r.lastValidVo2max))
+                is RawHistoryRecord -> if (r.code == 66 && r.raw.size in 1..65536)
+                    breathingEvidence(r.timestamp,"sleep_plan_raw",fields("type" to r.code,
+                        "rawBase64" to android.util.Base64.encodeToString(r.raw,android.util.Base64.NO_WRAP)))
                 is SpO2OsaEvent -> {
                     // Separate the short alternate format from the primary type
                     // so it cannot replace the longer record at the same timestamp.
@@ -79,7 +134,10 @@ internal class HelioHistoryStore(private val repo: WhoopRepository, private val 
                         JSONObject().put("type", 57).put("tzQuarters", r.tzQuarters)
                             .put("rawBase64", android.util.Base64.encodeToString(r.raw, android.util.Base64.NO_WRAP)))
                 }
-                is SkinTemperatureSample -> r.skinCelsius?.let { event(r.timestamp, "temp_c", it) }
+                is SkinTemperatureSample -> {
+                    r.skinCelsius?.let { event(r.timestamp, "temp_c", it) }
+                    r.ambientCentiCelsius?.let { breathingEvidence(r.timestamp,"ambient_temp_raw",fields("centiCelsius" to it)) }
+                }
                 is StressSample -> if (!r.isLikelyGap && r.stress in 1..100) event(r.timestamp, "vendor_stress", r.stress)
                 is SleepResult -> {
                     val main = r.mainStages.filter { it.stop >= it.start && it.type != SleepStageType.UNKNOWN }
@@ -87,6 +145,9 @@ internal class HelioHistoryStore(private val repo: WhoopRepository, private val 
                         val start = r.resolveTime(main.first().start, zone)
                         val end = r.resolveTime(r.mainSleepEndFixed.takeIf { it > main.first().start } ?: main.last().stop+1, zone)
                         saveSleep(start, end, main, r)
+                        breathingEvidence(end,"sleep_result_vendor",fields("startTs" to start,"endTs" to end,
+                            "sleepScore" to r.sleepScore,"averageHeartRate" to r.averageHeartRate,
+                            "onBedTimeRaw" to r.onBedTime,"offBedTimeRaw" to r.offBedTime,"version" to r.version))
                     }
                     for (nap in r.shortSleeps) {
                         val start = r.resolveTime(nap.start, zone)
@@ -104,6 +165,11 @@ internal class HelioHistoryStore(private val repo: WhoopRepository, private val 
                         6,7 -> "Swimming"; 15,224 -> "Hiking"; 40 -> "Treadmill walk"; 52 -> "Strength training"
                         else -> "Other"
                     }
+                    breathingEvidence(r.timestamp,"workout_summary_vendor",fields(
+                        "sportType" to r.sportType,"subtype" to r.subtype,"totalTime" to r.totalTime,
+                        "exerciseTime" to r.exerciseTime,"minHeartRate" to r.minHeartRate,
+                        "aerobicTrainingEffect" to r.aerobicTrainingEffect,"anaerobicTrainingEffect" to r.anaerobicTrainingEffect,
+                        "trainingLoad" to r.trainingLoad,"vo2max" to r.vo2max))
                     repo.saveCandidateWorkoutsNoOverlap(listOf(WorkoutRow(
                         deviceId = id, startTs = r.timestamp, endTs = end, sport = sport, source = "helio",
                         durationS = r.exerciseTime?.takeIf { it in 1..duration }?.toDouble() ?: duration.toDouble(),
@@ -112,7 +178,12 @@ internal class HelioHistoryStore(private val repo: WhoopRepository, private val 
                         steps = r.steps?.takeIf { it >= 0 }
                     )))
                 }
-                is WorkoutDetail -> r.heartRate.forEach { (ms,bpm) -> if (goodTime(ms/1000) && bpm in 30..220) hr += HrRow(ms/1000,bpm) }
+                is WorkoutDetail -> {
+                    r.heartRate.forEach { (ms,bpm) -> if (goodTime(ms/1000) && bpm in 30..220) hr += HrRow(ms/1000,bpm) }
+                    val rawEvents = JSONArray()
+                    r.events.forEach { (ms,code) -> rawEvents.put(fields("epochMs" to ms,"code" to code)) }
+                    if (rawEvents.length()>0) breathingEvidence(r.timestamp,"workout_events_raw",fields("events" to rawEvents))
+                }
                 else -> Unit
             }
         }

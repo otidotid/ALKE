@@ -434,6 +434,8 @@ fun TodayScreen(
         }
     }
     val hypopneaReadContext = LocalContext.current
+    val hypopneaSync by remember(viewModel) { SleepHypopneaData.syncStates(viewModel) }
+        .collectAsStateWithLifecycle(initialValue = SleepHypopneaData.currentSyncState(viewModel))
     // v617: completed-night CVHR screening. Only changed days / sync transitions
     // trigger a database scan; per-second live HR is not a dependency.
     var todayHypopnea by remember { mutableStateOf(
@@ -443,14 +445,16 @@ fun TodayScreen(
     ) }
     LaunchedEffect(
         days, viewModel.activeStrapId, liveSnap.backfilling,
-        liveSnap.analyzingHistory, liveSnap.lastSyncAt,
+        liveSnap.analyzingHistory, liveSnap.lastSyncAt, hypopneaSync,
     ) {
-        todayHypopnea = if (liveSnap.backfilling || liveSnap.analyzingHistory) {
+        todayHypopnea = if (liveSnap.backfilling || liveSnap.analyzingHistory || hypopneaSync.busy) {
             com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Assessment(
                 com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.WAITING,
             )
         } else try {
-            SleepHypopneaData.latest(hypopneaReadContext, viewModel.repo, viewModel.activeStrapId)
+            SleepHypopneaData.latest(hypopneaReadContext, viewModel.repo, viewModel.activeStrapId,
+                syncInProgress = hypopneaSync.busy,
+                canPin = { !SleepHypopneaData.currentSyncState(viewModel).busy })
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
         } catch (_: Exception) {

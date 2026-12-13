@@ -127,7 +127,7 @@ internal fun SleepBreathingExpandableCard(
     // Once a completed-night result is pinned, unrelated daytime sync cannot restart its AI interpretation.
     val waitingForNight = sync.busy && !assessment.isReady
     LaunchedEffect(expanded, activeId, wakeDay, assessment, startTs, endTs, waitingForNight, permitted) {
-        if (!expanded || !permitted || waitingForNight || attempted || wakeDay == null) return@LaunchedEffect
+        if ((!expanded && SleepBreathingInsight.coverage(assessment, durationSeconds) < 0.50) || !permitted || waitingForNight || attempted || wakeDay == null) return@LaunchedEffect
         val day = runCatching { java.time.LocalDate.parse(wakeDay) }.getOrNull() ?: return@LaunchedEffect
         val selectedWake = endTs ?: day.atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toEpochSecond()
         val observed = try {
@@ -165,7 +165,7 @@ internal fun SleepBreathingExpandableCard(
             Text("Sleep Irreg", modifier = Modifier.weight(1f), style = AlkeType.subhead,
                 color = Palette.textPrimary)
             Column(horizontalAlignment = Alignment.End) {
-                Text(SleepBreathingInsight.displayStatus(assessment, durationSeconds), style = AlkeType.subhead,
+                Text(SleepBreathingInsight.displayStatus(assessment, durationSeconds, answer?.normalized), style = AlkeType.subhead,
                     color = riskColor(assessment.risk))
                 if (assessment.isReady) {
                     Text("Screening estimate", style = AlkeType.footnote,

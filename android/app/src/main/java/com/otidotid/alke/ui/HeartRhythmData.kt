@@ -28,7 +28,7 @@ internal object HeartRhythmData {
             val reports = mutableListOf<String>()
             val pulseObservations = mutableListOf<HeartRhythmEngine.PulseObservation>()
             var measuredIntervals = 0
-            for (id in repo.hypopneaSourceIds(activeId).distinct()) {
+            for (id in repo.recordedPulseSourceIds(start,end)) {
                 // Descriptive pulse observations remain useful when an ordered beat screen
                 // cannot run. Never convert HR averages to synthetic intervals.
                 val sourceLabel = "Wearable source ${id.hashCode().toUInt().toString(16)}"

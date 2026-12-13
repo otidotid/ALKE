@@ -155,8 +155,8 @@ internal fun SleepBreathingExpandableCard(
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(Icons.Filled.Bedtime, contentDescription = null, tint = Palette.restColor,
                 modifier = Modifier.size(20.dp))
-            Text("Sleep Irreg", modifier = Modifier.weight(1f), style = AlkeType.subhead,
-                color = Palette.textPrimary)
+            Text("Sleep Irregularities", modifier = Modifier.weight(1f), style = AlkeType.subhead,
+                color = Palette.textPrimary, softWrap = true)
             Column(horizontalAlignment = Alignment.End) {
                 Text(SleepBreathingInsight.displayStatus(assessment, durationSeconds, answer?.normalized), style = AlkeType.subhead,
                     color = riskColor(assessment.risk))

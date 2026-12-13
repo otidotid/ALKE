@@ -66,6 +66,17 @@ internal fun HeartRhythmCard(vm: AppViewModel, startTs: Long?, endTs: Long?, ini
     val status = current?.status
     val category = current?.let { HeartRhythmData.finalCategory(it, answer?.normalized) }
         ?: if (startTs != null && endTs != null && (reading || sync.busy)) "Analyzing…" else "-"
+    // The result and evidence sufficiency are separate. Never label unclassified
+    // pulse-only data as absence of arrhythmia.
+    val resultLabel = when (category) {
+        "Normal" -> "No Arrhythmia Detected"
+        "Arrhythmia", "AFib" -> "Arrhythmia Risk"
+        "-" -> if (startTs != null && endTs != null && current == null) "Not Assessed" else "No Data"
+        "Analyzing…" -> "Not Assessed"
+        else -> "Not Assessed"
+    }
+    val assessmentLabel = if (category in listOf("Normal", "Arrhythmia", "AFib"))
+        "Complete Assessment" else "Limited Assessment"
     val tint = when {
         category == "-" || category == "Analyzing…" -> Palette.textTertiary
         category == "Limited Assessment" -> Color(0xFFE9B968)
@@ -92,11 +103,9 @@ internal fun HeartRhythmCard(vm: AppViewModel, startTs: Long?, endTs: Long?, ini
             Icon(Icons.Filled.Favorite, contentDescription = null, tint = Palette.restColor, modifier = Modifier.size(20.dp))
             Text("Arrhythmia Risk", modifier = Modifier.weight(1f), style = AlkeType.subhead, color = Palette.textPrimary)
             Column(horizontalAlignment = Alignment.End) {
-                Text(category,
-                    style = AlkeType.subhead, color = tint)
-                current?.let { summary ->
-                    Text(summary.displayDetail, style = AlkeType.footnote, color = Palette.textTertiary)
-                }
+                Text(resultLabel,
+                    style = AlkeType.subhead, color = tint, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                Text(assessmentLabel, style = AlkeType.footnote, color = Palette.textTertiary)
             }
         }
         if (expanded) {

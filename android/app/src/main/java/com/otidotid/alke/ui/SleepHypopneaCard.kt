@@ -127,7 +127,7 @@ internal fun SleepBreathingExpandableCard(
     // Once a completed-night result is pinned, unrelated daytime sync cannot restart its AI interpretation.
     val waitingForNight = sync.busy && !assessment.isReady
     LaunchedEffect(expanded, activeId, wakeDay, assessment, startTs, endTs, waitingForNight, permitted) {
-        if ((!expanded && SleepBreathingInsight.coverage(assessment, durationSeconds) < 0.50) || !permitted || waitingForNight || attempted || wakeDay == null) return@LaunchedEffect
+        if ((!expanded && durationSeconds == null && !assessment.isReady) || !permitted || waitingForNight || attempted || wakeDay == null) return@LaunchedEffect
         val day = runCatching { java.time.LocalDate.parse(wakeDay) }.getOrNull() ?: return@LaunchedEffect
         val selectedWake = endTs ?: day.atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toEpochSecond()
         val observed = try {
@@ -143,6 +143,17 @@ internal fun SleepBreathingExpandableCard(
             attempted = true
         }
     }
+    val screening = SleepBreathingInsight.displayStatus(assessment, durationSeconds, answer?.normalized)
+    val hasRecordedEvidence = assessment.isReady || assessment.validMinutes > 0 ||
+        assessment.spo2Samples > 0 || assessment.respiratorySamples > 0 ||
+        (assessment.vendorDesaturationRecords ?: 0) > 0
+    val resultLabel = when (screening) {
+        "Normal" -> "Low Disturbance Signal"
+        "Sleep Apnea" -> "Sleep Apnea Risk"
+        else -> if (hasRecordedEvidence || durationSeconds != null) "Not Assessed" else "No Data"
+    }
+    val assessmentLabel = if (assessment.isReady && SleepBreathingInsight.coverage(assessment,durationSeconds) >= 0.50)
+        "Complete Assessment" else "Limited Assessment"
     val hypopneaFallback = if (assessment.isReady) "The combined overnight signal is ${SleepBreathingInsight.abnormalitySignal(assessment).label.lowercase()}. Partial airflow reductions cannot be identified separately from these wearable observations." else "Available sleep observations cannot identify partial airflow reductions."
     val apneaFallback = if (assessment.vendorBreathingSupport) "Repeated vendor-recorded oxygen drops support an elevated combined overnight screening signal. This does not establish airflow loss or an event subtype." else when (assessment.risk) {
         SleepHypopneaRiskEngine.Risk.LOW -> "Few recurring pulse disturbances were observed in the usable overnight recording."
@@ -158,12 +169,9 @@ internal fun SleepBreathingExpandableCard(
             Text("Sleep Irregularities", modifier = Modifier.weight(1f), style = AlkeType.subhead,
                 color = Palette.textPrimary, softWrap = true)
             Column(horizontalAlignment = Alignment.End) {
-                Text(SleepBreathingInsight.displayStatus(assessment, durationSeconds, answer?.normalized), style = AlkeType.subhead,
-                    color = riskColor(assessment.risk))
-                if (assessment.isReady) {
-                    Text("Screening estimate", style = AlkeType.footnote,
-                        color = Palette.textTertiary)
-                }
+                Text(resultLabel, style = AlkeType.subhead,
+                    color = riskColor(assessment.risk), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                Text(assessmentLabel, style = AlkeType.footnote, color = Palette.textTertiary)
             }
         }
         if (expanded) {

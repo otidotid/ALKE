@@ -76,13 +76,15 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
         catch (_: Exception) { attempted = true }
     }
     val status = current?.status
-    val pulseOnly = status == HeartRhythmEngine.Status.INSUFFICIENT && current?.pulseTrend != null
-    val tint = when (status) {
+    val tint = when {
+        (current?.dashMatchingWindows ?: 0) > 0 -> Color(0xFFE9B968)
+        else -> when (status) {
         HeartRhythmEngine.Status.REGULAR -> Palette.restColor
         HeartRhythmEngine.Status.POSSIBLE_AFIB -> Color(0xFFF08283)
         HeartRhythmEngine.Status.IRREGULAR -> Color(0xFFE9B968)
         HeartRhythmEngine.Status.CANNOT_DETERMINE -> Color(0xFFE9B968)
         else -> Palette.textTertiary
+        }
     }
     val fallback = when(status) {
         HeartRhythmEngine.Status.REGULAR -> "No high or ambiguous irregularity patterns in the eligible segments."
@@ -98,11 +100,10 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
             Icon(Icons.Filled.Favorite, contentDescription = null, tint = Palette.restColor, modifier = Modifier.size(20.dp))
             Text("Heart Rhythm", modifier = Modifier.weight(1f), style = AlkeType.subhead, color = Palette.textPrimary)
             Column(horizontalAlignment = Alignment.End) {
-                Text(if (pulseOnly) "PULSE OBSERVED" else status?.label ?: if (reading || sync.busy) "READING SIGNAL" else "UNAVAILABLE",
+                Text(current?.displayStatus ?: if (reading || sync.busy) "READING SIGNAL" else "UNAVAILABLE",
                     style = AlkeType.subhead, color = tint)
                 current?.let { summary ->
-                    val coverage = if (pulseOnly) "${summary.pulseTrend?.minutes ?: 0} min HR recorded" else "${summary.analyzedMinutes} min rhythm assessed"
-                    Text(coverage, style = AlkeType.footnote, color = Palette.textTertiary)
+                    Text(summary.displayDetail, style = AlkeType.footnote, color = Palette.textTertiary)
                 }
             }
         }
@@ -120,9 +121,6 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
             }
             Text(answer ?: listOfNotNull(fallback, experimental).joinToString(" "),
                 style = AlkeType.body, color = Palette.textPrimary)
-            if (status == HeartRhythmEngine.Status.INSUFFICIENT) {
-                current?.inputReport?.forEach { report -> Text(report, style = AlkeType.footnote, color = Palette.textSecondary) }
-            }
             if (answer == null && permitted && !attempted) {
                 Text(if (current == null) "Reading signal…" else "Analyzing rhythm history…",
                     style = AlkeType.footnote, color = Palette.textSecondary)

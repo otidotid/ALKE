@@ -38,8 +38,8 @@ internal object SleepBreathingInsight {
     internal fun displayStatus(a: SleepHypopneaRiskEngine.Assessment): String =
         when (a.risk) {
             SleepHypopneaRiskEngine.Risk.LOW -> "LOW SIGNAL"
-            SleepHypopneaRiskEngine.Risk.MEDIUM,
-            SleepHypopneaRiskEngine.Risk.HIGH -> "CANNOT DETERMINE"
+            SleepHypopneaRiskEngine.Risk.MEDIUM -> "ELEVATED SIGNAL"
+            SleepHypopneaRiskEngine.Risk.HIGH -> "HIGH SIGNAL"
             SleepHypopneaRiskEngine.Risk.WAITING -> "AWAITING SLEEP"
             SleepHypopneaRiskEngine.Risk.UNAVAILABLE -> "INSUFFICIENT SIGNAL"
         }
@@ -83,11 +83,11 @@ internal object SleepBreathingInsight {
         return listOf(
             "Selected local wake date: $day",
             "Sleep Abnormalities card (exploratory combined CVHR signal): ${abnormalitySignal(a).label}",
-            "Displayed status: ${displayStatus(a)}. Low signal is not proof of normal breathing. Cannot determine means elevated/high screening signal with event type unresolved, not missing sleep records. Insufficient signal means the screening did not qualify, not that all health data are absent.",
+            "Displayed status: ${displayStatus(a)}. Low signal is not proof of normal breathing. Elevated/high screening signal means event type unresolved, not missing sleep records. Insufficient signal means the screening did not qualify, not that all health data are absent.",
             "Hypopnea-specific category: not distinguishable; airflow and clinical event labels unavailable.",
             "CVHR patterns per observed hour: ${a.cvhrPatternsPerHour?.takeIf { it.isFinite() } ?: "unavailable"}; NOT AHI.",
             "Observed pulse minutes: ${a.validMinutes}; source: ${a.source ?: "unknown"}; actual R-R used: ${a.usedRr}.",
-            "Supporting recorded oxygen samples: ${a.spo2Samples}; breathing-rate samples: ${a.respiratorySamples}. Counts only, no values or waveform. Zero means no supporting observations, not zero events.",
+            "SELECTED NIGHT ONLY — supporting recorded oxygen samples: ${a.spo2Samples}; breathing-rate samples: ${a.respiratorySamples}. Counts only, no values or waveform. Zero means no supporting observations, not zero events.",
             "7-day screening history: " + summary(bounded.filter { !it.first.isBefore(day.minusDays(6)) }),
             "14-day screening history: " + summary(bounded),
             "Missing nights are not normal nights. Categories are unvalidated wearable proxies, not clinical apnea or hypopnea diagnoses."
@@ -99,13 +99,13 @@ internal object SleepBreathingInsight {
         val day = java.time.Instant.ofEpochSecond(wakeTs).atZone(ZoneId.systemDefault()).toLocalDate()
         val history = recordedHistory.mapNotNull { row -> row.screening?.let { row.day to it } }
         val data = evidence(day, a, history) + "\n" + SleepBreathingHistory.describe(day, recordedHistory) +
-            "\nAdditional source-specific observations:\n" + signalEvidence
+            "\nSELECTED NIGHT ONLY — additional source-specific observations (not 7/14-day totals):\n" + signalEvidence
         val cloud = CloudCoachClient()
         if (!cloud.configured || !allowed(context)) return null
         return try {
             val result = cloud.ask(
                 context = context, conversationId = null,
-                question = "Write exactly two plain-text paragraphs with the required prefixes HYPOPNEA: and APNEA: on separate lines, 1 to 2 concise sentences each. HYPOPNEA: interpret the recorded oxygen and respiratory observations in the selected sleep and dated 7/14-day history, explicitly explain that these signals cannot determine a hypopnea-specific category or identify partial airflow reductions. APNEA: interpret the supplied CVHR screening and its actual assessed-night history as a combined breathing-disturbance proxy, not proof of apnea events. The UI provides a separate fixed limitation and doctor-consultation footer; do not include generic disclaimers, consultation advice, or next steps in either paragraph. Do not imply a low result excludes apnea. Distinguish sleep-history coverage from screening coverage; missing values are unknown. If screening is insufficient, use actual per-source usable beat/pulse coverage and wear support to identify why; do not claim the user lacks all sleep data. Do not present these engineering eligibility percentages as probabilities of disease. Explain relevant changes compared with personal history only if supported. No fabricated categories, event counts, AHI, diagnosis, sensor lecture, headings other than the two prefixes, or medical recommendations. Keep each paragraph under 90 words.",
+                question = "Write in simple, natural, conclusion-first language. Maximum 45 words per paragraph. Do not list technical sensor counts unless needed. Selected-night sample counts, medians, and coverage apply ONLY to the selected night; never describe them as 7/14-day totals. Distinguish measured minutes from confirmed-wear minutes. Historical rows are separate dated nightly aggregates; if only one night qualifies for CVHR, do not infer a trend. Write exactly two plain-text paragraphs with the required prefixes HYPOPNEA: and APNEA: on separate lines, 1 to 2 concise sentences each. HYPOPNEA: interpret the recorded oxygen and respiratory observations in the selected sleep and dated 7/14-day history, explicitly explain that these signals cannot determine a hypopnea-specific category or identify partial airflow reductions. APNEA: interpret the supplied CVHR screening and its actual assessed-night history as a combined breathing-disturbance proxy, not proof of apnea events. The UI provides a separate fixed limitation and doctor-consultation footer; do not include generic disclaimers, consultation advice, or next steps in either paragraph. Do not imply a low result excludes apnea. Distinguish sleep-history coverage from screening coverage; missing values are unknown. If screening is insufficient, use actual per-source usable beat/pulse coverage and wear support to identify why; do not claim the user lacks all sleep data. Do not present these engineering eligibility percentages as probabilities of disease. Explain relevant changes compared with personal history only if supported. No fabricated categories, event counts, AHI, diagnosis, sensor lecture, headings other than the two prefixes, or medical recommendations. Keep each paragraph under 45 words.",
                 recentMessages = emptyList(), healthContext = data,
                 systemPrompt = "ALKE Sleep Breathing Insight. Explain only this module's explicit evidence. Never set or change scores. CVHR is an exploratory combined disturbance proxy. Distinguish unavailable data from low risk. No other health context or conversation memory.",
                 isolatedContext = true, personalDataConsent = true,

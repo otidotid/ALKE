@@ -75,12 +75,14 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
     val status = current?.status
     val tint = when (status) {
         HeartRhythmEngine.Status.REGULAR -> Palette.restColor
-        HeartRhythmEngine.Status.IRREGULAR -> Color(0xFFF08283)
+        HeartRhythmEngine.Status.POSSIBLE_AFIB -> Color(0xFFF08283)
+        HeartRhythmEngine.Status.IRREGULAR -> Color(0xFFE9B968)
         HeartRhythmEngine.Status.CANNOT_DETERMINE -> Color(0xFFE9B968)
         else -> Palette.textTertiary
     }
     val fallback = when(status) {
         HeartRhythmEngine.Status.REGULAR -> "No high or ambiguous irregularity patterns in the eligible segments."
+        HeartRhythmEngine.Status.POSSIBLE_AFIB -> "Consecutive eligible pulse-interval windows matched the experimental AF-like pattern criteria. Other rhythms or sensor artifacts can resemble AFib."
         HeartRhythmEngine.Status.IRREGULAR -> "Recurring high pulse-interval variability was observed. The specific rhythm has not been identified."
         HeartRhythmEngine.Status.CANNOT_DETERMINE -> "An isolated, ambiguous or conflicting pattern was observed. Rhythm type remains unresolved."
         else -> "There is insufficient eligible stationary, worn beat-interval evidence to assess rhythm."
@@ -108,7 +110,7 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
                 Text("AI unavailable · local interpretation shown", style = AlkeType.footnote, color = Palette.textSecondary)
             }
             HorizontalDivider(color = Palette.textTertiary.copy(alpha = 0.18f))
-            Text("Exploratory wearable estimates only, not a diagnosis. AFib cannot be confirmed or excluded by this screen. If irregularity recurs or symptoms occur, consult a doctor for an ECG. Seek urgent medical help for chest pain, fainting or severe breathlessness.",
+            Text("Experimental wearable estimates only; AF-like screening is not validated for this wearable and is not a diagnosis. AFib cannot be confirmed or excluded by this screen. If irregularity recurs or symptoms occur, consult a doctor for an ECG. Seek urgent medical help for chest pain, fainting or severe breathlessness.",
                 style = AlkeType.footnote, color = Palette.textTertiary)
         }
     }

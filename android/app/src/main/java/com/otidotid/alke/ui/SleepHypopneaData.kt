@@ -189,8 +189,12 @@ internal object SleepHypopneaData {
                 fun value(event: com.otidotid.alke.data.EventRow): Double? =
                     runCatching { org.json.JSONObject(event.payloadJSON).optDouble("value") }
                         .getOrNull()?.takeIf { it.isFinite() }
-                val wear = repo.stepEvidenceEvents(id, "helio_minute_wear", startTs, endTs - 1L, 2000)
-                    .filter { value(it) == 1.0 }.mapTo(HashSet()) { it.ts / 60L }
+                val wear = com.otidotid.alke.analytics.WearAwareStepsInputs.confirmedHelioMinutes(
+                    repo.stepEvidenceEvents(id, "helio_minute_wear", startTs, endTs - 1L, 2000)
+                        .map { it.ts to value(it) },
+                    repo.stepEvidenceEvents(id, "helio_minute_steps", startTs, endTs - 1L, 2000)
+                        .map { it.ts to value(it) },
+                )
                 val spo2 = repo.stepEvidenceEvents(id, "helio_sleep_spo2", startTs, endTs - 1L, 65000)
                     .count { value(it)?.let { v -> v in 80.0..100.0 } == true }
                 val resp = repo.stepEvidenceEvents(id, "helio_resp", startTs, endTs - 1L, 65000)

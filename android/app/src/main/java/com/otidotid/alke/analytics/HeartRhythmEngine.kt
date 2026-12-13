@@ -17,43 +17,56 @@ internal object HeartRhythmEngine {
     const val WINDOW = 300L
     // Reference benchmark 49082056722 failed specificity. Candidate stays inactive
     // in user-facing classification until independent validation and review.
-    private const val AFIB_SCREEN_VALIDATED = false
+    internal const val AFIB_SCREEN_VALIDATED = false
+    // Review-only engineering tolerance: accept >=4 measured minutes of a five-minute
+    // bucket. Keep actual duration, interval checks and proportional motion coverage.
+    private const val MIN_OBSERVED_SECONDS = 240L
     enum class Status(val label: String) {
         REGULAR("REGULAR SIGNAL"), IRREGULAR("IRREGULAR"), POSSIBLE_AFIB("POSSIBLE AFIB"),
         CANNOT_DETERMINE("CANNOT DETERMINE"), INSUFFICIENT("INSUFFICIENT SIGNAL")
     }
     enum class Pattern { LOW, HIGH, AF_LIKE, AMBIGUOUS }
     data class Features(val nrmssd: Double, val turningRatio: Double, val entropy: Double)
-    data class Window(val start: Long, val source: String, val pattern: Pattern, val features: Features, val afEvidence: AfibScreen.Evidence? = null)
+    data class Window(val start: Long, val source: String, val pattern: Pattern, val features: Features, val afEvidence: AfibScreen.Evidence? = null,
+                      val observedStart: Long = start, val observedEnd: Long = start + WINDOW) {
+        val observedSeconds get() = (observedEnd - observedStart).coerceIn(0L, WINDOW)
+    }
+    data class WearEvidence(val ts: Long, val worn: Boolean?)
+    fun confirmedWear(start: Long, end: Long, events: List<WearEvidence>): Boolean {
+        val latest = events.filter { it.ts <= start }.maxOfOrNull { it.ts } ?: return false
+        if (events.filter { it.ts == latest }.any { it.worn != true }) return false
+        return events.none { it.ts > start && it.ts < end && it.worn != true }
+    }
     /** Descriptive measured HR is NOT a rhythm classifier. Keep observed pulse coverage
      * separate from eligible ordered-beat coverage, including for Helio. */
     data class PulseObservation(val source: String, val observedMinutes: Int, val minBpm: Double, val maxBpm: Double)
     data class Summary(val from: Long, val to: Long, val windows: List<Window>, val inputReport: List<String> = emptyList(),
                        val pulseObservations: List<PulseObservation> = emptyList(), val measuredIntervals: Int = 0) {
         val hasRecordedInput get() = measuredIntervals > 0 || pulseObservations.any { it.observedMinutes > 0 }
-        val analyzedMinutes get() = windows.size * 5
-        val irregularCount get() = windows.count { it.pattern == Pattern.HIGH || it.pattern == Pattern.AF_LIKE }
+        val analyzedMinutes get() = (windows.sumOf { it.observedSeconds } / 60L).toInt()
+        val irregularCount get() = windows.count { it.pattern == Pattern.HIGH || (AFIB_SCREEN_VALIDATED && it.pattern == Pattern.AF_LIKE) }
         val ambiguousCount get() = windows.count { it.pattern == Pattern.AMBIGUOUS }
         val afLikeCount get() = windows.count { it.pattern == Pattern.AF_LIKE }
-        val longestIrregularMinutes get() = longest { it == Pattern.HIGH || it == Pattern.AF_LIKE }
+        val longestIrregularMinutes get() = longest { it == Pattern.HIGH || (AFIB_SCREEN_VALIDATED && it == Pattern.AF_LIKE) }
         val longestAfLikeMinutes get() = longest { it == Pattern.AF_LIKE }
         private fun longest(qualifies: (Pattern) -> Boolean): Int {
-            var run = 0
-            var best = 0
+            var run = 0L
+            var best = 0L
             var previous: Window? = null
             for (w in windows.sortedBy { it.start }) {
-                run = if (!qualifies(w.pattern)) 0
+                run = if (!qualifies(w.pattern)) 0L
                 else if (previous != null && qualifies(previous.pattern) && previous.source == w.source &&
-                    w.start - previous.start == WINDOW) run + 1 else 1
+                    w.start - previous.start == WINDOW && w.observedStart - previous.observedEnd in 0L..3L)
+                    run + w.observedSeconds else w.observedSeconds
                 best = maxOf(best, run)
                 previous = w
             }
-            return best * 5
+            return (best / 60L).toInt()
         }
         val status get() = when {
             longestAfLikeMinutes >= 10 && AFIB_SCREEN_VALIDATED -> Status.POSSIBLE_AFIB
             longestIrregularMinutes >= 10 -> Status.IRREGULAR
-            irregularCount > 0 || ambiguousCount > 0 -> Status.CANNOT_DETERMINE
+            irregularCount > 0 || ambiguousCount > 0 || afLikeCount > 0 -> Status.CANNOT_DETERMINE
             analyzedMinutes >= 30 -> Status.REGULAR
             else -> Status.INSUFFICIENT
         }
@@ -95,28 +108,31 @@ internal object HeartRhythmEngine {
                 group.size > 1 && group.map { it.ord ?: it.seq }.distinct().size != group.size
             }) return reject("ambiguous within-second beat order")
         val ordered = rows.sortedWith(compareBy<RrInterval> { it.ts }.thenBy { it.ord ?: it.seq })
-        if (ordered.first().ts > start+5 || ordered.last().ts < end-6) return reject("incomplete five-minute recording")
+        val observedStart = ordered.first().ts
+        val observedEnd = minOf(end, ordered.last().ts + 1L)
+        val observedSeconds = observedEnd - observedStart
+        if (observedSeconds < MIN_OBSERVED_SECONDS) return reject("less than four measured minutes")
         val elapsed = (ordered.last().ts-ordered.first().ts).toDouble()
         val intervalSec = ordered.drop(1).sumOf { it.rrMs.toLong() } / 1000.0
         if (abs(intervalSec-elapsed) > 0.10*elapsed) return reject("beat-time inconsistent with elapsed time")
-        val m = motion.filter { it.ts in start until end && it.x.isFinite() && it.y.isFinite() && it.z.isFinite() }
+        val m = motion.filter { it.ts in observedStart until observedEnd && it.x.isFinite() && it.y.isFinite() && it.z.isFinite() }
             .distinctBy { it.ts }.sortedBy { it.ts }
-        if (m.size < 240) return reject("insufficient motion coverage")
+        if (m.size * 300L < observedSeconds * 240L) return reject("insufficient motion coverage")
         val changes = m.zipWithNext().filter { (a,b) -> b.ts-a.ts == 1L }
             .map { (a,b) -> sqrt((b.x-a.x)*(b.x-a.x)+(b.y-a.y)*(b.y-a.y)+(b.z-a.z)*(b.z-a.z)) }
-        if (changes.size < 220) return reject("motion timestamp gaps")
+        if (changes.size * 300L < observedSeconds * 220L) return reject("motion timestamp gaps")
         if (changes.count { it > 0.05 }.toDouble()/changes.size > 0.05 ||
             m.count { (it.dynAccel ?: 0.0) > 0.10 }.toDouble()/m.size > 0.05) return reject("movement exceeds stillness gate")
         val f = features(ordered.map { it.rrMs }) ?: return reject("interval features unavailable")
         val afEvidence = AfibScreen.evaluate(ordered.map { it.rrMs })
         // Experimental AF-like evidence is stronger than generic variability. It is not a diagnosis.
         val pattern = when {
-            afEvidence?.matches == true -> Pattern.AF_LIKE
+            AFIB_SCREEN_VALIDATED && afEvidence?.matches == true -> Pattern.AF_LIKE
             f.nrmssd >= 0.12 && f.entropy >= 0.55 && f.turningRatio in 0.45..0.85 -> Pattern.HIGH
             f.nrmssd < 0.08 && f.entropy < 0.45 -> Pattern.LOW
             else -> Pattern.AMBIGUOUS
         }
-        return Window(start, source, pattern, f, afEvidence)
+        return Window(start, source, pattern, f, afEvidence, observedStart, observedEnd)
     }
 
     /** One time window, one physical source. Prefer conservative uncertainty when sources disagree. */

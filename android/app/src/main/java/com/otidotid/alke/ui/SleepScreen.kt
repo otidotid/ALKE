@@ -620,11 +620,13 @@ fun SleepScreen(
         ),
     ) }
     var hypopneaWakeTs by remember(vm.activeStrapId) { mutableStateOf<Long?>(null) }
+    val hypopneaSync by remember(vm) { SleepHypopneaData.syncStates(vm) }
+        .collectAsStateWithLifecycle(initialValue = SleepHypopneaData.currentSyncState(vm))
     var showHypopneaDetail by remember { mutableStateOf(false) }
     LaunchedEffect(
         days, vm.activeStrapId, night?.session?.startTs, night?.session?.endTs,
         night?.heroOnsetTs, night?.heroWakeTs,
-        sleepRowsReady, freshnessLive.backfilling, freshnessLive.analyzing,
+        sleepRowsReady, freshnessLive.backfilling, freshnessLive.analyzing, hypopneaSync,
     ) {
         val selected = night
         val wake = selected?.heroWakeTs ?: selected?.session?.endTs
@@ -649,13 +651,15 @@ fun SleepScreen(
                     )
                 }
             }
-            !sleepRowsReady || freshnessLive.backfilling || freshnessLive.analyzing -> Unit
+            !sleepRowsReady || freshnessLive.backfilling || freshnessLive.analyzing || hypopneaSync.busy -> Unit
             else -> {
                 val result = try {
                     SleepHypopneaData.forWindow(
                         context, vm.repo, vm.activeStrapId,
                         selected.heroOnsetTs ?: selected.session.effectiveStartTs,
                         selected.heroWakeTs ?: selected.session.endTs,
+                        syncInProgress = hypopneaSync.busy,
+                        canPin = { !SleepHypopneaData.currentSyncState(vm).busy },
                     )
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel

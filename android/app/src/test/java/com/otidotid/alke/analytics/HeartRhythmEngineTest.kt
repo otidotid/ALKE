@@ -62,12 +62,18 @@ class HeartRhythmEngineTest {
         assertNull(data.parseExplanation("EVIDENCE: DIAGNOSIS\nInvalid"))
     }
 
-    @Test fun localDayWindowStartsAtMidnightWithoutReadingPreviousDay() {
+    @Test fun completedSleepWindowMayCrossMidnight() {
         val zone = java.time.ZoneId.of("Asia/Jakarta")
-        val end = java.time.ZonedDateTime.of(2026,12,13,4,30,0,0,zone).toEpochSecond()
-        val dayStart = com.otidotid.alke.ui.HeartRhythmData.dayStart(end,zone)
-        assertEquals(270L*60L,end-dayStart)
-        assertEquals(dayStart,com.otidotid.alke.ui.HeartRhythmData.dayStart(dayStart,zone))
+        val onset = java.time.ZonedDateTime.of(2026,12,12,21,40,0,0,zone).toEpochSecond()
+        val wake = java.time.ZonedDateTime.of(2026,12,13,4,43,0,0,zone).toEpochSecond()
+        assertTrue(com.otidotid.alke.ui.HeartRhythmData.validSleepWindow(onset,wake))
+        assertEquals(423L*60L,wake-onset)
+        assertFalse(com.otidotid.alke.ui.HeartRhythmData.validSleepWindow(wake,onset))
+        assertFalse(com.otidotid.alke.ui.HeartRhythmData.validSleepWindow(onset,onset+60L))
+        val evidence = com.otidotid.alke.ui.HeartRhythmData.evidence(
+            HeartRhythmEngine.Summary(onset,wake,emptyList()))
+        assertTrue(evidence.contains("Completed main sleep session"))
+        assertTrue(evidence.contains("50% of completed sleep session"))
     }
 
     @Test fun rhythmHeadlineRequiresHalfOfRequestedObservation() {

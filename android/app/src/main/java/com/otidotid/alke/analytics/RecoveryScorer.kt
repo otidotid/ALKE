@@ -1,5 +1,7 @@
 package com.otidotid.alke.analytics
 
+// Provenance: existing Strand recovery model, WHOOP population-average fallback cited in original comments. ALKE weights and score transforms are internal heuristics; no peer-reviewed validation of the composite established in this audit.
+
 import com.otidotid.alke.data.HrSample
 import kotlin.math.abs
 import kotlin.math.exp

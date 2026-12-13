@@ -171,6 +171,66 @@ internal object SleepHypopneaRiskEngine {
             spo2Samples = spo2Samples, respiratorySamples = respiratorySamples)
     }
 
+    /** Rotation fallback: use comparable measured HR only, with documented wear per
+     * minute. Do not splice waveforms or average ordinal risk categories. Each
+     * contiguous single-source section is screened independently using the existing
+     * CVHR detector; then pool pattern counts and actual nonoverlapping time.
+     * Section and coverage rules are ALKE engineering policy, not clinical thresholds.
+     */
+    data class RotationInput(
+        val source: String,
+        val hr: List<HrBucket>,
+        val wornMinutes: Set<Long>,
+        val motion: List<GravitySample> = emptyList(),
+    )
+    fun assessRotatedPulse(
+        startTs: Long, endTs: Long, nowTs: Long, inputs: List<RotationInput>,
+    ): Assessment {
+        if (endTs > nowTs - SETTLE_AFTER_WAKE_SECONDS) return Assessment(Risk.WAITING)
+        val duration = endTs - startTs
+        if (duration !in MIN_SLEEP_SECONDS..MAX_SLEEP_SECONDS) return Assessment(Risk.UNAVAILABLE)
+        val bins = (duration / BIN_SECONDS).toInt()
+        val eligible = inputs.distinctBy { it.source }.map { input ->
+            input to heartRateInBins(startTs, endTs, input.hr.filter {
+                it.bucket / 60L in input.wornMinutes &&
+                    (it.bucket + BIN_SECONDS - 1L) / 60L in input.wornMinutes
+            }).filterKeys { it in 0 until bins }
+        }
+        val used = hashSetOf<Int>()
+        val sources = linkedSetOf<String>()
+        var count = 0
+        // Select the longest remaining continuous section, retaining original input
+        // order for ties. Never count a bin twice, even with overlapping aliases.
+        while (true) {
+            val best = eligible.flatMap { (input, values) ->
+                continuousRuns(values.filterKeys { it !in used }).map { run ->
+                    Triple(input, values, run)
+                }
+            }.maxByOrNull { it.third.size } ?: break
+            val (input, values, run) = best
+            val local = run.mapIndexed { index, bin -> index to values.getValue(bin) }.toMap()
+            val runStart = startTs + run.first() * BIN_SECONDS
+            val runEnd = runStart + run.size * BIN_SECONDS
+            val motionSecond = input.motion.asSequence()
+                .filter { it.ts in runStart until runEnd && (it.dynAccel ?: 0.0) >= 0.30 }
+                .map { it.ts }.toSet()
+            count += autocorrelatedGroups(dips(smoothBins(run.size, local), runStart, motionSecond)).size
+            used.addAll(run)
+            sources.add(input.source)
+        }
+        val observed = used.size * BIN_SECONDS
+        // A single-source result is handled by the existing primary path.
+        if (sources.size < 2 || observed < MIN_OBSERVED_SECONDS) return Assessment(Risk.UNAVAILABLE)
+        val rate = count * 3600.0 / observed
+        val risk = when {
+            rate >= 15.0 -> Risk.HIGH
+            rate >= 5.0 -> Risk.MEDIUM
+            else -> Risk.LOW
+        }
+        return Assessment(risk, rate, (observed / 60L).toInt(), false,
+            source = "Rotated devices · pulse HR", partialCoverage = true)
+    }
+
     /** Never average risk categories across physical sensors. Prefer adequate real beat intervals,
      * then the established candidate order; retain descriptive evidence when no result qualifies. */
     fun selectSource(candidates: List<Assessment>): Assessment =

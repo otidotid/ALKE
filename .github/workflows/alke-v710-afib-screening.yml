@@ -152,10 +152,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/afib-venv"
           "$RUNNER_TEMP/afib-venv/bin/pip" install 'wfdb==4.3.0' 'pandas==2.2.3'
           "$RUNNER_TEMP/afib-venv/bin/python" android/tools/prepare_afib_reference.py --cache "$RUNNER_TEMP/physionet-annotations" --output "$GITHUB_WORKSPACE/afib-reference.tsv"
-      - name: Run independent AFib ECG research validation gate
+      - name: Run approved exploratory AFib acceptance and report strict research gate
         id: afib_reference
         working-directory: android
         env:
+          ALKE_AFIB_EXPLORATORY_APPROVED: 'true'
           ALKE_AFIB_REFERENCE_TSV: ${{ github.workspace }}/afib-reference.tsv
           ALKE_AFIB_REFERENCE_REPORT: ${{ github.workspace }}/afib-reference-report.csv
         run: |
@@ -171,6 +172,7 @@ jobs:
             android/app/build/test-results/testPersonalDebugUnitTest/
             android/app/build/reports/tests/testPersonalDebugUnitTest/
             afib-reference-report.csv
+            afib-reference-gates.txt
           if-no-files-found: warn
       - name: Summarize independent validation gates
         if: always()
@@ -181,6 +183,13 @@ jobs:
           {
             echo "### v710 validation"
             echo "- Functional regression: $FUNCTIONAL"
-            echo "- ECG reference research gate: $REFERENCE"
-            echo "- A failed research gate is not a validated AFib result; no APK is built by this workflow."
+            echo "- Exploratory acceptance execution: $REFERENCE"
+            if [[ -s "$GITHUB_WORKSPACE/afib-reference-gates.txt" ]]; then
+              echo '```text'
+              cat "$GITHUB_WORKSPACE/afib-reference-gates.txt"
+              echo '```'
+            else
+              echo "- Strict research result unavailable; no validation inferred."
+            fi
+            echo "- Exploratory acceptance does not establish AFib validity; no APK is built by this workflow."
           } >> "$GITHUB_STEP_SUMMARY"

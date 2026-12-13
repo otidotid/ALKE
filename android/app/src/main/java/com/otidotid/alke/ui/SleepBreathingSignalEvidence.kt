@@ -52,7 +52,7 @@ internal object SleepBreathingSignalEvidence {
                 val source = if (isHelio) "Helio" else "Wearable source"
                 lines += "$source detector coverage: usable beat-interval bins $rrPct%; usable pulse bins $hrPct%; " +
                     "beat-interval eligible=${quality.rrEligible}; pulse eligible=${quality.hrEligible}; supporting wear/motion/respiration present=$support. " +
-                    "These are engineering eligibility checks only, not diagnostic confidence."
+                    "Continuous qualifying beat bins=${quality.rrContinuousBins}; continuous qualifying pulse bins=${quality.hrContinuousBins}. These are engineering eligibility checks only, not diagnostic confidence."
                 if (isHelio) lines += "Helio confirmed-wear minutes: ${wear.size}; pulse eligibility uses only confirmed worn minutes."
                 val seconds = repo.sleepBreathingWaveformSeconds(id, startTs, endTs)
                 lines += "$source raw PPG-record seconds: $seconds out of ${endTs-startTs}. Presence alone is not waveform quality or classifier eligibility. Zero means no waveform records available, not zero breathing events."

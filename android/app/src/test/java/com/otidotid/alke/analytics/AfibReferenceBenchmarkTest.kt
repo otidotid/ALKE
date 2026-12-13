@@ -41,7 +41,7 @@ class AfibReferenceBenchmarkTest {
         }.toList() }
         val report=StringBuilder("dataset,unit,tp,tn,fp,fn,rejected_af,rejected_non_af,mixed_or_unknown,sensitivity_eligible,sensitivity_all_af,specificity_eligible,coverage\n")
         val failures=mutableListOf<String>()
-        for(dataset in listOf("afdb","mitdb")) {
+        for(dataset in listOf("afdb","mitdb","ltafdb")) {
             val group=rows.filter{it.dataset==dataset}
             assertTrue("Dataset empty: $dataset",group.isNotEmpty())
             val single=Counts()
@@ -61,17 +61,25 @@ class AfibReferenceBenchmarkTest {
             }
             report.append("$dataset,5min,${single.csv()}\n")
             report.append("$dataset,10min_nonoverlapping,${pair.csv()}\n")
-            if(dataset=="mitdb") report.append("$dataset,5min_with_annotated_ectopy,${ectopic.csv()}\n")
+            if(dataset!="afdb") report.append("$dataset,5min_with_annotated_ectopy,${ectopic.csv()}\n")
             // Explicit conservative engineering floor, NOT a regulatory standard.
             // No positive release from tiny samples or a classifier that always abstains.
-            if(single.tp+single.fn<10 || single.tn+single.fp<30 ||
-                single.specificity<0.95 || single.sensitivityAll<0.70 || single.coverage<0.70 ||
-                !single.specificity.isFinite() || !single.sensitivityAll.isFinite())
+            // MITDB's short mixed-rhythm records are a non-AF/ectopy challenge.
+            // Require positive sensitivity on BOTH AFDB and the long-term holdout;
+            // do not report a sensitivity score from a dataset with no eligible AF.
+            val needsAfSensitivity = dataset != "mitdb"
+            if(single.tn+single.fp<30 || !single.specificity.isFinite() ||
+                single.specificity<0.95 || !single.coverage.isFinite() || single.coverage<0.70 ||
+                ((needsAfSensitivity || single.tp+single.fn+single.rejectedAf>=10) &&
+                 (single.tp+single.fn<10 || !single.sensitivityAll.isFinite() || single.sensitivityAll<0.70)))
                 failures += "$dataset 5min engineering floor not met"
-            if(pair.tp+pair.fn<5 || pair.tn+pair.fp<15 ||
-                pair.specificity<0.95 || pair.sensitivityAll<0.60 ||
-                !pair.specificity.isFinite() || !pair.sensitivityAll.isFinite())
+            if(pair.tn+pair.fp<15 || !pair.specificity.isFinite() || pair.specificity<0.95 ||
+                ((needsAfSensitivity || pair.tp+pair.fn+pair.rejectedAf>=5) &&
+                 (pair.tp+pair.fn<5 || !pair.sensitivityAll.isFinite() || pair.sensitivityAll<0.60)))
                 failures += "$dataset 10min engineering floor not met"
+            if(dataset=="mitdb" && (ectopic.tn+ectopic.fp<30 ||
+                !ectopic.specificity.isFinite() || ectopic.specificity<0.95))
+                failures += "$dataset ectopy challenge failed"
         }
         val out=File(System.getenv("ALKE_AFIB_REFERENCE_REPORT") ?: "build/afib-reference-report.csv")
         out.parentFile?.mkdirs()

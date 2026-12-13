@@ -12,10 +12,19 @@ class SleepBreathingInsightTest {
     )
 
     @Test fun oneProxyCannotBecomeTwoIndependentRisks() {
-        assertEquals("—", SleepBreathingInsight.hypopneaLabel())
+        assertEquals("Not assessed", SleepBreathingInsight.hypopneaLabel())
         assertEquals("LOW", SleepBreathingInsight.apneaLabel(low))
         assertEquals("—", SleepBreathingInsight.apneaLabel(
             SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.UNAVAILABLE)))
+    }
+
+    @Test fun sampledEvidenceRejectsMissingAndInvalidValues() {
+        val result = SleepBreathingSignalEvidence.summarize(listOf(96.0, 98.0, 99.0, 0.0, 101.0, Double.NaN), 80.0..100.0)
+        assertEquals(3, result.count)
+        assertEquals(96.0, result.minimum!!, 0.001)
+        assertEquals(98.0, result.median!!, 0.001)
+        assertEquals(99.0, result.maximum!!, 0.001)
+        assertEquals(0, SleepBreathingSignalEvidence.summarize(emptyList(), 80.0..100.0).count)
     }
 
     @Test fun selectedNightHistoryDoesNotCountMissingOrFutureNightsAsLow() {

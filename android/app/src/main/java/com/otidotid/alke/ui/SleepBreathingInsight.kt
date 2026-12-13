@@ -14,6 +14,20 @@ internal object SleepBreathingInsight {
     fun apneaLabel(a: SleepHypopneaRiskEngine.Assessment): String =
         if (a.isReady) a.risk.name else "—"
 
+    data class Sections(val hypopnea: String, val apnea: String)
+
+    // A single isolated request supplies two clearly separated explanations, never two invented scores.
+    internal fun parseSections(raw: String): Sections? {
+        val text = raw.replace("**", "").trim()
+        val match = Regex("""(?is)^HYPOPNEA:\s*(.+?)\s*\n\s*APNEA:\s*(.+)$""").matchEntire(text)
+            ?: return null
+        val hypopnea = AlkeSynthesisAi.clean(match.groupValues[1]).trim()
+        val apnea = AlkeSynthesisAi.clean(match.groupValues[2]).trim()
+        if (hypopnea.isBlank() || apnea.isBlank() || hypopnea.equals(apnea, ignoreCase = true) ||
+            hypopnea.length > 900 || apnea.length > 900) return null
+        return Sections(hypopnea, apnea)
+    }
+
     fun allowed(context: Context): Boolean =
         AiKeyStore.readConsent(context) && AlkePrefs.coachEnabled(context) && AlkePrefs.coachSignals(context)
 
@@ -42,7 +56,7 @@ internal object SleepBreathingInsight {
         ).joinToString("\n")
     }
 
-    suspend fun explain(context: Context, wakeTs: Long, a: SleepHypopneaRiskEngine.Assessment, signalEvidence: String = "", recordedHistory: List<SleepBreathingHistory.Night> = emptyList()): String? {
+    suspend fun explain(context: Context, wakeTs: Long, a: SleepHypopneaRiskEngine.Assessment, signalEvidence: String = "", recordedHistory: List<SleepBreathingHistory.Night> = emptyList()): Sections? {
         if (!allowed(context) || wakeTs <= 0L) return null
         val day = java.time.Instant.ofEpochSecond(wakeTs).atZone(ZoneId.systemDefault()).toLocalDate()
         val history = recordedHistory.mapNotNull { row -> row.screening?.let { row.day to it } }
@@ -53,12 +67,12 @@ internal object SleepBreathingInsight {
         return try {
             val result = cloud.ask(
                 context = context, conversationId = null,
-                question = "Explain the selected completed sleep breathing screening in 3 to 5 concise, plain-language sentences. Start with what this night's result means for the user, then compare the actual dated 7/14-day sleep history and assessed-night history separately if evidence supports it; never say only one day of sleep data exists merely because only one night has a CVHR assessment, then give a practical next step if warranted. Prioritize personal interpretation over sensor descriptions; do not recite the method or list sensors. Mention the limitation briefly. Interpret only supplied evidence. Do not diagnose, classify individual apnea or hypopnea, estimate AHI, or invent oxygen values. Interpret sampled oxygen and breathing-rate summaries only as observations, not continuous coverage or respiratory events. If data are inadequate, say so; a low signal cannot exclude sleep apnea.",
+                question = "Write exactly two plain-text paragraphs with the required prefixes HYPOPNEA: and APNEA: on separate lines, 1 to 2 concise sentences each. HYPOPNEA: interpret the recorded oxygen and respiratory observations in the selected sleep and dated 7/14-day history, explicitly explain that these signals cannot determine a hypopnea-specific category or identify partial airflow reductions. APNEA: interpret the supplied CVHR screening and its actual assessed-night history as a combined breathing-disturbance proxy, not proof of apnea events. Mention that a low result does not rule out sleep apnea. Distinguish sleep-history coverage from screening coverage; missing values are unknown. Explain relevant changes compared with personal history only if supported. No fabricated categories, event counts, AHI, diagnosis, sensor lecture, headings other than the two prefixes, or advice unrelated to the data. Keep each paragraph under 90 words.",
                 recentMessages = emptyList(), healthContext = data,
                 systemPrompt = "ALKE Sleep Breathing Insight. Explain only this module's explicit evidence. Never set or change scores. CVHR is an exploratory combined disturbance proxy. Distinguish unavailable data from low risk. No other health context or conversation memory.",
                 isolatedContext = true, personalDataConsent = true,
             ).answer
-            if (allowed(context)) AlkeSynthesisAi.clean(result).takeIf { it.isNotBlank() } else null
+            if (allowed(context)) parseSections(result) else null
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { null }
     }

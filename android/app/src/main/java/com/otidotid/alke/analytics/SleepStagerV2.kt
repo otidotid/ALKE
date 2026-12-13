@@ -1,5 +1,7 @@
 package com.otidotid.alke.analytics
 
+// Provenance: Strand/contributor staging recipe and reported AAUWSS/Walch benchmark in original comments. Fixed staging coefficients are not PSG-validated for this wearable. Primary dataset citations and reproduction remain audit items.
+
 import com.otidotid.alke.data.GravitySample
 import com.otidotid.alke.data.HrSample
 import com.otidotid.alke.data.RespSample

@@ -4,6 +4,10 @@ import android.content.Context
 import com.otidotid.alke.analytics.SleepHypopneaRiskEngine
 import com.otidotid.alke.data.WhoopRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
@@ -20,6 +24,13 @@ internal object SleepHypopneaData {
     private const val PREFS = "alke_completed_night_hypopnea_v3"
     private val completedRevision = MutableStateFlow(0)
     val revision: StateFlow<Int> = completedRevision
+
+    internal data class SyncState(val busy: Boolean, val whoopSync: Long?, val helioSync: Long?)
+    private fun syncState(w: com.otidotid.alke.ble.LiveState, h: com.otidotid.alke.ble.LiveState) =
+        SyncState(w.backfilling || w.analyzingHistory || h.backfilling || h.analyzingHistory,
+            w.lastSyncAt, h.lastSyncAt)
+    fun currentSyncState(vm: AppViewModel) = syncState(vm.whoopLive.value, vm.helioLive.value)
+    fun syncStates(vm: AppViewModel) = combine(vm.whoopLive, vm.helioLive) { w, h -> syncState(w, h) }.distinctUntilChanged()
 
     // A morning's first computed verdict stays locked on purpose. The recorded
     // canonical span is provenance, NOT a reason to recalculate after an edit.
@@ -83,8 +94,10 @@ internal object SleepHypopneaData {
         repo: WhoopRepository,
         activeStrapId: String,
         nowTs: Long = System.currentTimeMillis() / 1000L,
+        syncInProgress: Boolean = false,
+        canPin: () -> Boolean = { true },
     ): SleepHypopneaRiskEngine.Assessment =
-        latestNight(context, repo, activeStrapId, nowTs = nowTs).assessment
+        latestNight(context, repo, activeStrapId, nowTs = nowTs, syncInProgress = syncInProgress, canPin = canPin).assessment
 
     suspend fun latestNight(
         context: Context,
@@ -93,6 +106,7 @@ internal object SleepHypopneaData {
         habitualMidsleepSec: Long? = null,
         nowTs: Long = System.currentTimeMillis() / 1000L,
         syncInProgress: Boolean = false,
+        canPin: () -> Boolean = { true },
     ): LatestNight = withContext(Dispatchers.IO) {
         val from = nowTs - 7L * 86_400L
         val imported = repo.sleepSessionsUnion(activeStrapId, from, nowTs)
@@ -125,7 +139,7 @@ internal object SleepHypopneaData {
         } else {
             forWindow(
                 context, repo, activeStrapId,
-                mainNight.first, mainNight.second, nowTs, syncInProgress,
+                mainNight.first, mainNight.second, nowTs, syncInProgress, canPin,
             )
         }
         LatestNight(
@@ -144,6 +158,7 @@ internal object SleepHypopneaData {
         endTs: Long,
         nowTs: Long = System.currentTimeMillis() / 1000L,
         syncInProgress: Boolean = false,
+        canPin: () -> Boolean = { true },
     ): SleepHypopneaRiskEngine.Assessment = withContext(Dispatchers.IO) {
         if (endTs > nowTs - 600L) {
             return@withContext SleepHypopneaRiskEngine.Assessment(
@@ -198,6 +213,8 @@ internal object SleepHypopneaData {
             if (result.isReady && result.usedRr) break
         }
         val result = SleepHypopneaRiskEngine.selectSource(candidates)
+        currentCoroutineContext().ensureActive()
+        if (!canPin()) return@withContext SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.WAITING)
         pinCompleted(context, activeStrapId, endTs, result, startTs)
         cached(context, activeStrapId, endTs) ?: result
     }

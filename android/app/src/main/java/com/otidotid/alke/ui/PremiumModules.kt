@@ -94,7 +94,7 @@ private fun PremiumModeHost(title:String,modes:List<String>,initialMode:String,
                         .clickable(role=Role.Tab){choose(mode)}
                         .padding(vertical=10.dp),contentAlignment=Alignment.Center) {
                         Text(mode,color=if(selected==mode) PremiumSurface.cyan else PremiumSurface.muted,
-                            fontSize=12.sp,fontWeight=FontWeight.SemiBold,maxLines=1)
+                            fontSize=12.sp,fontWeight=FontWeight.SemiBold,maxLines=if(mode=="Arrhythmia Risk") 2 else 1)
                     }
                 }
             }
@@ -128,12 +128,13 @@ internal fun PremiumStressBreathe(vm:AppViewModel,initialMode:String) {
 internal fun PremiumHeartRateCenter(vm:AppViewModel,initialMode:String,onBack:()->Unit,
     onDevices:()->Unit,onWorkouts:()->Unit,onMetric:(String)->Unit={},timelineRequestId:Long=0L) {
     val workoutRequested by vm.presentActiveWorkout.collectAsStateWithLifecycle()
-    PremiumModeHost("Heart Rate",listOf("Timeline","Live HR","Rhythm"),initialMode,onBack=onBack,
+    PremiumModeHost("Heart Rate",listOf("Timeline","Live HR","Arrhythmia Risk"),
+        if(initialMode=="Rhythm") "Arrhythmia Risk" else initialMode,onBack=onBack,
         requestMode="Timeline",requestId=timelineRequestId,
         forcedMode=if(initialMode=="Live HR" && workoutRequested) "Live HR" else null) { mode,choose ->
         when(mode) {
             "Live HR" -> LiveScreen(vm,onManageDevices=onDevices,embedded=true)
-            "Rhythm" -> RhythmRoute(vm)
+            "Arrhythmia Risk" -> RhythmRoute(vm)
             else -> AlkeHeartRateTimelineExperience(vm,onBack=onBack,onLive={choose("Live HR")},onWorkouts=onWorkouts,embedded=true,onMetric=onMetric)
         }
     }

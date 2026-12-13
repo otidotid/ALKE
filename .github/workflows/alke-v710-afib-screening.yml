@@ -1,4 +1,4 @@
-name: ALKE Personal v711 exploratory validation and staging build
+name: ALKE Personal v712 exploratory validation and staging build
 on:
   push:
     branches: [alke/v710-afib-screening]
@@ -19,7 +19,7 @@ jobs:
         run: python3 android/tools/audit_scientific_references.py --output science-reference-audit
       - uses: actions/upload-artifact@v4
         with:
-          name: ALKE-v711-scientific-reference-audit
+          name: ALKE-v712-scientific-reference-audit
           path: science-reference-audit/
           if-no-files-found: error
   native:
@@ -127,6 +127,7 @@ jobs:
             --tests 'com.otidotid.alke.ui.TodayHrReadoutTest' \
             --tests 'com.otidotid.alke.analytics.SleepHypopneaRiskEngineTest' \
             --tests 'com.otidotid.alke.analytics.HeartRhythmEngineTest' \
+            --tests 'com.otidotid.alke.analytics.RhythmScreenerTest' \
             --tests 'com.otidotid.alke.analytics.AfibScreenTest' \
             --tests 'com.otidotid.alke.ui.HypopneaTodaySelectionTest' \
             --tests 'com.otidotid.alke.ui.SleepBreathingInsightTest' \
@@ -144,7 +145,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ALKE-v711-functional-regression-evidence
+          name: ALKE-v712-functional-regression-evidence
           path: |
             android/app/build/test-results/testPersonalDebugUnitTest/
             android/app/build/reports/tests/testPersonalDebugUnitTest/
@@ -162,18 +163,18 @@ jobs:
           mkdir -p helio-native-output
           "$bt/aapt" dump badging "$apk" > helio-native-output/badging.txt
           grep -F "name='com.otidotid.alke.personal.debug'" helio-native-output/badging.txt
-          grep -F "versionCode='711'" helio-native-output/badging.txt
+          grep -F "versionCode='712'" helio-native-output/badging.txt
           ! grep -F "application-label:'ALKE - HELIO'" helio-native-output/badging.txt
           unzip -t "$apk" >/dev/null
           ! unzip -Z1 "$apk" | grep -Eq '(\.p12$|\.jks$|\.keystore$|\.noopbak$|\.alkebak$)'
           unzip -Z1 "$apk" | grep -F 'assets/helio-protocol-license/SOURCE.txt'
           "$bt/apksigner" verify --print-certs "$apk"
-          cp "$apk" helio-native-output/ALKE-v711-integration-candidate-staging.apk
+          cp "$apk" helio-native-output/ALKE-v712-integration-candidate-staging.apk
           cp "$bt/lib/apksigner.jar" helio-native-output/
           (cd helio-native-output && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: ALKE-v711-integration-candidate
+          name: ALKE-v712-integration-candidate
           path: helio-native-output/
           if-no-files-found: error
       - name: Prepare PhysioNet ECG annotation reference
@@ -200,7 +201,7 @@ jobs:
         if: always() && github.event_name == 'workflow_dispatch' && steps.afib_reference.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
-          name: ALKE-v711-afib-reference-evidence
+          name: ALKE-v712-afib-reference-evidence
           path: |
             android/app/build/test-results/testPersonalDebugUnitTest/
             android/app/build/reports/tests/testPersonalDebugUnitTest/
@@ -214,7 +215,7 @@ jobs:
           REFERENCE: ${{ steps.afib_reference.outcome }}
         run: |
           {
-            echo "### v711 validation"
+            echo "### v712 validation"
             echo "- Functional regression: $FUNCTIONAL"
             echo "- Exploratory acceptance execution: $REFERENCE"
             if [[ -s "$GITHUB_WORKSPACE/afib-reference-gates.txt" ]]; then

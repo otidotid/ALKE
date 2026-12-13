@@ -29,7 +29,8 @@ internal object HeartRhythmEngine {
     enum class Pattern { LOW, HIGH, AF_LIKE, AMBIGUOUS }
     data class Features(val nrmssd: Double, val turningRatio: Double, val entropy: Double)
     data class Window(val start: Long, val source: String, val pattern: Pattern, val features: Features, val afEvidence: AfibScreen.Evidence? = null,
-                      val observedStart: Long = start, val observedEnd: Long = start + WINDOW) {
+                      val observedStart: Long = start, val observedEnd: Long = start + WINDOW,
+                      val legacyRegularity: RhythmRegularity? = null) {
         val observedSeconds get() = (observedEnd - observedStart).coerceIn(0L, WINDOW)
     }
     data class WearEvidence(val ts: Long, val worn: Boolean?)
@@ -189,14 +190,23 @@ internal object HeartRhythmEngine {
             f.nrmssd < 0.08 && f.entropy < 0.45 -> Pattern.LOW
             else -> Pattern.AMBIGUOUS
         }
-        return Window(start, source, pattern, f, afEvidence, observedStart, observedEnd)
+        // Reuse the original Rhythm engine on the same quality-approved, ordered
+        // beat data. Its descriptive result is corroboration, not a disease verdict.
+        val raw = ordered.map { it.rrMs.toDouble() }
+        val legacy = RhythmScreener.screenWindow(RhythmScreener.WindowInput(
+            rrMs = raw, ts = ordered.map { it.ts.toInt() },
+            motionStill = true, meanHR = 60000.0/raw.average())).label
+        return Window(start, source, pattern, f, afEvidence, observedStart, observedEnd,
+            legacy.takeUnless { it == RhythmRegularity.UNREADABLE })
     }
 
     /** One time window, one physical source. Prefer conservative uncertainty when sources disagree. */
     fun resolve(candidates: List<Window>): List<Window> =
         candidates.groupBy { it.start }.toSortedMap().values.map { group ->
-            val first = group.first()
-            if (group.any { it.pattern != first.pattern }) first.copy(pattern = Pattern.AMBIGUOUS, afEvidence = null)
+            val first = group.first().let { window ->
+                if (group.any { it.legacyRegularity != window.legacyRegularity }) window.copy(legacyRegularity = null) else window
+            }
+            if (group.any { it.pattern != first.pattern }) first.copy(pattern = Pattern.AMBIGUOUS, afEvidence = null, legacyRegularity = null)
             else if (group.any { it.afEvidence?.takeIf { e -> e.assessable }?.matches != first.afEvidence?.takeIf { e -> e.assessable }?.matches })
                 first.copy(afEvidence = null)
             else first

@@ -27,14 +27,14 @@ import com.otidotid.alke.analytics.HeartRhythmEngine
 import kotlinx.coroutines.CancellationException
 
 @Composable
-internal fun HeartRhythmCard(vm: AppViewModel, startTs: Long?, endTs: Long?) {
+internal fun HeartRhythmCard(vm: AppViewModel, startTs: Long?, endTs: Long?, initiallyExpanded: Boolean = false) {
     val context = LocalContext.current
     val activeId = vm.activeStrapId
     val sync by remember(vm) { SleepHypopneaData.syncStates(vm) }
         .collectAsStateWithLifecycle(initialValue = SleepHypopneaData.currentSyncState(vm))
     val permitted = HeartRhythmData.allowed(context)
     var current by remember(activeId,startTs,endTs) { mutableStateOf<HeartRhythmEngine.Summary?>(null) }
-    var expanded by remember(activeId) { mutableStateOf(false) }
+    var expanded by remember(activeId,initiallyExpanded) { mutableStateOf(initiallyExpanded) }
     var answer by remember(activeId,current,permitted) { mutableStateOf<HeartRhythmData.Explanation?>(null) }
     var attempted by remember(activeId,current,permitted) { mutableStateOf(false) }
     var reading by remember(activeId,startTs,endTs) { mutableStateOf(true) }
@@ -88,7 +88,7 @@ internal fun HeartRhythmCard(vm: AppViewModel, startTs: Long?, endTs: Long?) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(Icons.Filled.Favorite, contentDescription = null, tint = Palette.restColor, modifier = Modifier.size(20.dp))
-            Text("Heart Rhythm", modifier = Modifier.weight(1f), style = AlkeType.subhead, color = Palette.textPrimary)
+            Text("Arrhythmia Risk", modifier = Modifier.weight(1f), style = AlkeType.subhead, color = Palette.textPrimary)
             Column(horizontalAlignment = Alignment.End) {
                 Text(category,
                     style = AlkeType.subhead, color = tint)
@@ -99,17 +99,9 @@ internal fun HeartRhythmCard(vm: AppViewModel, startTs: Long?, endTs: Long?) {
         }
         if (expanded) {
             HorizontalDivider(color = Palette.textTertiary.copy(alpha = 0.18f))
-            Text(if (answer != null) "HEART RHYTHM · AI" else "HEART RHYTHM ANALYSIS",
+            Text(if (answer != null) "RHYTHM INSIGHT · AI" else "RHYTHM INSIGHT",
                 style = AlkeType.overline, color = Palette.restColor)
-            val experimental = current?.let { summary ->
-                when {
-                    summary.dashEligibleWindows == 0 -> "Experimental AF-like pattern: not assessed."
-                    summary.dashMatchingWindows > 0 ->
-                        "Experimental AF-like pattern: matched in ${summary.dashMatchingMinutes} of ${summary.dashEligibleMinutes} eligible minutes. This is interval-pattern evidence only, not AFib identification."
-                    else -> "Experimental AF-like pattern: no match in ${summary.dashEligibleMinutes} eligible minutes. This does not exclude AFib."
-                }
-            }
-            Text(answer?.text ?: listOfNotNull(fallback, experimental).joinToString(" "),
+            Text(answer?.text ?: fallback,
                 style = AlkeType.body, color = Palette.textPrimary)
             if (answer == null && permitted && !attempted) {
                 Text(if (current == null) "Reading signal…" else "Analyzing last sleep rhythm…",

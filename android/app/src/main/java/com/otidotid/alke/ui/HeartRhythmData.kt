@@ -109,6 +109,7 @@ internal object HeartRhythmData {
             "measured pulse trend=${summary.pulseTrend?.description(((summary.to-summary.from)/60L).toInt()) ?: "no valid HR minute bins"}; " +
             "usable stationary signal minutes=${summary.analyzedMinutes}/${(summary.to-summary.from)/60L}; " +
             "high irregularity windows=${summary.irregularCount}; ambiguous windows=${summary.ambiguousCount}; " +
+            "Original Rhythm descriptive corroboration (same accepted beat windows, not independent evidence or a condition label): ${summary.windows.mapNotNull { it.legacyRegularity }.groupingBy { it.name }.eachCount()}; do not use this to upgrade the local candidate. " +
             "longest consecutive high irregularity minutes on same source=${summary.longestIrregularMinutes}; " +
             "AF-like matching windows=${summary.afLikeCount}; longest adjacent AF-like windows on one source=${summary.longestAfLikeMinutes} minutes; " +
             "experimental Dash RR pattern: eligible windows=${summary.dashEligibleWindows}, eligible observed minutes=${summary.dashEligibleMinutes}, " +

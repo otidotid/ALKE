@@ -249,7 +249,7 @@ internal val drawerGroups: List<DrawerGroup> = listOf(
         Destination.Sleep, Destination.Trends,
         Destination.Intelligence, Destination.Explore,
         Destination.Compare, Destination.Health, Destination.VitalSigns,
-        Destination.LabBook, Destination.Rhythm,
+        Destination.LabBook,
     ), defaultExpanded = false),
     DrawerGroup("Activity", R.string.more_group_body, listOf(
         Destination.Workouts, Destination.Live, Destination.Intervals,
@@ -275,6 +275,7 @@ internal fun alkeModuleAlias(destination: Destination): String? = when (destinat
     Destination.Trends -> "Progress"
     Destination.Intelligence -> "Insight"
     Destination.Live -> "Live HR"
+    Destination.Rhythm -> "Arrhythmia Risk"
     Destination.Breathe, Destination.Stress -> "Stress & Breathe"
     Destination.Health -> "Fitness Age"
     Destination.More -> "Me"
@@ -299,7 +300,6 @@ internal val configurableBottomBarDestinations: List<Destination> = listOf(
     Destination.LabBook,
     Destination.Breathe,
     Destination.Intervals,
-    Destination.Rhythm,
     Destination.FusedRecord,
     Destination.DataSources,
     Destination.BackupSync,
@@ -1031,7 +1031,7 @@ fun AppRoot(
                 composable(Destination.InsightsHub.route) { InsightsScreen(viewModel, onHydration = { nav.navigate(Destination.Hydration.route) }, onCoach = { nav.navigate(Destination.Coach.route) }) }
                 composable(Destination.LabBook.route) { LabBookScreen(viewModel) }
                 composable(Destination.Rhythm.route) {
-                    PremiumHeartRateCenter(viewModel, initialMode = "Rhythm",
+                    PremiumHeartRateCenter(viewModel, initialMode = "Arrhythmia Risk",
                         onBack = { nav.popBackStack() },
                         onDevices = { nav.navigate(Destination.Devices.route) },
                         onWorkouts = { nav.navigateTopLevel(Destination.Workouts.route) },

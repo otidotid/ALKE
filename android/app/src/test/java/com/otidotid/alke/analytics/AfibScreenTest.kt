@@ -23,6 +23,20 @@ class AfibScreenTest {
         assertNull(AfibScreen.evaluate(List(127){900}))
         assertNull(AfibScreen.evaluate(List(300){if(it==3) 20 else 900}))
     }
+    @Test fun rdrCountsActualOrderedTransitionsAndRejectsRepetitivePatterns() {
+        assertNull(AfibScreen.rdrOccupiedCells(List(128){900}))
+        assertEquals(1,AfibScreen.rdrOccupiedCells(List(129){900}))
+        assertEquals(2,AfibScreen.rdrOccupiedCells(List(129){if(it%2==0) 600 else 1200}))
+        assertEquals(3,AfibScreen.rdrOccupiedCells(List(129){listOf(600,1200,900)[it%3]}))
+        assertFalse(AfibScreen.evaluate(List(350){listOf(600,1200,900)[it%3]})!!.matches)
+        val random = Random(31)
+        val rr = List(512){random.nextInt(450,1450)}
+        val e = AfibScreen.evaluate(rr)!!
+        assertTrue(e.rdrBlocks > 0)
+        assertTrue(e.matches)
+        assertNull(AfibScreen.evaluate(List(128){900}))
+    }
+
     @Test fun failedCandidateCannotPublishAfibOrAlterGenericRhythm() {
         val f = HeartRhythmEngine.Features(0.0,0.0,0.0)
         val p = HeartRhythmEngine.Pattern.AF_LIKE

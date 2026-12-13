@@ -167,7 +167,7 @@ internal fun SleepBreathingExpandableCard(
                 Text(SleepBreathingInsight.displayStatus(assessment), style = AlkeType.subhead,
                     color = riskColor(assessment.risk))
                 if (SleepBreathingInsight.typeUnresolved(assessment)) {
-                    Text("TYPE UNDETERMINED", style = AlkeType.footnote,
+                    Text(SleepBreathingInsight.abnormalitySignal(assessment).label, style = AlkeType.footnote,
                         color = riskColor(assessment.risk))
                 }
             }

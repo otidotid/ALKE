@@ -186,7 +186,7 @@ internal fun SleepBreathingExpandableCard(
                 Text("AI unavailable · local interpretation shown", style = AlkeType.footnote, color = Palette.textSecondary)
             }
             androidx.compose.material3.HorizontalDivider(color = Palette.textTertiary.copy(alpha = 0.18f))
-            Text("Screening indications only, not a diagnosis. This screening cannot distinguish apnea from hypopnea. A low signal does not rule out sleep apnea. If disturbances persist or symptoms occur, consult a doctor.",
+            Text("All results are wearable-based screening estimates, not a medical diagnosis. Apnea and hypopnea cannot be reliably distinguished by this screening. A low signal does not rule out sleep apnea. If indications persist or symptoms occur, consult a doctor.",
                 style = AlkeType.footnote, color = Palette.textTertiary)
         }
     }

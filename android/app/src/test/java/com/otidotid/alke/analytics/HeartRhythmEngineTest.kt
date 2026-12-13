@@ -102,7 +102,8 @@ class HeartRhythmEngineTest {
         val evidence = com.otidotid.alke.ui.HeartRhythmData.evidence(
             HeartRhythmEngine.Summary(onset,wake,emptyList()))
         assertTrue(evidence.contains("Completed main sleep session"))
-        assertTrue(evidence.contains("50% of completed sleep session"))
+        assertTrue(evidence.contains("50% is an assessment-completeness threshold only"))
+        assertTrue(evidence.contains("partial measured windows may inform a limited screening interpretation"))
     }
 
     @Test fun rhythmHeadlineRequiresHalfOfRequestedObservation() {

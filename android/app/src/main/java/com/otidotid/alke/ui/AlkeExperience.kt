@@ -1031,6 +1031,7 @@ fun AlkeTodayExperience(
             startTs = selectedBreathingNight?.startTs,
             endTs = selectedBreathingNight?.endTs,
         )
+        HeartRhythmCard(vm)
         // Sleep and Train are already available in the metric tiles above.
         // The old three-row "My Day" recap repeated the same readings and was
         // removed from the presentation only; all source data and detail routes stay.

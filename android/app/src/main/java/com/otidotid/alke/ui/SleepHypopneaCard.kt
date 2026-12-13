@@ -107,7 +107,13 @@ internal fun SleepHypopneaDetailContent(assessment: SleepHypopneaRiskEngine.Asse
                     SleepBreathingSignalEvidence.read(vm.repo, vm.activeStrapId, startTs, wakeTs)
                 } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                 catch (_: Exception) { "Additional observations unavailable." }
-                if (SleepBreathingInsight.allowed(context)) value = SleepBreathingInsight.explain(context, wakeTs, assessment, observed)
+                val day = java.time.Instant.ofEpochSecond(wakeTs).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                val history = if (SleepBreathingInsight.allowed(context)) try {
+                    SleepBreathingHistory.read(context, vm.repo, vm.activeStrapId, day, assessment,
+                        idle = { !SleepHypopneaData.currentSyncState(vm).busy })
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { emptyList() } else emptyList()
+                if (SleepBreathingInsight.allowed(context)) value = SleepBreathingInsight.explain(context, wakeTs, assessment, observed, history)
             }
         }
     }

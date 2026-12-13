@@ -1,5 +1,7 @@
 package com.otidotid.alke.analytics
 
+// Science: Task Force ESC/NASPE (1996), Heart rate variability: standards of measurement, physiological interpretation and clinical use. PMID 8598068; https://pubmed.ncbi.nlm.nih.gov/8598068/. RMSSD/SDNN definitions; ALKE filtering/coverage policies are implementation adaptations.
+
 import com.otidotid.alke.data.RrInterval
 import kotlin.math.abs
 import kotlin.math.sqrt

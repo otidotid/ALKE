@@ -89,6 +89,27 @@ class SleepHypopneaRiskEngineTest {
         assertFalse(result.usedRr)
     }
 
+    @Test fun partialNightUsesOnlyContinuousRecordedSegments() {
+        val e = SleepHypopneaRiskEngine
+        val longerEnd = start + 8L * 3600L
+        val twoHours = beats { 840 }.filter { it.ts < start + 7200L }
+        val a = e.assess(start, longerEnd, longerEnd + 3600L, twoHours, emptyList())
+        assertTrue(a.isReady)
+        assertTrue(a.partialCoverage)
+        assertEquals(120, a.validMinutes)
+        val coverage = e.inputCoverage(start, longerEnd, twoHours, emptyList(), false)
+        assertTrue(coverage.rrEligible)
+        val fragmented = beats { 840 }.filter { ((it.ts - start) / 300L) % 2L == 0L }
+        assertFalse(e.assess(start, longerEnd, longerEnd + 3600L, fragmented, emptyList()).isReady)
+    }
+
+    @Test fun fullPulseSourceWinsOverPartialBeatSource() {
+        val e = SleepHypopneaRiskEngine
+        val partial = SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.LOW, validMinutes = 120, usedRr = true, partialCoverage = true)
+        val full = SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.LOW, validMinutes = 300, usedRr = false)
+        assertEquals(full, e.selectSource(listOf(partial, full)))
+    }
+
     @Test fun missingNightIsUnavailableRatherThanReportedLow() {
         val a = SleepHypopneaRiskEngine.assess(start, end, end + 3600L, emptyList(), emptyList())
         assertEquals(SleepHypopneaRiskEngine.Risk.UNAVAILABLE, a.risk)

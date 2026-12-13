@@ -44,7 +44,7 @@ internal fun HeartRhythmCard(vm: AppViewModel, startTs: Long?, endTs: Long?) {
             reading = false
             return@LaunchedEffect
         }
-        if (sync.busy || endTs > System.currentTimeMillis()/1000L - 600L || current != null) return@LaunchedEffect
+        if (sync.busy || endTs > System.currentTimeMillis()/1000L || (current?.rhythmCoverage ?: 0.0) >= 0.50) return@LaunchedEffect
         reading = true
         try {
             current = HeartRhythmData.read(vm.repo,activeId,startTs,endTs)

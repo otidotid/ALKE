@@ -168,17 +168,6 @@ internal fun SleepBreathingExpandableCard(
         }
         if (expanded) {
             androidx.compose.material3.HorizontalDivider(color = Palette.textTertiary.copy(alpha = 0.18f))
-            if (SleepBreathingInsight.typeUnresolved(assessment)) {
-                Text("An overnight disturbance signal was detected (${SleepBreathingInsight.abnormalitySignal(assessment).label.lowercase()}). The available evidence cannot distinguish apnea from hypopnea.",
-                    style = AlkeType.footnote, color = Palette.textSecondary)
-            } else if (assessment.risk == SleepHypopneaRiskEngine.Risk.UNAVAILABLE) {
-                Text("The available overnight signals did not meet screening requirements.",
-                    style = AlkeType.footnote, color = Palette.textSecondary)
-            }
-            assessment.vendorRecordsPerSessionHour?.let { rate ->
-                Text("Helio oxygen-drop records: " + java.lang.String.format(java.util.Locale.US,"%.1f",rate) + " per session hour · recorded signal, not AHI or ODI",
-                    style = AlkeType.footnote, color = Palette.textSecondary)
-            }
             Text(if (answer != null) "HYPOPNEA ANALYSIS · AI" else "HYPOPNEA ANALYSIS",
                 style = AlkeType.overline, color = Palette.restColor)
             Text(answer?.hypopnea ?: hypopneaFallback, style = AlkeType.body, color = Palette.textPrimary)

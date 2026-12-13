@@ -611,66 +611,6 @@ fun SleepScreen(
         model ?: fallbackSleepModel(days, imported, napSleepMinByDay, sessions = sleeps)
     }
 
-    // v618: pin each completed morning's verdict across daytime sync/reloads.
-    // Keep the last displayed result even while the sleep-session list briefly
-    // empties during offload. Only a REAL selected wake-day change resets it.
-    var hypopneaAssessment by remember(vm.activeStrapId) { mutableStateOf(
-        com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Assessment(
-            com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.WAITING,
-        ),
-    ) }
-    var hypopneaWakeTs by remember(vm.activeStrapId) { mutableStateOf<Long?>(null) }
-    val hypopneaSync by remember(vm) { SleepHypopneaData.syncStates(vm) }
-        .collectAsStateWithLifecycle(initialValue = SleepHypopneaData.currentSyncState(vm))
-    LaunchedEffect(
-        days, vm.activeStrapId, night?.session?.startTs, night?.session?.endTs,
-        night?.heroOnsetTs, night?.heroWakeTs,
-        sleepRowsReady, freshnessLive.backfilling, freshnessLive.analyzing, hypopneaSync,
-    ) {
-        val selected = night
-        val wake = selected?.heroWakeTs ?: selected?.session?.endTs
-        if (wake != null && hypopneaWakeTs != wake) {
-            hypopneaWakeTs = wake
-            // This is a new navigated night, not an intermediate sync state.
-            hypopneaAssessment = SleepHypopneaData.cached(context, vm.activeStrapId, wake)
-                ?: com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Assessment(
-                    com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.WAITING,
-                )
-        }
-        val saved = wake?.let { SleepHypopneaData.cached(context, vm.activeStrapId, it) }
-        when {
-            saved != null -> hypopneaAssessment = saved
-            // Sleep rows may temporarily disappear during a sync. Never flash
-            // LOW -> PENDING -> LOW because of that transient reload.
-            selected == null && !sleepRowsReady -> Unit
-            selected == null -> {
-                if (!hypopneaAssessment.isReady) {
-                    hypopneaAssessment = com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Assessment(
-                        com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.UNAVAILABLE,
-                    )
-                }
-            }
-            !sleepRowsReady || freshnessLive.backfilling || freshnessLive.analyzing || hypopneaSync.busy -> Unit
-            else -> {
-                val result = try {
-                    SleepHypopneaData.forWindow(
-                        context, vm.repo, vm.activeStrapId,
-                        selected.heroOnsetTs ?: selected.session.effectiveStartTs,
-                        selected.heroWakeTs ?: selected.session.endTs,
-                        syncInProgress = hypopneaSync.busy,
-                        canPin = { !SleepHypopneaData.currentSyncState(vm).busy },
-                    )
-                } catch (cancel: kotlinx.coroutines.CancellationException) {
-                    throw cancel
-                } catch (_: Exception) {
-                    com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Assessment(
-                        com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.UNAVAILABLE,
-                    )
-                }
-                if (result.isReady || !hypopneaAssessment.isReady) hypopneaAssessment = result
-            }
-        }
-    }
     // Jump straight to a night by its (local) wake-day — the center date block opens a picker.
     // navDays is newest-day-first, so the day's index IS its offset (0 = last night). (#160, #59)
     val onPickNightDate: (LocalDate) -> Unit = { targetDate ->
@@ -937,12 +877,6 @@ fun SleepScreen(
                     }
                 }
             }
-            // If the user hides architecture, the post-wake assessment still has a visible home.
-            if (SleepSection.STAGES in hiddenSections) item(key = "sleep-hypopnea-risk") {
-                SleepBreathingExpandableCard(hypopneaAssessment,
-                    hypopneaWakeTs?.let { localDayString(it) }, vm,
-                    night?.heroOnsetTs ?: night?.session?.effectiveStartTs, hypopneaWakeTs)
-            }
             // Cloud Sleep setup and detailed status live in Automations, not the sleep results feed.
             // Arrange and Alarms live in the header.
             // Analytical cards render in the user's saved order (SleepLayoutPrefs), minus the hidden set.
@@ -1142,11 +1076,6 @@ fun SleepScreen(
                         }
                     }
                 }
-              }
-              if (section == SleepSection.STAGES) item(key = "sleep-hypopnea-risk") {
-                  SleepBreathingExpandableCard(hypopneaAssessment,
-                    hypopneaWakeTs?.let { localDayString(it) }, vm,
-                    night?.heroOnsetTs ?: night?.session?.effectiveStartTs, hypopneaWakeTs)
               }
             }
         }

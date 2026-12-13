@@ -72,7 +72,9 @@ internal object HeartRhythmEngine {
         return PulseTrend(groups.size,mean,valid.minOf { it.minimum },valid.maxOf { it.maximum })
     }
     data class Summary(val from: Long, val to: Long, val windows: List<Window>, val inputReport: List<String> = emptyList(),
-                       val pulseObservations: List<PulseObservation> = emptyList(), val measuredIntervals: Int = 0, val pulseTrend: PulseTrend? = null) {
+                       val pulseObservations: List<PulseObservation> = emptyList(), val measuredIntervals: Int = 0, val pulseTrend: PulseTrend? = null,
+                       val helioRecordedInput: Boolean = false) {
+        val helioLimitedRhythm get() = helioRecordedInput && displayStatus == "-"
         val hasRecordedInput get() = pulseTrend != null || measuredIntervals > 0 || pulseObservations.any { it.observedMinutes > 0 }
         val analyzedMinutes get() = (windows.sumOf { it.observedSeconds } / 60L).toInt()
         val irregularCount get() = windows.count { it.pattern == Pattern.HIGH || (AFIB_SCREEN_VALIDATED && it.pattern == Pattern.AF_LIKE) }

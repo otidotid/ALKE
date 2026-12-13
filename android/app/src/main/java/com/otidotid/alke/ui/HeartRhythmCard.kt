@@ -54,7 +54,7 @@ internal fun HeartRhythmCard(vm: AppViewModel, startTs: Long?, endTs: Long?, ini
     }
     LaunchedEffect(expanded,current,permitted) {
         val snapshot = current ?: return@LaunchedEffect
-        if ((!expanded && snapshot.rhythmCoverage < 0.50) || attempted || !permitted) return@LaunchedEffect
+        if ((!expanded && snapshot.rhythmCoverage < 0.50 && !snapshot.helioLimitedRhythm) || attempted || !permitted) return@LaunchedEffect
         try {
             if (HeartRhythmData.allowed(context)) {
                 answer = kotlinx.coroutines.withTimeoutOrNull(45_000L) { HeartRhythmData.explain(context,snapshot) }
@@ -81,7 +81,7 @@ internal fun HeartRhythmCard(vm: AppViewModel, startTs: Long?, endTs: Long?, ini
         HeartRhythmEngine.Status.POSSIBLE_AFIB -> "Consecutive eligible pulse-interval windows matched the experimental AF-like pattern criteria. Other rhythms or sensor artifacts can resemble AFib."
         HeartRhythmEngine.Status.IRREGULAR -> "Recurring high pulse-interval variability was observed. The specific rhythm has not been identified."
         HeartRhythmEngine.Status.CANNOT_DETERMINE -> "An isolated, ambiguous or conflicting pattern was observed. Rhythm type remains unresolved."
-        else -> current?.let { summary -> summary.pulseTrend?.description(((summary.to-summary.from)/60L).toInt()) }?.plus(" Beat-interval evidence is insufficient to assess rhythm.")
+        else -> current?.let { summary -> if (summary.pulseTrend != null) "Overnight pulse data was recorded, but the available beat-interval and motion evidence cannot establish a rhythm assessment." else null }
             ?: "There is insufficient eligible beat-interval evidence to assess rhythm."
     }
     AlkePanel(Modifier.fillMaxWidth().animateContentSize(), onClick = { expanded = !expanded }) {
@@ -103,6 +103,10 @@ internal fun HeartRhythmCard(vm: AppViewModel, startTs: Long?, endTs: Long?, ini
                 style = AlkeType.overline, color = Palette.restColor)
             Text(answer?.text ?: fallback,
                 style = AlkeType.body, color = Palette.textPrimary)
+            if (current?.helioLimitedRhythm == true) {
+                Text("Helio rhythm assessment is limited by the available signals. A WHOOP recording with sufficient beat-to-beat and motion data would provide a more informative screening assessment.",
+                    style = AlkeType.footnote, color = Palette.textSecondary)
+            }
             if (answer == null && permitted && !attempted) {
                 Text(if (current == null) "Reading signal…" else "Analyzing last sleep rhythm…",
                     style = AlkeType.footnote, color = Palette.textSecondary)

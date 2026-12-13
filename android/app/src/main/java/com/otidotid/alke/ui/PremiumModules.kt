@@ -72,6 +72,7 @@ private fun PremiumModeHost(title:String,modes:List<String>,initialMode:String,
     var selected by rememberSaveable(initialMode) { mutableStateOf(initialMode.takeIf { it in modes } ?: modes.first()) }
     val stateHolder=rememberSaveableStateHolder()
     val choose:(String)->Unit={ if(it in modes) selected=it }
+    LaunchedEffect(modes) { if(selected !in modes) selected=modes.first() }
     LaunchedEffect(requestId,requestMode) {
         if(requestId!=0L && requestMode!=null) choose(requestMode)
     }
@@ -94,7 +95,7 @@ private fun PremiumModeHost(title:String,modes:List<String>,initialMode:String,
                         .clickable(role=Role.Tab){choose(mode)}
                         .padding(vertical=10.dp),contentAlignment=Alignment.Center) {
                         Text(mode,color=if(selected==mode) PremiumSurface.cyan else PremiumSurface.muted,
-                            fontSize=12.sp,fontWeight=FontWeight.SemiBold,maxLines=if(mode=="Arrhythmia Risk") 2 else 1)
+                            fontSize=12.sp,fontWeight=FontWeight.SemiBold,maxLines=1)
                     }
                 }
             }
@@ -128,13 +129,11 @@ internal fun PremiumStressBreathe(vm:AppViewModel,initialMode:String) {
 internal fun PremiumHeartRateCenter(vm:AppViewModel,initialMode:String,onBack:()->Unit,
     onDevices:()->Unit,onWorkouts:()->Unit,onMetric:(String)->Unit={},timelineRequestId:Long=0L) {
     val workoutRequested by vm.presentActiveWorkout.collectAsStateWithLifecycle()
-    PremiumModeHost("Heart Rate",listOf("Timeline","Live HR","Arrhythmia Risk"),
-        if(initialMode=="Rhythm") "Arrhythmia Risk" else initialMode,onBack=onBack,
+    PremiumModeHost("Heart Rate",listOf("Timeline","Live HR"),initialMode,onBack=onBack,
         requestMode="Timeline",requestId=timelineRequestId,
         forcedMode=if(initialMode=="Live HR" && workoutRequested) "Live HR" else null) { mode,choose ->
         when(mode) {
             "Live HR" -> LiveScreen(vm,onManageDevices=onDevices,embedded=true)
-            "Arrhythmia Risk" -> RhythmRoute(vm)
             else -> AlkeHeartRateTimelineExperience(vm,onBack=onBack,onLive={choose("Live HR")},onWorkouts=onWorkouts,embedded=true,onMetric=onMetric)
         }
     }

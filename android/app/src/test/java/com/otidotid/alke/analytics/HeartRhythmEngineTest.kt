@@ -11,6 +11,19 @@ class HeartRhythmEngineTest {
     private fun window(offset: Int, pattern: HeartRhythmEngine.Pattern, source: String = "a") =
         HeartRhythmEngine.Window(start+offset*300L,source,pattern,HeartRhythmEngine.Features(0.0,0.0,0.0))
 
+    @Test fun helioPulseOnlyPreservesUnknownRiskAndSourceSpecificExplanation() {
+        val trend = HeartRhythmEngine.PulseTrend(360,55.0,44.0,82.0)
+        val pulseOnly = HeartRhythmEngine.Summary(start,start+21600,emptyList(),
+            pulseTrend=trend,helioRecordedInput=true)
+        assertEquals("-",pulseOnly.displayStatus)
+        assertTrue(pulseOnly.hasRecordedInput)
+        assertTrue(pulseOnly.helioLimitedRhythm)
+        assertFalse(pulseOnly.copy(helioRecordedInput=false).helioLimitedRhythm)
+        val full = pulseOnly.copy(windows=(0..71).map { window(it,HeartRhythmEngine.Pattern.LOW) })
+        assertEquals("Normal",full.displayStatus)
+        assertFalse(full.helioLimitedRhythm)
+    }
+
     @Test fun missingAndBriefCoverageCannotBeReportedRegular() {
         assertEquals(HeartRhythmEngine.Status.INSUFFICIENT, HeartRhythmEngine.Summary(start,start+86400,emptyList()).status)
         assertEquals(HeartRhythmEngine.Status.INSUFFICIENT, HeartRhythmEngine.Summary(start,start+86400,listOf(window(0,HeartRhythmEngine.Pattern.LOW))).status)

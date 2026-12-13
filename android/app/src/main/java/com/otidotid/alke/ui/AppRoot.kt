@@ -849,10 +849,6 @@ fun AppRoot(
                         onMetric = { key -> nav.navigate("vital_detail/$key") },
                         onSteps = { nav.navigate("vital_detail/steps_est") },
                         onHeartRateTimeline = { nav.navigate(Destination.AlkeHeartRateTimeline.route) },
-                        onHypopneaDetail = {
-                            SleepHypopneaNavigation.requestDetail()
-                            nav.navigate(Destination.Sleep.route)
-                        },
                     )
                 }
                 composable(Destination.AlkeHeartRateTimeline.route) {
@@ -1030,12 +1026,11 @@ fun AppRoot(
                 // --- v5 pillar screens (Wave 3 wiring) ---
                 composable(Destination.InsightsHub.route) { InsightsScreen(viewModel, onHydration = { nav.navigate(Destination.Hydration.route) }, onCoach = { nav.navigate(Destination.Coach.route) }) }
                 composable(Destination.LabBook.route) { LabBookScreen(viewModel) }
+                // Legacy links resolve to Today; no separate rhythm UI.
                 composable(Destination.Rhythm.route) {
-                    PremiumHeartRateCenter(viewModel, initialMode = "Arrhythmia Risk",
-                        onBack = { nav.popBackStack() },
-                        onDevices = { nav.navigate(Destination.Devices.route) },
-                        onWorkouts = { nav.navigateTopLevel(Destination.Workouts.route) },
-                        onMetric = { nav.navigate("vital_detail/$it") })
+                    LaunchedEffect(Unit) {
+                        nav.navigateTopLevel(Destination.Today.route)
+                    }
                 }
                 composable(Destination.FusedRecord.route) {
                     MeDetailStyle(onBack = { nav.popBackStack() }) { FusedRecordRoute(viewModel) }

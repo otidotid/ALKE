@@ -1020,7 +1020,7 @@ fun AlkeTodayExperience(
         // Tapping this compact real/latest BPM card retains the existing detailed
         // Heart Rate Timeline route, chart, workout icons, sleep bands and gestures.
         AlkeHeartRatePreview(vm, onHeartRateTimeline)
-        // Fixed ALKE Today order: HEART RATE -> HYPOPNEA -> EXPLORE TRENDS.
+        // Fixed ALKE Today order: HEART RATE -> SLEEP IRREGULARITIES -> ARRHYTHMIA RISK -> EXPLORE TRENDS.
         // The card reflects a completed night; an unclassified/in-progress
         // window never makes a false clinical claim or shows "Risk PENDING".
         val selectedBreathingNight = breathingNight?.takeIf { it.wakeDay == hypopneaWakeDay }
@@ -1031,6 +1031,7 @@ fun AlkeTodayExperience(
             startTs = selectedBreathingNight?.startTs,
             endTs = selectedBreathingNight?.endTs,
         )
+        HeartRhythmCard(vm, selectedBreathingNight?.startTs, selectedBreathingNight?.endTs)
         // Sleep and Train are already available in the metric tiles above.
         // The old three-row "My Day" recap repeated the same readings and was
         // removed from the presentation only; all source data and detail routes stay.

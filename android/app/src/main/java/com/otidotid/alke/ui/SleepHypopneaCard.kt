@@ -155,11 +155,24 @@ internal fun SleepBreathingExpandableCard(
                 modifier = Modifier.size(20.dp))
             Text("Sleep Abnormalities", modifier = Modifier.weight(1f), style = AlkeType.subhead,
                 color = Palette.textPrimary)
-            Text(SleepBreathingInsight.abnormalitySignal(assessment).label, style = AlkeType.headline,
-                color = riskColor(assessment.risk))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(SleepBreathingInsight.displayStatus(assessment), style = AlkeType.subhead,
+                    color = riskColor(assessment.risk))
+                if (SleepBreathingInsight.typeUnresolved(assessment)) {
+                    Text(SleepBreathingInsight.abnormalitySignal(assessment).label, style = AlkeType.footnote,
+                        color = riskColor(assessment.risk))
+                }
+            }
         }
         if (expanded) {
             androidx.compose.material3.HorizontalDivider(color = Palette.textTertiary.copy(alpha = 0.18f))
+            if (SleepBreathingInsight.typeUnresolved(assessment)) {
+                Text("A disturbance signal was detected; its type cannot be determined.",
+                    style = AlkeType.footnote, color = Palette.textSecondary)
+            } else if (assessment.risk == SleepHypopneaRiskEngine.Risk.UNAVAILABLE) {
+                Text("The available overnight signals did not meet screening requirements.",
+                    style = AlkeType.footnote, color = Palette.textSecondary)
+            }
             Text(if (answer != null) "HYPOPNEA ANALYSIS · AI" else "HYPOPNEA ANALYSIS",
                 style = AlkeType.overline, color = Palette.restColor)
             Text(answer?.hypopnea ?: hypopneaFallback, style = AlkeType.body, color = Palette.textPrimary)

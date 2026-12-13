@@ -22,7 +22,7 @@ internal object HeartRhythmEngine {
     enum class Pattern { LOW, HIGH, AF_LIKE, AMBIGUOUS }
     data class Features(val nrmssd: Double, val turningRatio: Double, val entropy: Double)
     data class Window(val start: Long, val source: String, val pattern: Pattern, val features: Features, val afEvidence: AfibScreen.Evidence? = null)
-    data class Summary(val from: Long, val to: Long, val windows: List<Window>) {
+    data class Summary(val from: Long, val to: Long, val windows: List<Window>, val inputReport: List<String> = emptyList()) {
         val analyzedMinutes get() = windows.size * 5
         val irregularCount get() = windows.count { it.pattern == Pattern.HIGH || it.pattern == Pattern.AF_LIKE }
         val ambiguousCount get() = windows.count { it.pattern == Pattern.AMBIGUOUS }
@@ -73,30 +73,33 @@ internal object HeartRhythmEngine {
     /** Require chronological genuine intervals, time-span consistency, and no flagged beats.
      * Never remove individual anomalous beats then join their neighbours. */
     fun evaluate(start: Long, source: String, beats: List<RrInterval>,
-                 motion: List<GravitySample>, worn: Boolean): Window? {
-        if (!worn) return null
+                 motion: List<GravitySample>, worn: Boolean, rejected: (String) -> Unit = {}): Window? {
+        fun reject(reason: String): Window? { rejected(reason); return null }
+        if (!worn) return reject("wear unconfirmed or off-body")
         val end = start + WINDOW
         val rows = beats.filter { it.ts in start until end }
-        if (rows.size < 100 || rows.any { it.tsSuspect == 1 || it.rrMs !in 250..2200 }) return null
+        if (rows.size < 100) return reject("too few measured intervals")
+        if (rows.any { it.tsSuspect == 1 || it.rrMs !in 250..2200 }) return reject("flagged or implausible interval")
         // Repository already selects one transport. Reject ambiguous mixed channels and order.
-        if (rows.map { it.srcChannel }.distinct().size > 1) return null
-        if (rows.zipWithNext().any { (a,b) -> b.ts < a.ts || b.ts-a.ts > 3 }) return null
+        if (rows.map { it.srcChannel }.distinct().size > 1) return reject("mixed interval transport")
+        if (rows.zipWithNext().any { (a,b) -> b.ts < a.ts || b.ts-a.ts > 3 }) return reject("interval timestamp gap or disorder")
         if (rows.groupBy { it.ts }.values.any { group ->
                 group.size > 1 && group.map { it.ord ?: it.seq }.distinct().size != group.size
-            }) return null
+            }) return reject("ambiguous within-second beat order")
         val ordered = rows.sortedWith(compareBy<RrInterval> { it.ts }.thenBy { it.ord ?: it.seq })
-        if (ordered.first().ts > start+5 || ordered.last().ts < end-6) return null
+        if (ordered.first().ts > start+5 || ordered.last().ts < end-6) return reject("incomplete five-minute recording")
         val elapsed = (ordered.last().ts-ordered.first().ts).toDouble()
         val intervalSec = ordered.drop(1).sumOf { it.rrMs.toLong() } / 1000.0
-        if (abs(intervalSec-elapsed) > 0.10*elapsed) return null
+        if (abs(intervalSec-elapsed) > 0.10*elapsed) return reject("beat-time inconsistent with elapsed time")
         val m = motion.filter { it.ts in start until end && it.x.isFinite() && it.y.isFinite() && it.z.isFinite() }
             .distinctBy { it.ts }.sortedBy { it.ts }
-        if (m.size < 240) return null
+        if (m.size < 240) return reject("insufficient motion coverage")
         val changes = m.zipWithNext().filter { (a,b) -> b.ts-a.ts == 1L }
             .map { (a,b) -> sqrt((b.x-a.x)*(b.x-a.x)+(b.y-a.y)*(b.y-a.y)+(b.z-a.z)*(b.z-a.z)) }
-        if (changes.size < 220 || changes.count { it > 0.05 }.toDouble()/changes.size > 0.05 ||
-            m.count { (it.dynAccel ?: 0.0) > 0.10 }.toDouble()/m.size > 0.05) return null
-        val f = features(ordered.map { it.rrMs }) ?: return null
+        if (changes.size < 220) return reject("motion timestamp gaps")
+        if (changes.count { it > 0.05 }.toDouble()/changes.size > 0.05 ||
+            m.count { (it.dynAccel ?: 0.0) > 0.10 }.toDouble()/m.size > 0.05) return reject("movement exceeds stillness gate")
+        val f = features(ordered.map { it.rrMs }) ?: return reject("interval features unavailable")
         val afEvidence = AfibScreen.evaluate(ordered.map { it.rrMs })
         // Experimental AF-like evidence is stronger than generic variability. It is not a diagnosis.
         val pattern = when {

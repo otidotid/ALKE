@@ -97,7 +97,7 @@ internal object SleepHypopneaRiskEngine {
         val hrBins = heartRateInBins(startTs, endTs, hr)
         val rrFraction = rrBins.size.toDouble() / bins
         val hrFraction = hrBins.size.toDouble() / bins
-        val useRr = rrFraction >= MIN_RR_COVERAGE
+        val useRr = rrFraction >= MIN_RR_COVERAGE && rrBins.size * BIN_SECONDS >= MIN_OBSERVED_SECONDS
         // A pulse-derived fallback is allowed only at HIGHER coverage and with a second
         // wear/respiration signal. It cannot be described as Hayano ECG-ACAT.
         val rawRespPresent = respiration.any { it.ts in startTs until endTs }

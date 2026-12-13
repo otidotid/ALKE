@@ -1,5 +1,7 @@
 package com.otidotid.alke.analytics
 
+// Science: Karvonen (1957), Edwards (1993), Banister (1991), Tanaka (2001; PMID 11153730). See existing method comments; bibliographic details for Edwards/Banister remain pending primary-source audit. ALKE logarithmic mapping, ceiling and sedentary adjustments are product policy.
+
 import com.otidotid.alke.data.HrSample
 import kotlin.math.abs
 import kotlin.math.exp

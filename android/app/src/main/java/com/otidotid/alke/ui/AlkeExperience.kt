@@ -261,21 +261,21 @@ private fun AlkeHeader(
         ) {
             Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
                 if (syncing) {
-                    // Feathered cyan glow follows the canonical A strokes, not a ring.
-                    // Read the pulse in the layer to avoid recomposing the whole header.
+                    // Visible amber glow follows the A strokes, never a spinning ring.
+                    // Keep a strong minimum glow, including with reduced motion.
                     Icon(
                         painter = painterResource(R.drawable.alke_header_sync_glow),
                         contentDescription = null,
                         tint = Color.Unspecified,
-                        modifier = Modifier.size(39.dp).graphicsLayer {
-                            alpha = 0.45f + 0.55f * (syncPulse?.value ?: 0.7f)
+                        modifier = Modifier.size(46.dp).graphicsLayer {
+                            alpha = 0.70f + 0.30f * (syncPulse?.value ?: 0.7f)
                         },
                     )
                 }
                 Icon(
                     painter = painterResource(R.drawable.alke_header_minimal_mark),
                     contentDescription = null,
-                    tint = Color.Unspecified,
+                    tint = if (syncing) Color(0xFFFFD166) else Color.Unspecified,
                     modifier = Modifier.size(39.dp),
                 )
                 if (hasSyncError || unreadCount > 0) {

@@ -1,5 +1,7 @@
 package com.otidotid.alke.analytics
 
+// Provenance: ACSM level-running oxygen-cost equation, HR-reserve extrapolation and Nes/Uth baseline as stated below. The extrapolation, correction cap and multi-run calibration are ALKE adaptations, not a measured or independently validated VO2max.
+
 import com.otidotid.alke.data.WorkoutRow
 import kotlin.math.abs
 

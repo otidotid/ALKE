@@ -39,8 +39,11 @@ internal object SleepBreathingInsight {
         if (durationSeconds != null && durationSeconds > 0)
             (a.validMinutes * 60.0 / durationSeconds).coerceIn(0.0,1.0) else 0.0
 
-    internal fun displayStatus(a: SleepHypopneaRiskEngine.Assessment, durationSeconds: Long? = null): String =
-        if (coverage(a,durationSeconds) >= 0.50 && a.isReady && a.risk == SleepHypopneaRiskEngine.Risk.LOW) "Normal" else "-"
+    internal fun displayStatus(a: SleepHypopneaRiskEngine.Assessment, durationSeconds: Long? = null,
+                               normalized: NormalizedEvidence? = null): String =
+        if (coverage(a,durationSeconds) >= 0.50 && a.isReady &&
+            a.risk == SleepHypopneaRiskEngine.Risk.LOW &&
+            (normalized == null || normalized == NormalizedEvidence.LOW_DISTURBANCE)) "Normal" else "-"
     // A combined elevated CVHR signal cannot identify apnea versus hypopnea.
     // Report its actual result in detail rather than assigning an invented subtype.
 
@@ -48,11 +51,21 @@ internal object SleepBreathingInsight {
         a.risk == SleepHypopneaRiskEngine.Risk.MEDIUM ||
             a.risk == SleepHypopneaRiskEngine.Risk.HIGH
 
-    data class Sections(val hypopnea: String, val apnea: String)
+    // AI normalizes observed evidence; ALKE owns the final display mapping.
+    // The current CVHR inputs cannot establish partial vs complete airflow loss.
+    enum class NormalizedEvidence { LOW_DISTURBANCE, COMBINED_DISTURBANCE, INSUFFICIENT }
+    data class Sections(val hypopnea: String, val apnea: String, val normalized: NormalizedEvidence? = null)
 
     // A single isolated request supplies two clearly separated explanations, never two invented scores.
     internal fun parseSections(raw: String): Sections? {
-        val text = raw.replace("**", "").trim()
+        val cleaned = raw.replace("**", "").trim()
+        val normalizedLine = cleaned.lineSequence().firstOrNull()?.trim().orEmpty()
+        val hasNormalized = normalizedLine.startsWith("EVIDENCE:", ignoreCase = true)
+        val normalized = if (hasNormalized) {
+            val token = normalizedLine.substringAfter(':').trim().uppercase(java.util.Locale.ROOT)
+            NormalizedEvidence.values().firstOrNull { it.name == token } ?: return null
+        } else null
+        val text = if (hasNormalized) cleaned.substringAfter('\n', "").trim() else cleaned
         val match = Regex("""(?is)^HYPOPNEA:\s*(.+?)\s*\n\s*APNEA:\s*(.+)$""").matchEntire(text)
             ?: return null
         val hypopnea = AlkeSynthesisAi.clean(match.groupValues[1]).trim()
@@ -62,7 +75,7 @@ internal object SleepBreathingInsight {
         // Clinical guidance is a fixed separate footer, not part of either AI interpretation.
         val guidance = Regex("""(?i)\b(consult|doctor|clinician|healthcare professional|medical advice|seek medical)\b""")
         if (guidance.containsMatchIn(hypopnea) || guidance.containsMatchIn(apnea)) return null
-        return Sections(hypopnea, apnea)
+        return Sections(hypopnea, apnea, normalized)
     }
 
     fun allowed(context: Context): Boolean =
@@ -105,7 +118,7 @@ internal object SleepBreathingInsight {
         return try {
             val result = cloud.ask(
                 context = context, conversationId = null,
-                question = "Write exactly two plain-text paragraphs with the required prefixes HYPOPNEA: and APNEA: on separate lines, 1 to 2 concise sentences each. HYPOPNEA: interpret the recorded oxygen and respiratory observations in the selected sleep and dated 7/14-day history, explicitly explain that these signals cannot determine a hypopnea-specific category or identify partial airflow reductions. APNEA: interpret the supplied CVHR screening and its actual assessed-night history as a combined breathing-disturbance proxy, not proof of apnea events. The UI provides a separate fixed limitation and doctor-consultation footer; do not include generic disclaimers, consultation advice, or next steps in either paragraph. Do not imply a low result excludes apnea. Distinguish sleep-history coverage from screening coverage; missing values are unknown. If screening is insufficient, use actual per-source usable beat/pulse coverage and wear support to identify why; do not claim the user lacks all sleep data. Do not present these engineering eligibility percentages as probabilities of disease. Lead with the actual combined disturbance result and its meaning, then mention limitations briefly. Explain the actual coverage and the user-selected 50% minimum. If coverage is adequate but a dash remains, explain that available signals cannot distinguish apnea from hypopnea; never claim no data or invent an event type. Explain relevant changes compared with personal history only if supported. No fabricated categories, event counts, AHI, diagnosis, sensor lecture, headings other than the two prefixes, or medical recommendations. Keep each paragraph under 90 words.",
+                question = "Normalize the supplied measured evidence first. Return exactly three lines: EVIDENCE: LOW_DISTURBANCE, COMBINED_DISTURBANCE or INSUFFICIENT (choose exactly one token); HYPOPNEA: concise interpretation of actual oxygen/respiratory observations; APNEA: concise interpretation of actual combined CVHR and history. LOW_DISTURBANCE requires a ready low combined result with at least 50% assessed sleep coverage. COMBINED_DISTURBANCE requires a ready elevated/high combined result with at least 50% coverage. Otherwise INSUFFICIENT. Do not infer complete or partial airflow reductions from HR, oxygen summaries or CVHR. ALKE alone maps this evidence to its fixed output; do not generate a new category, diagnosis, AHI, probability or invented data. Explain the observed result and relevant history naturally, noting uncertainty and no data gaps as normal. Do not suggest treatment. Keep each paragraph under 90 words.",
                 recentMessages = emptyList(), healthContext = data,
                 systemPrompt = "ALKE Sleep Breathing Insight. Explain only this module's explicit evidence. Never set or change scores. CVHR is an exploratory combined disturbance proxy. Distinguish unavailable data from low risk. No other health context or conversation memory.",
                 isolatedContext = true, personalDataConsent = true,

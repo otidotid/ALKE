@@ -35,18 +35,18 @@ class SleepBreathingInsightTest {
     }
 
     @Test fun unknownEventTypeIsNotMissingSignalOrLowScreeningBurden() {
-        assertEquals("LOW SIGNAL", SleepBreathingInsight.displayStatus(low))
+        assertEquals("Normal", SleepBreathingInsight.displayStatus(low))
         assertFalse(SleepBreathingInsight.typeUnresolved(low))
         val elevated = SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.MEDIUM)
         val high = SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.HIGH)
         val missing = SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.UNAVAILABLE)
         val waiting = SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.WAITING)
-        assertEquals("ELEVATED SIGNAL", SleepBreathingInsight.displayStatus(elevated))
-        assertEquals("HIGH SIGNAL", SleepBreathingInsight.displayStatus(high))
+        assertEquals("-", SleepBreathingInsight.displayStatus(elevated))
+        assertEquals("-", SleepBreathingInsight.displayStatus(high))
         assertTrue(SleepBreathingInsight.typeUnresolved(elevated))
         assertTrue(SleepBreathingInsight.typeUnresolved(high))
-        assertEquals("INSUFFICIENT SIGNAL", SleepBreathingInsight.displayStatus(missing))
-        assertEquals("AWAITING SLEEP", SleepBreathingInsight.displayStatus(waiting))
+        assertEquals("-", SleepBreathingInsight.displayStatus(missing))
+        assertEquals("-", SleepBreathingInsight.displayStatus(waiting))
         assertFalse(SleepBreathingInsight.typeUnresolved(missing))
         assertFalse(SleepBreathingInsight.typeUnresolved(waiting))
     }

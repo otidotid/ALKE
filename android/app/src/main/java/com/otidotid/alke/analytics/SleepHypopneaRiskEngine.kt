@@ -33,6 +33,7 @@ internal object SleepHypopneaRiskEngine {
         val source: String? = null,
         val spo2Samples: Int = 0,
         val respiratorySamples: Int = 0,
+        val partialCoverage: Boolean = false,
     ) {
         val isReady: Boolean get() = risk == Risk.LOW || risk == Risk.MEDIUM || risk == Risk.HIGH
     }
@@ -44,6 +45,20 @@ internal object SleepHypopneaRiskEngine {
     private const val MIN_OBSERVED_SECONDS = 2L * 3600L
     private const val MIN_RR_COVERAGE = 0.60
     private const val MIN_HR_COVERAGE = 0.80
+    // Engineering fallback, not a clinical threshold: analyze only continuous
+    // observed runs >=10 min, totaling >=2 h, rather than reject a long night
+    // solely for low whole-night coverage. Do not interpolate missing bins.
+    private const val MIN_RUN_BINS = 120
+
+    private fun continuousRuns(input: Map<Int, Double>): List<List<Int>> {
+        val runs = mutableListOf<MutableList<Int>>()
+        for (key in input.keys.sorted()) {
+            val tail = runs.lastOrNull()
+            if (tail == null || key != tail.last() + 1) runs.add(mutableListOf(key))
+            else tail.add(key)
+        }
+        return runs.filter { it.size >= MIN_RUN_BINS }
+    }
 
     /**
      * Exact coverage of the current exploratory detector inputs. These are engineering
@@ -56,13 +71,15 @@ internal object SleepHypopneaRiskEngine {
         val hrBinCount: Int,
         val totalBins: Int,
         val pulseSupport: Boolean,
+        val rrContinuousBins: Int = 0,
+        val hrContinuousBins: Int = 0,
     ) {
         val rrFraction: Double get() = if (totalBins > 0) rrBinCount.toDouble() / totalBins else 0.0
         val hrFraction: Double get() = if (totalBins > 0) hrBinCount.toDouble() / totalBins else 0.0
-        val rrEligible: Boolean get() = totalBins > 0 && rrFraction >= MIN_RR_COVERAGE &&
-            rrBinCount * BIN_SECONDS >= MIN_OBSERVED_SECONDS
-        val hrEligible: Boolean get() = totalBins > 0 && hrFraction >= MIN_HR_COVERAGE && pulseSupport &&
-            hrBinCount * BIN_SECONDS >= MIN_OBSERVED_SECONDS
+        val rrEligible: Boolean get() = totalBins > 0 && ((rrFraction >= MIN_RR_COVERAGE &&
+            rrBinCount * BIN_SECONDS >= MIN_OBSERVED_SECONDS) || rrContinuousBins * BIN_SECONDS >= MIN_OBSERVED_SECONDS)
+        val hrEligible: Boolean get() = totalBins > 0 && pulseSupport && ((hrFraction >= MIN_HR_COVERAGE &&
+            hrBinCount * BIN_SECONDS >= MIN_OBSERVED_SECONDS) || hrContinuousBins * BIN_SECONDS >= MIN_OBSERVED_SECONDS)
     }
 
     fun inputCoverage(
@@ -74,8 +91,10 @@ internal object SleepHypopneaRiskEngine {
         if (duration !in MIN_SLEEP_SECONDS..MAX_SLEEP_SECONDS)
             return InputCoverage(duration, 0, 0, 0, pulseSupport)
         val total = ((duration + BIN_SECONDS - 1L) / BIN_SECONDS).toInt()
-        return InputCoverage(duration, rrIntervalsInBins(startTs, endTs, rr).size,
-            heartRateInBins(startTs, endTs, hr).size, total, pulseSupport)
+        val rb = rrIntervalsInBins(startTs, endTs, rr)
+        val hb = heartRateInBins(startTs, endTs, hr)
+        return InputCoverage(duration, rb.size, hb.size, total, pulseSupport,
+            continuousRuns(rb).sumOf { it.size }, continuousRuns(hb).sumOf { it.size })
     }
 
     /** Requires final sleep bounds, adequate wearable samples and no active sleep. */
@@ -97,19 +116,24 @@ internal object SleepHypopneaRiskEngine {
         val hrBins = heartRateInBins(startTs, endTs, hr)
         val rrFraction = rrBins.size.toDouble() / bins
         val hrFraction = hrBins.size.toDouble() / bins
-        val useRr = rrFraction >= MIN_RR_COVERAGE && rrBins.size * BIN_SECONDS >= MIN_OBSERVED_SECONDS
-        // A pulse-derived fallback is allowed only at HIGHER coverage and with a second
-        // wear/respiration signal. It cannot be described as Hayano ECG-ACAT.
-        val rawRespPresent = respiration.any { it.ts in startTs until endTs }
-        val motionPresent = motion.any { it.ts in startTs until endTs }
-        if (!useRr && !(hrFraction >= MIN_HR_COVERAGE && (rawRespPresent || motionPresent || confirmedWearSupport))) {
+        val fullRr = rrFraction >= MIN_RR_COVERAGE && rrBins.size * BIN_SECONDS >= MIN_OBSERVED_SECONDS
+        val pulseSupport = respiration.any { it.ts in startTs until endTs } ||
+            motion.any { it.ts in startTs until endTs } || confirmedWearSupport
+        val fullHr = pulseSupport && hrFraction >= MIN_HR_COVERAGE && hrBins.size * BIN_SECONDS >= MIN_OBSERVED_SECONDS
+        val rrRuns = continuousRuns(rrBins)
+        val hrRuns = continuousRuns(hrBins)
+        val partialRr = rrRuns.sumOf { it.size } * BIN_SECONDS >= MIN_OBSERVED_SECONDS
+        val partialHr = pulseSupport && hrRuns.sumOf { it.size } * BIN_SECONDS >= MIN_OBSERVED_SECONDS
+        // Prefer whole-night eligible evidence, then real contiguous sections.
+        val useRr = fullRr || (!fullHr && partialRr)
+        val partial = !fullRr && !fullHr
+        if (!fullRr && !fullHr && !partialRr && !partialHr)
             return Assessment(Risk.UNAVAILABLE)
-        }
-        val selected = if (useRr) rrBins else hrBins
+        val base = if (useRr) rrBins else hrBins
+        val runs = if (useRr) rrRuns else hrRuns
+        val selected = if (partial) runs.flatten().associateWith { base.getValue(it) } else base
         val observed = selected.size * BIN_SECONDS
-        if (observed < MIN_OBSERVED_SECONDS || observed.toDouble() / duration < MIN_RR_COVERAGE) {
-            return Assessment(Risk.UNAVAILABLE)
-        }
+        if (observed < MIN_OBSERVED_SECONDS) return Assessment(Risk.UNAVAILABLE)
 
         val smooth = smoothBins(bins, selected)
         val motionSecond = motion.asSequence()
@@ -117,7 +141,10 @@ internal object SleepHypopneaRiskEngine {
             .map { it.ts }
             .toHashSet()
         val candidates = dips(smooth, startTs, motionSecond)
-        val accepted = autocorrelatedGroups(candidates)
+        // In partial mode, no recurrence may bridge an unobserved gap.
+        val accepted = if (partial) runs.flatMap { run ->
+            autocorrelatedGroups(candidates.filter { it.bin in run.first()..run.last() })
+        }.toSet() else autocorrelatedGroups(candidates)
         // CVHR events / *observed* time, not hypopnea events / sleep hour.
         val cvhrPerHour = accepted.size * 3600.0 / observed
         val risk = when {
@@ -125,7 +152,7 @@ internal object SleepHypopneaRiskEngine {
             cvhrPerHour >= 5.0 -> Risk.MEDIUM
             else -> Risk.LOW
         }
-        return Assessment(risk, cvhrPerHour, (observed / 60L).toInt(), useRr)
+        return Assessment(risk, cvhrPerHour, (observed / 60L).toInt(), useRr, partialCoverage = partial)
     }
 
     /** Helio's vendor respiration/SpO2 are sparse summaries, not airflow or continuous oximetry.
@@ -147,7 +174,9 @@ internal object SleepHypopneaRiskEngine {
     /** Never average risk categories across physical sensors. Prefer adequate real beat intervals,
      * then the established candidate order; retain descriptive evidence when no result qualifies. */
     fun selectSource(candidates: List<Assessment>): Assessment =
-        candidates.firstOrNull { it.isReady && it.usedRr }
+        candidates.firstOrNull { it.isReady && !it.partialCoverage && it.usedRr }
+            ?: candidates.firstOrNull { it.isReady && !it.partialCoverage }
+            ?: candidates.firstOrNull { it.isReady && it.usedRr }
             ?: candidates.firstOrNull { it.isReady }
             ?: candidates.firstOrNull { it.spo2Samples > 0 || it.respiratorySamples > 0 }
             ?: candidates.firstOrNull()

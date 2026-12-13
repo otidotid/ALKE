@@ -17,6 +17,33 @@ class HeartRhythmEngineTest {
         assertEquals(HeartRhythmEngine.Status.REGULAR,HeartRhythmEngine.Summary(start,start+86400,(0..5).map{window(it,HeartRhythmEngine.Pattern.LOW)}).status)
     }
 
+    @Test fun partialWindowUsesActualDurationAndKeepsMotionGate() {
+        val beats = (30..269).map { RrInterval("a",start+it,1000) }
+        val motion = (30..269).map { GravitySample("a",start+it,0.0,0.0,1.0) }
+        val w = e.evaluate(start,"a",beats,motion,true)!!
+        assertEquals(240L,w.observedSeconds)
+        assertEquals(4,HeartRhythmEngine.Summary(start,start+86400,listOf(w)).analyzedMinutes)
+        assertNull(e.evaluate(start,"a",beats,motion.filterIndexed { i,_ -> i%60==0 },true))
+        assertNull(e.evaluate(start,"a",beats.drop(1),motion,true))
+    }
+
+    @Test fun actualContactCanConfirmWearButConflictsAndResetCannot() {
+        fun evidence(offset: Long, worn: Boolean?) = HeartRhythmEngine.WearEvidence(start+offset,worn)
+        assertTrue(e.confirmedWear(start,start+300,listOf(evidence(-10,true))))
+        assertFalse(e.confirmedWear(start,start+300,emptyList()))
+        assertFalse(e.confirmedWear(start,start+300,listOf(evidence(-10,true),evidence(-10,false))))
+        assertFalse(e.confirmedWear(start,start+300,listOf(evidence(-10,true),evidence(100,null))))
+        assertTrue(e.confirmedWear(start,start+300,listOf(evidence(-30,false),evidence(-10,true))))
+    }
+
+    @Test fun realPulseWithoutBeatCoverageRemainsVisibleButNotRegular() {
+        val pulse = HeartRhythmEngine.PulseObservation("Helio",400,42.0,120.0)
+        val summary = HeartRhythmEngine.Summary(start,start+86400,emptyList(),pulseObservations=listOf(pulse))
+        assertTrue(summary.hasRecordedInput)
+        assertEquals(400,summary.pulseObservations.single().observedMinutes)
+        assertEquals(HeartRhythmEngine.Status.INSUFFICIENT,summary.status)
+    }
+
     @Test fun recurrenceRequiresAdjacentWindowsFromSameSource() {
         val high = HeartRhythmEngine.Pattern.HIGH
         assertEquals(HeartRhythmEngine.Status.CANNOT_DETERMINE,HeartRhythmEngine.Summary(start,start+86400,listOf(window(0,high),window(2,high))).status)

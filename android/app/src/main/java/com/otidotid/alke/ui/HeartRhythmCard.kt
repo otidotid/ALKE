@@ -46,8 +46,8 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
     var answer by remember(activeId,current,permitted) { mutableStateOf<String?>(null) }
     var attempted by remember(activeId,current,permitted) { mutableStateOf(false) }
     var reading by remember(activeId) { mutableStateOf(true) }
-    LaunchedEffect(activeId,clock,sync) {
-        if (sync.busy) return@LaunchedEffect
+    LaunchedEffect(activeId,clock,sync,expanded) {
+        if (sync.busy || (expanded && current != null)) return@LaunchedEffect
         reading = true
         try {
             current = HeartRhythmData.read(vm.repo,activeId,clock)
@@ -55,18 +55,21 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
         catch (_: Exception) { current = null }
         finally { reading = false }
     }
-    LaunchedEffect(expanded,current,permitted,sync) {
+    LaunchedEffect(expanded,current,permitted) {
         val snapshot = current ?: return@LaunchedEffect
-        if (!expanded || attempted || !permitted || sync.busy || reading) return@LaunchedEffect
+        if (!expanded || attempted || !permitted) return@LaunchedEffect
         try {
-            val history = (1L..13L).mapNotNull { offset ->
-                if (!HeartRhythmData.allowed(context) || SleepHypopneaData.currentSyncState(vm).busy) return@LaunchedEffect
-                try { HeartRhythmData.read(vm.repo,activeId,snapshot.to-offset*86400L) }
+            val history = mutableListOf<HeartRhythmEngine.Summary>()
+            kotlinx.coroutines.withTimeoutOrNull(30_000L) {
+              for (offset in 1L..13L) {
+                if (!HeartRhythmData.allowed(context) || SleepHypopneaData.currentSyncState(vm).busy) break
+                try { history += HeartRhythmData.read(vm.repo,activeId,snapshot.to-offset*86400L) }
                 catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { null }
+                catch (_: Exception) { Unit }
+              }
             }
-            if (HeartRhythmData.allowed(context) && !SleepHypopneaData.currentSyncState(vm).busy) {
-                answer = HeartRhythmData.explain(context,snapshot,history)
+            if (HeartRhythmData.allowed(context)) {
+                answer = kotlinx.coroutines.withTimeoutOrNull(45_000L) { HeartRhythmData.explain(context,snapshot,history) }
                 attempted = true
             }
         } catch (cancel: CancellationException) { throw cancel }
@@ -103,8 +106,11 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
             Text(if (answer != null) "HEART RHYTHM · AI" else "HEART RHYTHM ANALYSIS",
                 style = AlkeType.overline, color = Palette.restColor)
             Text(answer ?: fallback, style = AlkeType.body, color = Palette.textPrimary)
+            if (status == HeartRhythmEngine.Status.INSUFFICIENT) {
+                current?.inputReport?.forEach { report -> Text(report, style = AlkeType.footnote, color = Palette.textSecondary) }
+            }
             if (answer == null && permitted && !attempted) {
-                Text(if (sync.busy || reading) "Reading signal…" else "Analyzing rhythm history…",
+                Text(if (current == null) "Reading signal…" else "Analyzing rhythm history…",
                     style = AlkeType.footnote, color = Palette.textSecondary)
             } else if (answer == null && attempted) {
                 Text("AI unavailable · local interpretation shown", style = AlkeType.footnote, color = Palette.textSecondary)

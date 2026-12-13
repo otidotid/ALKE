@@ -23,17 +23,18 @@ class AfibScreenTest {
         assertNull(AfibScreen.evaluate(List(127){900}))
         assertNull(AfibScreen.evaluate(List(300){if(it==3) 20 else 900}))
     }
-    @Test fun onlyRepeatedAfLikeWindowsFromSameSourceCanFlagPossibleAfib() {
+    @Test fun failedCandidateCannotPublishAfibOrAlterGenericRhythm() {
         val f = HeartRhythmEngine.Features(0.0,0.0,0.0)
         val p = HeartRhythmEngine.Pattern.AF_LIKE
         val w = HeartRhythmEngine.Window(0,"source-a",p,f)
         fun status(vararg windows: HeartRhythmEngine.Window) =
             HeartRhythmEngine.Summary(0,86400,windows.toList()).status
         assertEquals(HeartRhythmEngine.Status.CANNOT_DETERMINE,status(w))
-        assertEquals(HeartRhythmEngine.Status.POSSIBLE_AFIB,status(w,w.copy(start=300)))
+        assertFalse(HeartRhythmEngine.AFIB_SCREEN_VALIDATED)
+        assertEquals(HeartRhythmEngine.Status.CANNOT_DETERMINE,status(w,w.copy(start=300)))
         assertEquals(HeartRhythmEngine.Status.CANNOT_DETERMINE,status(w,w.copy(start=300,source="source-b")))
         assertEquals(HeartRhythmEngine.Status.CANNOT_DETERMINE,status(w,w.copy(start=600)))
-        assertEquals(HeartRhythmEngine.Status.IRREGULAR,status(w,w.copy(start=300,pattern=HeartRhythmEngine.Pattern.HIGH)))
+        assertEquals(HeartRhythmEngine.Status.CANNOT_DETERMINE,status(w,w.copy(start=300,pattern=HeartRhythmEngine.Pattern.HIGH)))
         val resolved = HeartRhythmEngine.resolve(listOf(w,w.copy(source="source-b",pattern=HeartRhythmEngine.Pattern.LOW)))
         assertEquals(HeartRhythmEngine.Pattern.AMBIGUOUS,resolved.single().pattern)
     }

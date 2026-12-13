@@ -33,6 +33,8 @@ class AfibReferenceBenchmarkTest {
     }
     @Test fun ecgReferenceWindows() {
         val input = System.getenv("ALKE_AFIB_REFERENCE_TSV")
+        val exploratoryApproved = System.getenv("ALKE_AFIB_EXPLORATORY_APPROVED") == "true"
+        if (exploratoryApproved) assertTrue("Approved exploratory run requires reference fixture", !input.isNullOrBlank())
         assumeTrue("Run with the versioned PhysioNet reference fixture", !input.isNullOrBlank())
         val rows = File(requireNotNull(input)).useLines { lines -> lines.drop(1).map { line ->
             val a=line.split('\t')
@@ -42,6 +44,10 @@ class AfibReferenceBenchmarkTest {
         }.toList() }
         val report=StringBuilder("dataset,unit,tp,tn,fp,fn,rejected_af,rejected_non_af,mixed_or_unknown,sensitivity_eligible,sensitivity_all_af,specificity_eligible,coverage\n")
         val failures=mutableListOf<String>()
+        val exploratoryFailures=mutableListOf<String>()
+        // User-approved retrospective acceptance floor for exploratory display only.
+        // This is not a diagnostic performance requirement or independent validation.
+        val exploratorySpecificityFloor = 0.60
         for(dataset in listOf("afdb","mitdb","ltafdb")) {
             val group=rows.filter{it.dataset==dataset}
             assertTrue("Dataset empty: $dataset",group.isNotEmpty())
@@ -74,6 +80,13 @@ class AfibReferenceBenchmarkTest {
             report.append("$dataset,rdr_comparator_5min,${rdrComparatorSingle.csv()}\n")
             report.append("$dataset,rdr_comparator_10min,${rdrComparatorPair.csv()}\n")
             if(dataset!="afdb") report.append("$dataset,rdr_comparator_ectopy,${rdrComparatorEctopic.csv()}\n")
+            if (single.tn + single.fp < 30 || !single.specificity.isFinite() ||
+                single.specificity < exploratorySpecificityFloor)
+                exploratoryFailures += "$dataset exploratory 5min floor not met"
+            if (dataset == "mitdb" && (ectopic.tn + ectopic.fp < 30 ||
+                !ectopic.specificity.isFinite() || ectopic.specificity < exploratorySpecificityFloor))
+                exploratoryFailures += "$dataset exploratory ectopy floor not met"
+            // Original strict engineering gate remains computed and reported unchanged.
             // Explicit conservative engineering floor, NOT a regulatory standard.
             // No positive release from tiny samples or a classifier that always abstains.
             // MITDB's short mixed-rhythm records are a non-AF/ectopy challenge.
@@ -97,6 +110,17 @@ class AfibReferenceBenchmarkTest {
         out.parentFile?.mkdirs()
         out.writeText(report.toString())
         println(report)
-        assertTrue(failures.joinToString("; "),failures.isEmpty())
+        val gateReport = buildString {
+            appendLine("Mode: ${if (exploratoryApproved) "USER_APPROVED_EXPLORATORY" else "STRICT_RESEARCH"}")
+            appendLine("Exploratory 5-minute and MITDB ectopy specificity floor: 60% (retrospective acceptance only)")
+            appendLine("Exploratory acceptance: ${if (exploratoryFailures.isEmpty()) "PASS" else "FAIL: ${exploratoryFailures.joinToString("; ")}"}")
+            appendLine("Original strict research gate: ${if (failures.isEmpty()) "PASS" else "FAIL: ${failures.joinToString("; ")}"}")
+            appendLine("Sensitivity, coverage, paired results and abstentions remain in CSV; no clinical or wearable validation is implied.")
+            appendLine("AFIB_SCREEN_VALIDATED=false; no AF diagnosis, probability, burden or exclusion.")
+        }
+        File(out.parentFile ?: File("."), "afib-reference-gates.txt").writeText(gateReport)
+        println(gateReport)
+        val selectedFailures = if (exploratoryApproved) exploratoryFailures else failures
+        assertTrue(selectedFailures.joinToString("; "),selectedFailures.isEmpty())
     }
 }

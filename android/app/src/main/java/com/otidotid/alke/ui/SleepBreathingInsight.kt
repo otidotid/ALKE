@@ -31,6 +31,23 @@ internal object SleepBreathingInsight {
             else -> AbnormalitySignal.UNAVAILABLE
         }
 
+    /** Display separates screening burden from ability to classify the event type.
+     * A low CVHR signal is a valid observation, not a confirmed normal diagnosis.
+     * Elevated/high CVHR cannot identify apnea versus hypopnea.
+     * Missing or insufficient screening evidence is not a classification failure. */
+    internal fun displayStatus(a: SleepHypopneaRiskEngine.Assessment): String =
+        when (a.risk) {
+            SleepHypopneaRiskEngine.Risk.LOW -> "LOW SIGNAL"
+            SleepHypopneaRiskEngine.Risk.MEDIUM,
+            SleepHypopneaRiskEngine.Risk.HIGH -> "CANNOT DETERMINE"
+            SleepHypopneaRiskEngine.Risk.WAITING -> "AWAITING SLEEP"
+            SleepHypopneaRiskEngine.Risk.UNAVAILABLE -> "INSUFFICIENT SIGNAL"
+        }
+
+    internal fun typeUnresolved(a: SleepHypopneaRiskEngine.Assessment): Boolean =
+        a.risk == SleepHypopneaRiskEngine.Risk.MEDIUM ||
+            a.risk == SleepHypopneaRiskEngine.Risk.HIGH
+
     data class Sections(val hypopnea: String, val apnea: String)
 
     // A single isolated request supplies two clearly separated explanations, never two invented scores.
@@ -66,6 +83,7 @@ internal object SleepBreathingInsight {
         return listOf(
             "Selected local wake date: $day",
             "Sleep Abnormalities card (exploratory combined CVHR signal): ${abnormalitySignal(a).label}",
+            "Displayed status: ${displayStatus(a)}. Low signal is not proof of normal breathing. Cannot determine means elevated/high screening signal with event type unresolved, not missing sleep records. Insufficient signal means the screening did not qualify, not that all health data are absent.",
             "Hypopnea-specific category: not distinguishable; airflow and clinical event labels unavailable.",
             "CVHR patterns per observed hour: ${a.cvhrPatternsPerHour?.takeIf { it.isFinite() } ?: "unavailable"}; NOT AHI.",
             "Observed pulse minutes: ${a.validMinutes}; source: ${a.source ?: "unknown"}; actual R-R used: ${a.usedRr}.",

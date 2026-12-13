@@ -108,7 +108,12 @@ internal object HeartRhythmEngine {
         /** User-facing categories describe exploratory indications, never diagnoses.
          * Require recurrence for a positive indication. A dash means insufficient
          * discriminating evidence, not necessarily absent HR or an unworn device. */
+        // Coverage is actual assessed beat time, not recorded mean HR minutes.
+        // The 50% floor is a user-selected data rule, not diagnostic accuracy.
+        val rhythmCoverage: Double get() = if (to > from)
+            (windows.sumOf { it.observedSeconds }.toDouble() / (to-from)).coerceIn(0.0,1.0) else 0.0
         val displayStatus: String get() = when {
+            rhythmCoverage < 0.50 -> "-"
             longestDashMatchingMinutes >= 10 -> "AFib"
             status == Status.IRREGULAR -> "Arrhythmia"
             status == Status.REGULAR && dashMatchingWindows == 0 -> "Normal"

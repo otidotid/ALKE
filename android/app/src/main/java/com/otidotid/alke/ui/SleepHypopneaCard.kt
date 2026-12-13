@@ -161,13 +161,13 @@ internal fun SleepBreathingExpandableCard(
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(Icons.Filled.Bedtime, contentDescription = null, tint = Palette.restColor,
                 modifier = Modifier.size(20.dp))
-            Text("Sleep Abnormalities", modifier = Modifier.weight(1f), style = AlkeType.subhead,
+            Text("Sleep Irreg", modifier = Modifier.weight(1f), style = AlkeType.subhead,
                 color = Palette.textPrimary)
             Column(horizontalAlignment = Alignment.End) {
                 Text(SleepBreathingInsight.displayStatus(assessment), style = AlkeType.subhead,
                     color = riskColor(assessment.risk))
                 if (assessment.isReady) {
-                    Text("${assessment.validMinutes} min assessed", style = AlkeType.footnote,
+                    Text("Screening estimate", style = AlkeType.footnote,
                         color = Palette.textTertiary)
                 }
             }
@@ -175,7 +175,7 @@ internal fun SleepBreathingExpandableCard(
         if (expanded) {
             androidx.compose.material3.HorizontalDivider(color = Palette.textTertiary.copy(alpha = 0.18f))
             if (SleepBreathingInsight.typeUnresolved(assessment)) {
-                Text("An elevated overnight disturbance signal was detected. This wearable estimate cannot distinguish apnea from hypopnea.",
+                Text("An overnight disturbance signal was detected (${SleepBreathingInsight.abnormalitySignal(assessment).label.lowercase()}). The available evidence cannot distinguish apnea from hypopnea.",
                     style = AlkeType.footnote, color = Palette.textSecondary)
             } else if (assessment.risk == SleepHypopneaRiskEngine.Risk.UNAVAILABLE) {
                 Text("The available overnight signals did not meet screening requirements.",

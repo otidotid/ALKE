@@ -31,10 +31,27 @@ class AfibScreenTest {
         assertFalse(AfibScreen.evaluate(List(350){listOf(600,1200,900)[it%3]})!!.matches)
         val random = Random(31)
         val rr = List(512){random.nextInt(450,1450)}
-        val e = AfibScreen.evaluate(rr)!!
+        val e = AfibScreen.evaluate(rr, includeResearchComparator = true)!!
         assertTrue(e.rdrBlocks > 0)
-        assertTrue(e.matches)
-        assertNull(AfibScreen.evaluate(List(128){900}))
+        assertTrue(e.rdrComparatorMatches)
+        assertEquals(0,AfibScreen.evaluate(rr)!!.rdrBlocks)
+        assertFalse(AfibScreen.evaluate(List(128){900})!!.matches)
+    }
+
+    @Test fun experimentalDashEvidenceDoesNotPromoteUnvalidatedRhythmStatus() {
+        val f = HeartRhythmEngine.Features(0.0,0.0,0.0)
+        val evidence = AfibScreen.Evidence(2,2,2,2,0)
+        val a = HeartRhythmEngine.Window(0,"a",HeartRhythmEngine.Pattern.HIGH,f,evidence)
+        val b = HeartRhythmEngine.Window(300,"a",HeartRhythmEngine.Pattern.HIGH,f,evidence)
+        val summary = HeartRhythmEngine.Summary(0,86400,listOf(a,b))
+        assertEquals(2,summary.dashEligibleWindows)
+        assertEquals(10,summary.dashMatchingMinutes)
+        assertEquals(10,summary.longestDashMatchingMinutes)
+        assertEquals(HeartRhythmEngine.Status.IRREGULAR,summary.status)
+        val nonmatch = evidence.copy(rawMatches=0)
+        val resolved = HeartRhythmEngine.resolve(listOf(a,a.copy(source="b",afEvidence=nonmatch)))
+        assertNull(resolved.single().afEvidence)
+        assertEquals(0,HeartRhythmEngine.Summary(0,86400,resolved).dashEligibleWindows)
     }
 
     @Test fun failedCandidateCannotPublishAfibOrAlterGenericRhythm() {

@@ -1851,14 +1851,8 @@ fun TodayScreen(
                             // One-line shortcut in the premium Today hero; never show a false
                             // LOW during sync, with a missing night, or on a browsed past day.
                             if (selectedDayOffset == 0 && todayHypopnea.isReady) {
-                                SleepHypopneaCard(
-                                    assessment = todayHypopnea,
-                                    compact = true,
-                                    onOpen = {
-                                        SleepHypopneaNavigation.requestDetail()
-                                        onOpenSleep()
-                                    },
-                                )
+                                SleepBreathingExpandableCard(todayHypopnea,
+                                    java.time.LocalDate.now().toString(), viewModel)
                             }
                         }
                         // LIVE SESSIONS (beta): the compact "Start session · BETA" entry. Today only

@@ -15,6 +15,9 @@ import kotlin.math.ln
  */
 internal object HeartRhythmEngine {
     const val WINDOW = 300L
+    // Reference benchmark 49082056722 failed specificity. Candidate stays inactive
+    // in user-facing classification until independent validation and review.
+    private const val AFIB_SCREEN_VALIDATED = false
     enum class Status(val label: String) {
         REGULAR("REGULAR SIGNAL"), IRREGULAR("IRREGULAR"), POSSIBLE_AFIB("POSSIBLE AFIB"),
         CANNOT_DETERMINE("CANNOT DETERMINE"), INSUFFICIENT("INSUFFICIENT SIGNAL")
@@ -48,11 +51,10 @@ internal object HeartRhythmEngine {
             return best * 5
         }
         val status get() = when {
-            longestAfLikeMinutes >= 10 -> Status.POSSIBLE_AFIB
+            longestAfLikeMinutes >= 10 && AFIB_SCREEN_VALIDATED -> Status.POSSIBLE_AFIB
             longestIrregularMinutes >= 10 -> Status.IRREGULAR
             irregularCount > 0 || ambiguousCount > 0 -> Status.CANNOT_DETERMINE
             analyzedMinutes >= 30 -> Status.REGULAR
-            hasRecordedInput || analyzedMinutes > 0 -> Status.CANNOT_DETERMINE
             else -> Status.INSUFFICIENT
         }
     }

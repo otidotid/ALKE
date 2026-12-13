@@ -25,11 +25,13 @@ internal object HeartRhythmData {
         withContext(Dispatchers.IO) {
             val start = end - DAY
             val all = mutableListOf<HeartRhythmEngine.Window>()
-            for ((index,id) in repo.hypopneaSourceIds(activeId).distinct().withIndex()) {
+            for (id in repo.hypopneaSourceIds(activeId).distinct()) {
                 // Helio's historical driver currently has no verified beat sequence and
                 // corresponding motion timeline. HR or HRV alone is not a substitute.
                 if (id == HelioLab.ID) continue
-                val source = "Wearable beat source ${index+1}"
+                val family = if (id.startsWith("whoop", ignoreCase = true) || id.startsWith("my-whoop")) "WHOOP" else "Wearable"
+                val source = "$family beat source ${id.hashCode().toUInt().toString(16)}"
+                val events = repo.stepWearEvents(id,start-14*DAY,end-1,65000).sortedBy { it.ts }
                 var from = start
                 while (from < end) {
                     currentCoroutineContext().ensureActive()
@@ -37,8 +39,6 @@ internal object HeartRhythmData {
                     val rr = repo.hypopneaRrForSource(activeId,id,from,to-1)
                     if (rr.isNotEmpty()) {
                         val gravity = repo.gravitySamplesForDevice(id,from,to-1,65000)
-                        val contact = repo.stepWearEvents(id,from-DAY,to-1,65000)
-                        val events = contact.sortedBy { it.ts }
                         val rrGroups = rr.groupBy { (it.ts / HeartRhythmEngine.WINDOW)*HeartRhythmEngine.WINDOW }
                         val motionGroups = gravity.groupBy { (it.ts / HeartRhythmEngine.WINDOW)*HeartRhythmEngine.WINDOW }
                         for ((ts,beats) in rrGroups) {

@@ -18,6 +18,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -96,62 +102,78 @@ internal fun SleepHypopneaCard(
     }
 }
 
+/** Expand in place: no navigation, bottom sheet or AI request before a tap. */
 @Composable
-internal fun SleepHypopneaDetailContent(assessment: SleepHypopneaRiskEngine.Assessment, wakeTs: Long?, startTs: Long?, vm: AppViewModel) {
+internal fun SleepBreathingExpandableCard(
+    assessment: SleepHypopneaRiskEngine.Assessment,
+    wakeDay: String?,
+    vm: AppViewModel,
+    startTs: Long? = null,
+    endTs: Long? = null,
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val permitted = SleepBreathingInsight.allowed(context)
-    val explanation by androidx.compose.runtime.key(wakeTs, startTs, assessment, permitted, vm.activeStrapId) {
-        androidx.compose.runtime.produceState<String?>(null, wakeTs, assessment, permitted) {
-            if (wakeTs != null && permitted) {
-                val observed = try {
-                    SleepBreathingSignalEvidence.read(vm.repo, vm.activeStrapId, startTs, wakeTs)
-                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                catch (_: Exception) { "Additional observations unavailable." }
-                val day = java.time.Instant.ofEpochSecond(wakeTs).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-                val history = if (SleepBreathingInsight.allowed(context)) try {
-                    SleepBreathingHistory.read(context, vm.repo, vm.activeStrapId, day, assessment,
-                        idle = { !SleepHypopneaData.currentSyncState(vm).busy })
-                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                catch (_: Exception) { emptyList() } else emptyList()
-                if (SleepBreathingInsight.allowed(context)) value = SleepBreathingInsight.explain(context, wakeTs, assessment, observed, history)
-            }
+    val sync by remember(vm) { SleepHypopneaData.syncStates(vm) }
+        .collectAsStateWithLifecycle(initialValue = SleepHypopneaData.currentSyncState(vm))
+    val activeId = vm.activeStrapId
+    var expanded by remember(activeId, wakeDay) { mutableStateOf(false) }
+    var answer by remember(activeId, wakeDay, assessment, startTs, endTs, sync, permitted) {
+        mutableStateOf<SleepBreathingInsight.Sections?>(null)
+    }
+    var attempted by remember(activeId, wakeDay, assessment, startTs, endTs, sync, permitted) {
+        mutableStateOf(false)
+    }
+    LaunchedEffect(expanded, activeId, wakeDay, assessment, startTs, endTs, sync, permitted) {
+        if (!expanded || !permitted || sync.busy || attempted || wakeDay == null) return@LaunchedEffect
+        val day = runCatching { java.time.LocalDate.parse(wakeDay) }.getOrNull() ?: return@LaunchedEffect
+        val selectedWake = endTs ?: day.atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toEpochSecond()
+        val observed = try {
+            SleepBreathingSignalEvidence.read(vm.repo, activeId, startTs, endTs)
+        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { "Additional observations unavailable." }
+        val history = if (SleepBreathingInsight.allowed(context)) try {
+            SleepBreathingHistory.read(context, vm.repo, activeId, day, assessment,
+                idle = { !SleepHypopneaData.currentSyncState(vm).busy })
+        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { emptyList() } else emptyList()
+        if (!SleepHypopneaData.currentSyncState(vm).busy && SleepBreathingInsight.allowed(context)) {
+            answer = SleepBreathingInsight.explain(context, selectedWake, assessment, observed, history)
+            attempted = true
         }
     }
-    val fallback = when (assessment.risk) {
-        SleepHypopneaRiskEngine.Risk.LOW -> "Few recurring pulse disturbances were observed in the usable sleep recording. This is encouraging, but does not rule out sleep apnea. Hypopnea cannot be distinguished from apnea with these signals."
+    val hypopneaFallback = "Available sleep observations cannot distinguish partial airflow reductions. A separate hypopnea risk has not been assessed."
+    val apneaFallback = when (assessment.risk) {
+        SleepHypopneaRiskEngine.Risk.LOW -> "Few recurring pulse disturbances were observed in the usable overnight recording."
         SleepHypopneaRiskEngine.Risk.MEDIUM, SleepHypopneaRiskEngine.Risk.HIGH ->
-            "Recurring pulse disturbances were observed during sleep. If this pattern persists, especially with snoring, gasping or daytime sleepiness, consider discussing a sleep evaluation with a clinician. The recording cannot identify individual breathing events."
-        else -> "There is not enough completed, usable sleep evidence to assess breathing disturbances. A missing estimate does not mean low risk."
+            "Recurring pulse disturbances were observed during the usable overnight recording."
+        else -> "Not enough usable overnight evidence for a screening estimate."
     }
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("SLEEP BREATHING QUALITY", style = AlkeType.overline, color = Palette.restColor)
-        wakeTs?.let {
-            Text(java.time.Instant.ofEpochSecond(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString(),
-                style = AlkeType.footnote, color = Palette.textSecondary)
-        }
-        Row(Modifier.fillMaxWidth()) {
-            Text("Hypopnea Risk", Modifier.weight(1f), style = AlkeType.subhead, color = Palette.textPrimary)
+    AlkePanel(Modifier.fillMaxWidth().animateContentSize(), onClick = { expanded = !expanded }) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Hypopnea Risk", modifier = Modifier.weight(1f), style = AlkeType.subhead, color = Palette.textPrimary)
             Text(SleepBreathingInsight.hypopneaLabel(), style = AlkeType.headline, color = Palette.textTertiary)
         }
-        Row(Modifier.fillMaxWidth()) {
-            Text("Sleep Apnea Risk", Modifier.weight(1f), style = AlkeType.subhead, color = Palette.textPrimary)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Sleep Apnea Risk", modifier = Modifier.weight(1f), style = AlkeType.subhead, color = Palette.textPrimary)
             Text(SleepBreathingInsight.apneaLabel(assessment), style = AlkeType.headline, color = riskColor(assessment.risk))
         }
-        AlkeCard(tint = Palette.restColor) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (explanation != null) "SLEEP BREATHING INSIGHT · AI" else "SLEEP BREATHING INSIGHT",
-                    style = AlkeType.overline, color = Palette.restColor)
-                Text(explanation ?: fallback, style = AlkeType.body, color = Palette.textPrimary)
+        if (expanded) {
+            androidx.compose.material3.HorizontalDivider(color = Palette.textTertiary.copy(alpha = 0.18f))
+            Text(if (answer != null) "HYPOPNEA ANALYSIS · AI" else "HYPOPNEA ANALYSIS",
+                style = AlkeType.overline, color = Palette.restColor)
+            Text(answer?.hypopnea ?: hypopneaFallback, style = AlkeType.body, color = Palette.textPrimary)
+            Text(if (answer != null) "SLEEP APNEA ANALYSIS · AI" else "SLEEP APNEA ANALYSIS",
+                style = AlkeType.overline, color = Palette.restColor)
+            Text(answer?.apnea ?: apneaFallback, style = AlkeType.body, color = Palette.textPrimary)
+            if (answer == null && permitted && wakeDay != null && !attempted) {
+                Text(if (sync.busy) "Syncing sleep data…" else "Analyzing sleep history…",
+                    style = AlkeType.footnote, color = Palette.textSecondary)
+            } else if (answer == null && attempted) {
+                Text("AI unavailable · local interpretation shown", style = AlkeType.footnote, color = Palette.textSecondary)
             }
-        }
-        if (assessment.validMinutes > 0) {
-            Text("${assessment.source ?: "Wearable"} · ${assessment.validMinutes} min observed",
+            androidx.compose.material3.HorizontalDivider(color = Palette.textTertiary.copy(alpha = 0.18f))
+            Text("Screening indications only, not a diagnosis. A low result does not rule out sleep apnea. If disturbances persist or symptoms occur, consult a doctor.",
                 style = AlkeType.footnote, color = Palette.textTertiary)
         }
-        Text("Exploratory CVHR screening, not a diagnosis or AHI. ALKE is not a medical device.",
-            style = AlkeType.footnote, color = Palette.textTertiary)
     }
 }

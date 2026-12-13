@@ -179,6 +179,7 @@ internal object SleepHypopneaData {
         )
 
         val candidates = mutableListOf<SleepHypopneaRiskEngine.Assessment>()
+        val rotationInputs = mutableListOf<SleepHypopneaRiskEngine.RotationInput>()
         val helioId = com.otidotid.alke.helio.HelioLab.ID
         for (id in repo.hypopneaSourceIds(activeStrapId)) {
             val rr = repo.hypopneaRrForSource(activeStrapId, id, startTs, endTs)
@@ -195,6 +196,7 @@ internal object SleepHypopneaData {
                     repo.stepEvidenceEvents(id, "helio_minute_steps", startTs, endTs - 1L, 2000)
                         .map { it.ts to value(it) },
                 )
+                rotationInputs += SleepHypopneaRiskEngine.RotationInput(id, hr, wear)
                 val spo2 = repo.stepEvidenceEvents(id, "helio_sleep_spo2", startTs, endTs - 1L, 65000)
                     .count { value(it)?.let { v -> v in 80.0..100.0 } == true }
                 val resp = repo.stepEvidenceEvents(id, "helio_resp", startTs, endTs - 1L, 65000)
@@ -208,6 +210,29 @@ internal object SleepHypopneaData {
             } else {
                 val gravity = repo.gravitySamplesForDevice(id, startTs, endTs, limit = 65_000)
                 val resp = repo.respSamples(id, startTs, endTs, limit = 65_000)
+                val events = repo.stepWearEvents(id, startTs - 14L * 86400L, endTs - 1L, 65000)
+                    .map { row -> com.otidotid.alke.analytics.HeartRhythmEngine.WearEvidence(row.ts, when {
+                        row.kind.startsWith("WRIST_ON(") -> true
+                        row.kind.startsWith("WRIST_OFF(") -> false
+                        else -> null
+                    }) }.toMutableList()
+                val contacts = try {
+                    repo.standardHrContacts(id, startTs - 14L * 86400L, endTs - 1L, 65000)
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { emptyList() }
+                for (contact in contacts) {
+                    val worn = when (contact.contact) {
+                        com.otidotid.alke.protocol.StandardHrContact.SUPPORTED_DETECTED -> true
+                        com.otidotid.alke.protocol.StandardHrContact.SUPPORTED_NOT_DETECTED -> false
+                        else -> continue
+                    }
+                    events += com.otidotid.alke.analytics.HeartRhythmEngine.WearEvidence(contact.ts, worn)
+                }
+                val wear = (startTs / 60L..(endTs - 1L) / 60L).filterTo(hashSetOf()) { minute ->
+                    com.otidotid.alke.analytics.HeartRhythmEngine.confirmedWear(
+                        maxOf(startTs, minute * 60L), minOf(endTs, minute * 60L + 60L), events)
+                }
+                rotationInputs += SleepHypopneaRiskEngine.RotationInput(id, hr, wear, gravity)
                 withContext(Dispatchers.Default) {
                     SleepHypopneaRiskEngine.assess(startTs, endTs, nowTs, rr, hr, resp, gravity)
                         .let { it.copy(source = if (it.usedRr) "Wearable · beat intervals" else "Wearable · pulse HR") }
@@ -217,7 +242,13 @@ internal object SleepHypopneaData {
             // Earlier adequately observed beat intervals retain existing priority.
             if (result.isReady && result.usedRr && !result.partialCoverage) break
         }
-        val result = SleepHypopneaRiskEngine.selectSource(candidates)
+        val single = SleepHypopneaRiskEngine.selectSource(candidates)
+        val result = if (!single.isReady || single.partialCoverage) {
+            val rotated = withContext(Dispatchers.Default) {
+                SleepHypopneaRiskEngine.assessRotatedPulse(startTs, endTs, nowTs, rotationInputs)
+            }
+            if (rotated.isReady && (!single.isReady || rotated.validMinutes > single.validMinutes)) rotated else single
+        } else single
         currentCoroutineContext().ensureActive()
         if (!canPin()) return@withContext SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.WAITING)
         if (!persistResult) return@withContext result

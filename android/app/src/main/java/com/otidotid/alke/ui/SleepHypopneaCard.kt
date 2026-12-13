@@ -150,6 +150,14 @@ internal fun SleepHypopneaDetailContent(assessment: SleepHypopneaRiskEngine.Asse
                 color = Palette.textSecondary,
             )
         }
+        assessment.source?.let { source ->
+            Text(source + if (assessment.validMinutes > 0) " · ${assessment.validMinutes} min observed" else "",
+                style = AlkeType.footnote, color = Palette.textSecondary)
+        }
+        if (assessment.spo2Samples > 0 || assessment.respiratorySamples > 0) {
+            Text("Helio recorded ${assessment.spo2Samples} sleep oxygen and ${assessment.respiratorySamples} breathing-rate samples. These are supporting observations, not respiratory event counts or AHI.",
+                style = AlkeType.footnote, color = Palette.textSecondary)
+        }
         Text(
             stringResource(R.string.sleep_hypopnea_method),
             style = AlkeType.body,

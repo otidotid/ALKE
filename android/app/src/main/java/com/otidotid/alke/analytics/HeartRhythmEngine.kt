@@ -15,7 +15,7 @@ import kotlin.math.ln
  */
 internal object HeartRhythmEngine {
     const val WINDOW = 300L
-    // Legacy reference benchmark 49086359148 failed specificity. RdR candidate unvalidated.
+    // Both candidates failed specificity. Dash selected for exploratory evidence only.
     // Candidate stays inactive
     // in user-facing classification until independent validation and review.
     internal const val AFIB_SCREEN_VALIDATED = false
@@ -48,15 +48,25 @@ internal object HeartRhythmEngine {
         val irregularCount get() = windows.count { it.pattern == Pattern.HIGH || (AFIB_SCREEN_VALIDATED && it.pattern == Pattern.AF_LIKE) }
         val ambiguousCount get() = windows.count { it.pattern == Pattern.AMBIGUOUS }
         val afLikeCount get() = windows.count { it.pattern == Pattern.AF_LIKE }
+        // Exploratory evidence is separate from the validated-status gate.
+        // Missing or conflicting candidate evidence is not a negative result.
+        val dashEligibleWindows get() = windows.count { it.afEvidence?.assessable == true }
+        val dashEligibleMinutes get() = (windows.filter { it.afEvidence?.assessable == true }
+            .sumOf { it.observedSeconds } / 60L).toInt()
+        val dashMatchingWindows get() = windows.count { it.afEvidence?.matches == true }
+        val dashMatchingMinutes get() = (windows.filter { it.afEvidence?.matches == true }
+            .sumOf { it.observedSeconds } / 60L).toInt()
+        val longestDashMatchingMinutes get() = longestWindow { it.afEvidence?.matches == true }
         val longestIrregularMinutes get() = longest { it == Pattern.HIGH || (AFIB_SCREEN_VALIDATED && it == Pattern.AF_LIKE) }
         val longestAfLikeMinutes get() = longest { it == Pattern.AF_LIKE }
-        private fun longest(qualifies: (Pattern) -> Boolean): Int {
+        private fun longest(qualifies: (Pattern) -> Boolean): Int = longestWindow { qualifies(it.pattern) }
+        private fun longestWindow(qualifies: (Window) -> Boolean): Int {
             var run = 0L
             var best = 0L
             var previous: Window? = null
             for (w in windows.sortedBy { it.start }) {
-                run = if (!qualifies(w.pattern)) 0L
-                else if (previous != null && qualifies(previous.pattern) && previous.source == w.source &&
+                run = if (!qualifies(w)) 0L
+                else if (previous != null && qualifies(previous) && previous.source == w.source &&
                     w.start - previous.start == WINDOW && w.observedStart - previous.observedEnd in 0L..3L)
                     run + w.observedSeconds else w.observedSeconds
                 best = maxOf(best, run)
@@ -141,6 +151,8 @@ internal object HeartRhythmEngine {
         candidates.groupBy { it.start }.toSortedMap().values.map { group ->
             val first = group.first()
             if (group.any { it.pattern != first.pattern }) first.copy(pattern = Pattern.AMBIGUOUS, afEvidence = null)
+            else if (group.any { it.afEvidence?.takeIf { e -> e.assessable }?.matches != first.afEvidence?.takeIf { e -> e.assessable }?.matches })
+                first.copy(afEvidence = null)
             else first
         }
 }

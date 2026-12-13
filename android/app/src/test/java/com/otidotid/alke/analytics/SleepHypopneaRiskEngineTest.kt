@@ -89,6 +89,32 @@ class SleepHypopneaRiskEngineTest {
         assertFalse(result.usedRr)
     }
 
+    @Test fun rotationUsesDisjointWornPulseSectionsInEitherDirection() {
+        val e = SleepHypopneaRiskEngine
+        val stop = start + 4L * 3600L
+        val switch = start + 90L * 60L
+        fun input(name: String, from: Long, to: Long, bpm: Double): SleepHypopneaRiskEngine.RotationInput {
+            val hr = (from until to step 5L).map {
+                com.otidotid.alke.data.HrBucket(bucket=it, avgBpm=bpm, minBpm=bpm, maxBpm=bpm)
+            }
+            val worn = (from / 60L..(to - 1L) / 60L).toSet()
+            return SleepHypopneaRiskEngine.RotationInput(name,hr,worn)
+        }
+        val a = input("WHOOP",start,switch,60.0)
+        val b = input("Helio",switch,stop,80.0)
+        val result = e.assessRotatedPulse(start,stop,stop+3600L,listOf(a,b))
+        assertTrue(result.isReady)
+        assertEquals(240,result.validMinutes)
+        assertEquals(0.0,result.cvhrPatternsPerHour!!,0.001)
+        assertEquals(result,e.assessRotatedPulse(start,stop,stop+3600L,listOf(b,a)))
+        assertFalse(e.assessRotatedPulse(start,stop,stop+3600L,listOf(a,b.copy(wornMinutes=emptySet()))).isReady)
+        val overlapping = input("Helio",start+60L*60L,stop,80.0)
+        val overlap = e.assessRotatedPulse(start,stop,stop+3600L,listOf(a,overlapping))
+        assertEquals(240,overlap.validMinutes)
+        assertEquals(0.0,overlap.cvhrPatternsPerHour!!,0.001)
+        assertFalse(e.assessRotatedPulse(start,stop,stop+3600L,listOf(a,a.copy(source="alias"))).isReady)
+    }
+
     @Test fun partialNightUsesOnlyContinuousRecordedSegments() {
         val e = SleepHypopneaRiskEngine
         val longerEnd = start + 8L * 3600L

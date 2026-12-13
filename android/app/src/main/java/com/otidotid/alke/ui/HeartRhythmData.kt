@@ -26,10 +26,22 @@ internal object HeartRhythmData {
             val start = end - DAY
             val all = mutableListOf<HeartRhythmEngine.Window>()
             val reports = mutableListOf<String>()
+            val pulseObservations = mutableListOf<HeartRhythmEngine.PulseObservation>()
+            var measuredIntervals = 0
             for (id in repo.hypopneaSourceIds(activeId).distinct()) {
+                // Descriptive pulse observations remain useful when an ordered beat screen
+                // cannot run. Never convert HR averages to synthetic intervals.
+                val isHelio = id == HelioLab.ID
+                val sourceLabel = if (isHelio) "Helio" else "Wearable source"
+                val hr = repo.hrBucketsForDevice(id,start,end-1,60L)
+                    .filter { it.avgBpm in 30.0..220.0 && it.minBpm in 30.0..220.0 && it.maxBpm in 30.0..220.0 }
+                if (hr.isNotEmpty()) {
+                    pulseObservations += HeartRhythmEngine.PulseObservation(sourceLabel,
+                        hr.distinctBy { it.bucket }.size, hr.minOf { it.minBpm }, hr.maxOf { it.maxBpm })
+                }
                 // Helio's historical driver currently has no verified beat sequence and
                 // corresponding motion timeline. HR or HRV alone is not a substitute.
-                if (id == HelioLab.ID) {
+                if (isHelio) {
                     reports += "Helio: historical ordered beat intervals and matching motion not established; pulse HR and HRV averages are not rhythm inputs."
                     continue
                 }
@@ -46,6 +58,7 @@ internal object HeartRhythmData {
                     val to = minOf(from+CHUNK,end)
                     val rr = repo.hypopneaRrForSource(activeId,id,from,to-1)
                     beatCount += rr.size
+                    measuredIntervals += rr.size
                     if (rr.isNotEmpty()) {
                         val gravity = repo.gravitySamplesForDevice(id,from,to-1,65000)
                         motionCount += gravity.size
@@ -68,7 +81,7 @@ internal object HeartRhythmData {
                 reports += "$source: $beatCount recorded intervals; $motionCount motion records alongside interval chunks; $eligibleCount eligible windows; " +
                     if (beatCount == 0) "no measured intervals returned by scoring reader" else rejected.entries.sortedByDescending { it.value }.joinToString { "${it.key}: ${it.value} windows" }.ifBlank { "no rejected candidate windows" }
             }
-            HeartRhythmEngine.Summary(start,end,HeartRhythmEngine.resolve(all),reports)
+            HeartRhythmEngine.Summary(start,end,HeartRhythmEngine.resolve(all),reports,pulseObservations,measuredIntervals)
         }
 
     fun allowed(context: Context) = AiKeyStore.readConsent(context) &&
@@ -86,7 +99,7 @@ internal object HeartRhythmData {
             "high irregularity windows=${summary.irregularCount}; ambiguous windows=${summary.ambiguousCount}; " +
             "longest consecutive high irregularity minutes on same source=${summary.longestIrregularMinutes}; " +
             "AF-like matching windows=${summary.afLikeCount}; longest adjacent AF-like windows on one source=${summary.longestAfLikeMinutes} minutes; " +
-            "recent flagged windows: ${times.ifBlank { "none observed" }}. Unobserved time is unknown. Source input audit: ${summary.inputReport.joinToString(" | ")}."
+            "recent flagged windows: ${times.ifBlank { "none observed" }}. Unobserved time is unknown. Source input audit: ${summary.inputReport.joinToString(" | ")}. Descriptive pulse observations, not confirmed wear or rhythm classifications, per source (may overlap, never sum): ${summary.pulseObservations.joinToString { "${it.source}: ${it.observedMinutes} recorded minute bins, measured HR range ${it.minBpm}-${it.maxBpm} bpm" }}."
     }
 
     suspend fun explain(context: Context, current: HeartRhythmEngine.Summary,
@@ -99,7 +112,7 @@ internal object HeartRhythmData {
         return try {
             val response = client.ask(context=context,conversationId=null,recentMessages=emptyList(),
                 healthContext=text,
-                question="Explain this exact Heart Rhythm status in 2 to 3 short, conclusion-first sentences, maximum 60 words. For insufficient signal identify the actual source-specific rejection reasons from the input audit; never assume absence of all data. REGULAR SIGNAL: no high or ambiguous patterns in eligible segments only; never infer the whole day is normal. IRREGULAR: describe observed recurrence and duration; many causes including ectopic beats and artifact are possible; never assign AFib. POSSIBLE AFIB: explain that consecutive eligible windows matched the experimental 128-beat variability, turning-point and entropy criteria before and after local ectopy filtering. State observed recurrence and coverage, not a diagnosis or probability. Ectopy and artifacts may still mimic AF. CANNOT DETERMINE: explain isolated or ambiguous patterns, disagreement or insufficient persistence; do not say all data are missing. INSUFFICIENT SIGNAL: explain restricted usable coverage, not absence of irregularity. Compare actual 7/14-day observed windows when supported, explicitly noting missing coverage and source changes. No diagnosis, probability of AF, treatment or consultation advice; UI has separate footer. Do not invent data.",
+                question="Explain this exact Heart Rhythm status in 2 to 4 short sentences. REGULAR SIGNAL: no high or ambiguous patterns in eligible segments only; never infer the whole day is normal. IRREGULAR: describe observed recurrence and duration; many causes including ectopic beats and artifact are possible; never assign AFib. POSSIBLE AFIB: explain that consecutive eligible windows matched the experimental 128-beat variability, turning-point and entropy criteria before and after local ectopy filtering. State observed recurrence and coverage, not a diagnosis or probability. Ectopy and artifacts may still mimic AF. CANNOT DETERMINE: explain isolated or ambiguous patterns, disagreement, insufficient persistence or recorded HR/beat inputs that did not pass rhythm screening. Use the actual pulse observations as descriptive context, not evidence of a rhythm type. Do not say all data are missing. INSUFFICIENT SIGNAL: explain restricted usable coverage, not absence of irregularity. Compare actual 7/14-day observed windows when supported, explicitly noting missing coverage and source changes. No diagnosis, probability of AF, treatment or consultation advice; UI has separate footer. Do not invent data.",
                 systemPrompt="ALKE Heart Rhythm exploratory PPG-derived pulse screening. Interpret only supplied evidence. The experimental AF-like rule uses published ECG-derived criteria adapted for PPG; it is not device-validated and cannot establish or exclude AF. Never set or change the status. No other health context. No medical diagnosis.",
                 isolatedContext=true,personalDataConsent=true).answer
             if (allowed(context)) AlkeSynthesisAi.clean(response).takeIf { it.isNotBlank() } else null

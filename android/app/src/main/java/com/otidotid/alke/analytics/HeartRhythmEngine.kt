@@ -105,19 +105,16 @@ internal object HeartRhythmEngine {
         }
         /** Display the observed outcome, not a data availability message.
          * HR-only is explicitly not a rhythm or AF classification. */
+        /** User-facing categories describe exploratory indications, never diagnoses.
+         * Require recurrence for a positive indication. A dash means insufficient
+         * discriminating evidence, not necessarily absent HR or an unworn device. */
         val displayStatus: String get() = when {
-            dashMatchingWindows > 0 -> "AF-LIKE SIGNAL"
-            status == Status.CANNOT_DETERMINE -> "MIXED PATTERN"
-            status == Status.INSUFFICIENT && dashEligibleWindows > 0 -> "NO AF-LIKE MATCH"
-            status == Status.INSUFFICIENT && pulseTrend != null -> "HR ${pulseTrend.minimum.toInt()}–${pulseTrend.maximum.toInt()} BPM"
-            else -> status.label
+            longestDashMatchingMinutes >= 10 -> "AFib"
+            status == Status.IRREGULAR -> "Arrhythmia"
+            status == Status.REGULAR && dashMatchingWindows == 0 -> "Normal"
+            else -> "-"
         }
-        val displayDetail: String get() = when {
-            dashMatchingWindows > 0 -> "${dashMatchingMinutes}/${dashEligibleMinutes} min matched"
-            status == Status.INSUFFICIENT && dashEligibleWindows > 0 -> "${dashEligibleMinutes} min assessed"
-            status == Status.INSUFFICIENT && pulseTrend != null -> "Mean ${kotlin.math.round(pulseTrend.average).toInt()} bpm · rhythm unassessed"
-            else -> "$analyzedMinutes min rhythm assessed"
-        }
+        val displayDetail: String get() = "Screening estimate"
         val status get() = when {
             longestAfLikeMinutes >= 10 && AFIB_SCREEN_VALIDATED -> Status.POSSIBLE_AFIB
             longestIrregularMinutes >= 10 -> Status.IRREGULAR

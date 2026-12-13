@@ -76,6 +76,7 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
         catch (_: Exception) { attempted = true }
     }
     val status = current?.status
+    val pulseOnly = status == HeartRhythmEngine.Status.INSUFFICIENT && current?.pulseTrend != null
     val tint = when (status) {
         HeartRhythmEngine.Status.REGULAR -> Palette.restColor
         HeartRhythmEngine.Status.POSSIBLE_AFIB -> Color(0xFFF08283)
@@ -88,7 +89,8 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
         HeartRhythmEngine.Status.POSSIBLE_AFIB -> "Consecutive eligible pulse-interval windows matched the experimental AF-like pattern criteria. Other rhythms or sensor artifacts can resemble AFib."
         HeartRhythmEngine.Status.IRREGULAR -> "Recurring high pulse-interval variability was observed. The specific rhythm has not been identified."
         HeartRhythmEngine.Status.CANNOT_DETERMINE -> "An isolated, ambiguous or conflicting pattern was observed. Rhythm type remains unresolved."
-        else -> "There is insufficient eligible stationary, worn beat-interval evidence to assess rhythm."
+        else -> current?.pulseTrend?.description()?.plus(" Beat-interval evidence is insufficient to assess rhythm.")
+            ?: "There is insufficient eligible beat-interval evidence to assess rhythm."
     }
     AlkePanel(Modifier.fillMaxWidth().animateContentSize(), onClick = { expanded = !expanded }) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -96,9 +98,12 @@ internal fun HeartRhythmCard(vm: AppViewModel) {
             Icon(Icons.Filled.Favorite, contentDescription = null, tint = Palette.restColor, modifier = Modifier.size(20.dp))
             Text("Heart Rhythm", modifier = Modifier.weight(1f), style = AlkeType.subhead, color = Palette.textPrimary)
             Column(horizontalAlignment = Alignment.End) {
-                Text(status?.label ?: if (reading || sync.busy) "READING SIGNAL" else "UNAVAILABLE",
+                Text(if (pulseOnly) "PULSE OBSERVED" else status?.label ?: if (reading || sync.busy) "READING SIGNAL" else "UNAVAILABLE",
                     style = AlkeType.subhead, color = tint)
-                current?.let { Text("${it.analyzedMinutes} min observed", style = AlkeType.footnote, color = Palette.textTertiary) }
+                current?.let { summary ->
+                    val coverage = if (pulseOnly) "${summary.pulseTrend?.minutes ?: 0} min HR recorded" else "${summary.analyzedMinutes} min rhythm assessed"
+                    Text(coverage, style = AlkeType.footnote, color = Palette.textTertiary)
+                }
             }
         }
         if (expanded) {

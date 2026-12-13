@@ -1018,25 +1018,23 @@ fun AlkeTodayExperience(
         // Fixed ALKE Today order: HEART RATE -> HYPOPNEA -> EXPLORE TRENDS.
         // The card reflects a completed night; an unclassified/in-progress
         // window never makes a false clinical claim or shows "Risk PENDING".
-        if (hypopneaToday.isReady) {
+        AlkePanel(Modifier.fillMaxWidth(), onClick = onHypopneaDetail) {
             val risk = hypopneaToday.risk
-            val riskTone = when (risk) {
+            val tone = when (risk) {
                 com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.LOW -> A.green
                 com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.MEDIUM -> A.gold
                 com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.HIGH -> Color(0xFFF08283)
                 else -> A.muted
             }
-            AlkeLinkRow(
-                title = "Hypopnea Risk ${risk.name}",
-                subtitle = "Last completed sleep · Open Sleep details",
-                icon = AlkeIcons.Rest,
-                onClick = onHypopneaDetail,
-                accent = riskTone,
-            )
-        } else if (todayHypopneaState.wakeDay == hypopneaWakeDay &&
-            hypopneaToday.risk == com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.UNAVAILABLE) {
-            AlkeLinkRow(title = "Sleep Breathing Quality", subtitle = "Insufficient data · Open Sleep details",
-                icon = AlkeIcons.Rest, onClick = onHypopneaDetail, accent = A.muted)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Hypopnea Risk", color = A.white, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text(SleepBreathingInsight.hypopneaLabel(), color = A.muted, fontWeight = FontWeight.SemiBold)
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF31515E)))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Sleep Apnea Risk", color = A.white, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text(SleepBreathingInsight.apneaLabel(hypopneaToday), color = tone, fontWeight = FontWeight.SemiBold)
+            }
         }
         // Sleep and Train are already available in the metric tiles above.
         // The old three-row "My Day" recap repeated the same readings and was

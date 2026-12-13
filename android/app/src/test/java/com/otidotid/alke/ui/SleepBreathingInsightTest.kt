@@ -11,6 +11,17 @@ class SleepBreathingInsightTest {
         usedRr = true, source = "Wearable"
     )
 
+    @Test fun independentInterpretationsMustNotContainConsultationAdvice() {
+        val text = "HYPOPNEA: No distinct airflow evidence.\nAPNEA: Few cyclic pulse disturbances."
+        val parsed = SleepBreathingInsight.parseSections(text)
+        assertNotNull(parsed)
+        assertEquals("No distinct airflow evidence.", parsed!!.hypopnea)
+        assertEquals("Few cyclic pulse disturbances.", parsed.apnea)
+        assertNull(SleepBreathingInsight.parseSections("One combined summary."))
+        assertNull(SleepBreathingInsight.parseSections("HYPOPNEA: Same.\nAPNEA: Same."))
+        assertNull(SleepBreathingInsight.parseSections(text + " Consult a doctor."))
+    }
+
     @Test fun oneProxyCannotBecomeTwoIndependentRisks() {
         assertEquals("Not assessed", SleepBreathingInsight.hypopneaLabel())
         assertEquals("LOW", SleepBreathingInsight.apneaLabel(low))

@@ -56,8 +56,8 @@ internal object HeartRhythmEngine {
      * only the observed minute is counted, not the number of reporting devices. */
     data class PulseMinute(val minute: Long, val average: Double, val minimum: Double, val maximum: Double)
     data class PulseTrend(val minutes: Int, val average: Double, val minimum: Double, val maximum: Double) {
-        fun description(): String =
-            "Pulse recorded in $minutes of 1440 minute bins. Observed HR range ${minimum.toInt()}–${maximum.toInt()} bpm; mean minute HR ${kotlin.math.round(average).toInt()} bpm. This describes heart rate, not rhythm type."
+        fun description(expectedMinutes: Int = 1440): String =
+            "Pulse recorded in $minutes of $expectedMinutes minute bins. Observed HR range ${minimum.toInt()}–${maximum.toInt()} bpm; mean minute HR ${kotlin.math.round(average).toInt()} bpm. This describes heart rate, not rhythm type."
     }
     fun pulseTrend(samples: List<PulseMinute>): PulseTrend? {
         val valid = samples.filter { it.average in 30.0..220.0 && it.minimum in 30.0..220.0 &&

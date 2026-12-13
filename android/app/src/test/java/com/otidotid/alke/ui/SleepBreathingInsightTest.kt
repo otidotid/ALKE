@@ -11,6 +11,19 @@ class SleepBreathingInsightTest {
         usedRr = true, source = "Wearable"
     )
 
+    @Test fun normalizedEvidenceIsWhitelistedAndDoesNotInventSleepSubtype() {
+        val answer = SleepBreathingInsight.parseSections(
+            "EVIDENCE: LOW_DISTURBANCE\nHYPOPNEA: Oxygen observations are descriptive.\nAPNEA: Few cyclic pulse disturbances.")
+        assertEquals(SleepBreathingInsight.NormalizedEvidence.LOW_DISTURBANCE, answer?.normalized)
+        assertEquals("Normal", SleepBreathingInsight.displayStatus(low, 12L*3600L, answer?.normalized))
+        assertEquals("-", SleepBreathingInsight.displayStatus(low, 12L*3600L+60L, answer?.normalized))
+        assertNull(SleepBreathingInsight.parseSections(
+            "EVIDENCE: APNEA\nHYPOPNEA: Text one.\nAPNEA: Text two."))
+        val elevated = low.copy(risk=SleepHypopneaRiskEngine.Risk.MEDIUM)
+        assertEquals("-", SleepBreathingInsight.displayStatus(elevated, 6L*3600L,
+            SleepBreathingInsight.NormalizedEvidence.COMBINED_DISTURBANCE))
+    }
+
     @Test fun independentInterpretationsMustNotContainConsultationAdvice() {
         val text = "HYPOPNEA: No distinct airflow evidence.\nAPNEA: Few cyclic pulse disturbances."
         val parsed = SleepBreathingInsight.parseSections(text)

@@ -2090,6 +2090,15 @@ class WhoopRepository(
         return com.otidotid.alke.helio.HelioWearablePolicy.dailyReadOrder(ids, helioId)
     }
 
+    /** Read-only candidate enumeration for completed-night CVHR. Each physical source is
+     * assessed independently; never splice pulse, motion, or R-R from different devices. */
+    internal suspend fun hypopneaSourceIds(activeDeviceId: String): List<String> = wearableReadIds(activeDeviceId)
+
+    internal suspend fun hypopneaRrForSource(activeDeviceId: String, sourceId: String,
+                                             from: Long, to: Long): List<RrInterval> =
+        rrIntervalsForDevice(sourceId, from, to, 120_000,
+            unlabelledAliasOfWhoop5 = sourceId == "my-whoop" && isWhoop5RrSource(activeDeviceId))
+
     suspend fun sleepSessionsForDevice(deviceId: String, from: Long, to: Long, limit: Int = DEFAULT_LIMIT) =
         dao.sleepSessions(deviceId, OnlineFirstWindow.clampSecond(from), to, limit)
 

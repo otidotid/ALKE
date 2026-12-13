@@ -36,6 +36,20 @@ class HeartRhythmEngineTest {
         assertTrue(e.confirmedWear(start,start+300,listOf(evidence(-30,false),evidence(-10,true))))
     }
 
+    @Test fun unknownContactUsesRealSignalQualityRegardlessOfSource() {
+        val beats = (0..299).map { RrInterval("a",start+it,1000) }
+        val motion = (0..299).map { GravitySample("a",start+it,0.0,0.0,1.0) }
+        assertNull(e.wearState(start,start+300,emptyList()))
+        assertNotNull(e.evaluate(start,"arbitrary",beats,motion,null))
+        assertNull(e.evaluate(start,"arbitrary",beats,emptyList(),null))
+        val reset = listOf(HeartRhythmEngine.WearEvidence(start-20,true),HeartRhythmEngine.WearEvidence(start-10,null))
+        assertNull(e.wearState(start,start+300,reset))
+        assertNotNull(e.evaluate(start,"arbitrary",beats,motion,e.wearState(start,start+300,reset)))
+        val off = listOf(HeartRhythmEngine.WearEvidence(start-20,false),HeartRhythmEngine.WearEvidence(start-10,null))
+        assertEquals(false,e.wearState(start,start+300,off))
+        assertNull(e.evaluate(start,"arbitrary",beats,motion,e.wearState(start,start+300,off)))
+    }
+
     @Test fun realPulseWithoutBeatCoverageRemainsVisibleButNotRegular() {
         val pulse = HeartRhythmEngine.PulseObservation("Helio",400,42.0,120.0)
         val summary = HeartRhythmEngine.Summary(start,start+86400,emptyList(),pulseObservations=listOf(pulse))

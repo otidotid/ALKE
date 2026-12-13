@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -77,40 +78,13 @@ internal fun SleepHypopneaCard(
                         color = Palette.textSecondary,
                     )
                 }
-                if (assessment.isReady) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            stringResource(R.string.sleep_hypopnea_risk_title),
-                            style = if (compact) AlkeType.subhead else AlkeType.headline,
-                            color = Palette.textPrimary,
-                        )
-                        Text(
-                            riskLabel(risk),
-                            style = if (compact) AlkeType.headline else AlkeType.title2,
-                            color = accent,
-                        )
-                    }
-                } else if (compact) {
-                    Text(
-                        stringResource(R.string.sleep_hypopnea_title),
-                        style = AlkeType.subhead,
-                        color = Palette.textSecondary,
-                    )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Hypopnea Risk", modifier = Modifier.weight(1f), style = AlkeType.subhead, color = Palette.textPrimary)
+                    Text(SleepBreathingInsight.hypopneaLabel(), style = AlkeType.headline, color = Palette.textTertiary)
                 }
-                if (!compact && !assessment.isReady) {
-                    // Keep the purpose identifiable without presenting an unmeasured verdict.
-                    Text(
-                        stringResource(R.string.sleep_hypopnea_risk_title),
-                        style = AlkeType.headline,
-                        color = Palette.textPrimary,
-                    )
-                    Text(
-                        if (risk == SleepHypopneaRiskEngine.Risk.WAITING)
-                            stringResource(R.string.sleep_hypopnea_waiting_hint)
-                        else stringResource(R.string.sleep_hypopnea_unavailable_hint),
-                        style = AlkeType.footnote,
-                        color = Palette.textSecondary,
-                    )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Sleep Apnea Risk", modifier = Modifier.weight(1f), style = AlkeType.subhead, color = Palette.textPrimary)
+                    Text(SleepBreathingInsight.apneaLabel(assessment), style = AlkeType.headline, color = accent)
                 }
             }
             Icon(
@@ -123,57 +97,49 @@ internal fun SleepHypopneaCard(
 }
 
 @Composable
-internal fun SleepHypopneaDetailContent(assessment: SleepHypopneaRiskEngine.Assessment) {
+internal fun SleepHypopneaDetailContent(assessment: SleepHypopneaRiskEngine.Assessment, wakeTs: Long?) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val permitted = SleepBreathingInsight.allowed(context)
+    val explanation by androidx.compose.runtime.key(wakeTs, assessment, permitted) {
+        androidx.compose.runtime.produceState<String?>(null, wakeTs, assessment, permitted) {
+            if (wakeTs != null && permitted) value = SleepBreathingInsight.explain(context, wakeTs, assessment)
+        }
+    }
+    val fallback = when (assessment.risk) {
+        SleepHypopneaRiskEngine.Risk.LOW -> "Few recurring pulse disturbances were observed in the usable sleep recording. This is encouraging, but does not rule out sleep apnea. Hypopnea cannot be distinguished from apnea with these signals."
+        SleepHypopneaRiskEngine.Risk.MEDIUM, SleepHypopneaRiskEngine.Risk.HIGH ->
+            "Recurring pulse disturbances were observed during sleep. If this pattern persists, especially with snoring, gasping or daytime sleepiness, consider discussing a sleep evaluation with a clinician. The recording cannot identify individual breathing events."
+        else -> "There is not enough completed, usable sleep evidence to assess breathing disturbances. A missing estimate does not mean low risk."
+    }
     Column(
         modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            stringResource(R.string.sleep_hypopnea_title),
-            style = AlkeType.overline,
-            color = Palette.restColor,
-        )
-        // Never show "HYPOPNEA RISK PENDING" as though it were a measurement.
-        // The verdict is displayed only when a completed night has real coverage.
-        if (assessment.isReady) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.sleep_hypopnea_risk_title), style = AlkeType.headline, color = Palette.textPrimary)
-                Text(riskLabel(assessment.risk), style = AlkeType.title1, color = riskColor(assessment.risk))
+        Text("SLEEP BREATHING QUALITY", style = AlkeType.overline, color = Palette.restColor)
+        wakeTs?.let {
+            Text(java.time.Instant.ofEpochSecond(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString(),
+                style = AlkeType.footnote, color = Palette.textSecondary)
+        }
+        Row(Modifier.fillMaxWidth()) {
+            Text("Hypopnea Risk", Modifier.weight(1f), style = AlkeType.subhead, color = Palette.textPrimary)
+            Text(SleepBreathingInsight.hypopneaLabel(), style = AlkeType.headline, color = Palette.textTertiary)
+        }
+        Row(Modifier.fillMaxWidth()) {
+            Text("Sleep Apnea Risk", Modifier.weight(1f), style = AlkeType.subhead, color = Palette.textPrimary)
+            Text(SleepBreathingInsight.apneaLabel(assessment), style = AlkeType.headline, color = riskColor(assessment.risk))
+        }
+        AlkeCard(tint = Palette.restColor) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (explanation != null) "SLEEP BREATHING INSIGHT · AI" else "SLEEP BREATHING INSIGHT",
+                    style = AlkeType.overline, color = Palette.restColor)
+                Text(explanation ?: fallback, style = AlkeType.body, color = Palette.textPrimary)
             }
         }
-        if (!assessment.isReady) {
-            Text(
-                if (assessment.risk == SleepHypopneaRiskEngine.Risk.WAITING)
-                    stringResource(R.string.sleep_hypopnea_waiting_hint)
-                else stringResource(R.string.sleep_hypopnea_unavailable_hint),
-                style = AlkeType.body,
-                color = Palette.textSecondary,
-            )
+        if (assessment.validMinutes > 0) {
+            Text("${assessment.source ?: "Wearable"} · ${assessment.validMinutes} min observed",
+                style = AlkeType.footnote, color = Palette.textTertiary)
         }
-        assessment.source?.let { source ->
-            Text(source + if (assessment.validMinutes > 0) " · ${assessment.validMinutes} min observed" else "",
-                style = AlkeType.footnote, color = Palette.textSecondary)
-        }
-        if (assessment.spo2Samples > 0 || assessment.respiratorySamples > 0) {
-            Text("Helio recorded ${assessment.spo2Samples} sleep oxygen and ${assessment.respiratorySamples} breathing-rate samples. These are supporting observations, not respiratory event counts or AHI.",
-                style = AlkeType.footnote, color = Palette.textSecondary)
-        }
-        Text(
-            stringResource(R.string.sleep_hypopnea_method),
-            style = AlkeType.body,
-            color = Palette.textSecondary,
-        )
-        Text(
-            stringResource(R.string.sleep_hypopnea_disclaimer),
-            style = AlkeType.subhead,
-            color = Palette.textTertiary,
-        )
-        if (assessment.risk == SleepHypopneaRiskEngine.Risk.LOW) {
-            Text(
-                stringResource(R.string.sleep_hypopnea_low_caution),
-                style = AlkeType.footnote,
-                color = Palette.textTertiary,
-            )
-        }
+        Text("Exploratory CVHR screening, not a diagnosis or AHI. ALKE is not a medical device.",
+            style = AlkeType.footnote, color = Palette.textTertiary)
     }
 }

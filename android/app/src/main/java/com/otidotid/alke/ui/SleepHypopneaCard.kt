@@ -143,16 +143,13 @@ internal fun SleepBreathingExpandableCard(
             attempted = true
         }
     }
-    val screening = SleepBreathingInsight.displayStatus(assessment, durationSeconds, answer?.normalized)
     val hasRecordedEvidence = assessment.isReady || assessment.validMinutes > 0 ||
         assessment.spo2Samples > 0 || assessment.respiratorySamples > 0 ||
         (assessment.vendorDesaturationRecords ?: 0) > 0
-    val resultLabel = when (screening) {
-        "Normal" -> "Low Disturbance Signal"
-        "Sleep Apnea" -> "Sleep Apnea Risk"
-        else -> if (hasRecordedEvidence || durationSeconds != null) "Not Assessed" else "No Data"
-    }
-    val assessmentLabel = if (assessment.isReady && SleepBreathingInsight.coverage(assessment,durationSeconds) >= 0.50)
+    val resultLabel = if (!hasRecordedEvidence && durationSeconds != null) "Not Assessed"
+        else SleepBreathingInsight.aiCategory(assessment,hasRecordedEvidence,answer?.normalized)
+    val assessmentLabel = if (assessment.isReady && SleepBreathingInsight.coverage(assessment,durationSeconds) >= 0.50 &&
+        resultLabel in listOf("Low Disturbance Signal","Sleep Apnea Risk"))
         "Complete Assessment" else "Limited Assessment"
     val hypopneaFallback = if (assessment.isReady) "The combined overnight signal is ${SleepBreathingInsight.abnormalitySignal(assessment).label.lowercase()}. Partial airflow reductions cannot be identified separately from these wearable observations." else "Available sleep observations cannot identify partial airflow reductions."
     val apneaFallback = if (assessment.vendorBreathingSupport) "Repeated vendor-recorded oxygen drops support an elevated combined overnight screening signal. This does not establish airflow loss or an event subtype." else when (assessment.risk) {
@@ -170,7 +167,7 @@ internal fun SleepBreathingExpandableCard(
                 color = Palette.textPrimary, softWrap = true)
             Column(horizontalAlignment = Alignment.End) {
                 Text(resultLabel, style = AlkeType.subhead,
-                    color = riskColor(assessment.risk), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                    color = when(resultLabel) { "Low Disturbance Signal" -> Palette.restColor; "Sleep Apnea Risk" -> Color(0xFFE9B968); else -> Palette.textTertiary }, textAlign = androidx.compose.ui.text.style.TextAlign.End)
                 Text(assessmentLabel, style = AlkeType.footnote, color = Palette.textTertiary)
             }
         }

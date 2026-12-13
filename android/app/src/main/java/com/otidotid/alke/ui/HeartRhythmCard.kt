@@ -64,30 +64,15 @@ internal fun HeartRhythmCard(vm: AppViewModel, startTs: Long?, endTs: Long?, ini
         catch (_: Exception) { attempted = true }
     }
     val status = current?.status
-    val category = current?.let { HeartRhythmData.finalCategory(it, answer?.normalized) }
-        ?: if (startTs != null && endTs != null && (reading || sync.busy)) "Analyzing…" else "-"
-    // The result and evidence sufficiency are separate. Never label unclassified
-    // pulse-only data as absence of arrhythmia.
-    val resultLabel = when (category) {
-        "Normal" -> "No Arrhythmia Detected"
-        "Arrhythmia", "AFib" -> "Arrhythmia Risk"
-        "-" -> if (startTs != null && endTs != null && current == null) "Not Assessed" else "No Data"
-        "Analyzing…" -> "Not Assessed"
-        else -> "Not Assessed"
-    }
-    val assessmentLabel = if (category in listOf("Normal", "Arrhythmia", "AFib"))
+    val resultLabel = current?.let { HeartRhythmData.aiCategory(it,answer?.normalized) }
+        ?: if (startTs != null && endTs != null) "Not Assessed" else "No Data"
+    val assessmentLabel = if ((current?.rhythmCoverage ?: 0.0) >= 0.50 &&
+        resultLabel in listOf("No Arrhythmia Detected","Arrhythmia Risk"))
         "Complete Assessment" else "Limited Assessment"
-    val tint = when {
-        category == "-" || category == "Analyzing…" -> Palette.textTertiary
-        category == "Limited Assessment" -> Color(0xFFE9B968)
-        category == "AFib" -> Color(0xFFE9B968)
-        else -> when (status) {
-        HeartRhythmEngine.Status.REGULAR -> Palette.restColor
-        HeartRhythmEngine.Status.POSSIBLE_AFIB -> Color(0xFFF08283)
-        HeartRhythmEngine.Status.IRREGULAR -> Color(0xFFE9B968)
-        HeartRhythmEngine.Status.CANNOT_DETERMINE -> Color(0xFFE9B968)
+    val tint = when (resultLabel) {
+        "No Arrhythmia Detected" -> Palette.restColor
+        "Arrhythmia Risk" -> Color(0xFFE9B968)
         else -> Palette.textTertiary
-        }
     }
     val fallback = when(status) {
         HeartRhythmEngine.Status.REGULAR -> "No high or ambiguous irregularity patterns in the eligible segments."

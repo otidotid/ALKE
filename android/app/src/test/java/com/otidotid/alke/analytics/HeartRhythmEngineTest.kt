@@ -11,6 +11,21 @@ class HeartRhythmEngineTest {
     private fun window(offset: Int, pattern: HeartRhythmEngine.Pattern, source: String = "a") =
         HeartRhythmEngine.Window(start+offset*300L,source,pattern,HeartRhythmEngine.Features(0.0,0.0,0.0))
 
+    @Test fun aiCanDescribePartialMeasuredRhythmButNotInventMissingBeats() {
+        val d = com.otidotid.alke.ui.HeartRhythmData
+        val n = com.otidotid.alke.ui.HeartRhythmData.NormalizedEvidence.REGULAR
+        val i = com.otidotid.alke.ui.HeartRhythmData.NormalizedEvidence.IRREGULAR
+        val partial = HeartRhythmEngine.Summary(start,start+21600,listOf(window(0,HeartRhythmEngine.Pattern.LOW)))
+        assertEquals("No Arrhythmia Detected",d.aiCategory(partial,n))
+        assertEquals("Not Assessed",d.aiCategory(partial,i))
+        val high = partial.copy(windows=listOf(window(0,HeartRhythmEngine.Pattern.HIGH)))
+        assertEquals("Arrhythmia Risk",d.aiCategory(high,i))
+        val pulse = partial.copy(windows=emptyList(),helioRecordedInput=true)
+        assertEquals("Not Assessed",d.aiCategory(pulse,n))
+        assertEquals("Not Assessed",d.aiCategory(pulse,i))
+        assertEquals("No Data",d.aiCategory(pulse.copy(helioRecordedInput=false),n))
+    }
+
     @Test fun helioPulseOnlyPreservesUnknownRiskAndSourceSpecificExplanation() {
         val trend = HeartRhythmEngine.PulseTrend(360,55.0,44.0,82.0)
         val pulseOnly = HeartRhythmEngine.Summary(start,start+21600,emptyList(),

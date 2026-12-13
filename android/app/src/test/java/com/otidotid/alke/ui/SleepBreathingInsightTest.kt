@@ -6,6 +6,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SleepBreathingInsightTest {
+    @org.junit.Test fun aiCanDescribePartialBreathingEvidenceWithoutSubtypeOrMissingDataClaims() {
+        val a = com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Assessment(com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.MEDIUM,validMinutes=60)
+        val d = SleepBreathingInsight
+        assertEquals("Sleep Apnea Risk",d.aiCategory(a,true,SleepBreathingInsight.NormalizedEvidence.COMBINED_DISTURBANCE))
+        assertEquals("Not Assessed",d.aiCategory(a,true,SleepBreathingInsight.NormalizedEvidence.LOW_DISTURBANCE))
+        assertEquals("No Data",d.aiCategory(a.copy(risk=com.otidotid.alke.analytics.SleepHypopneaRiskEngine.Risk.UNAVAILABLE,validMinutes=0),false,null))
+    }
+
+
     private val low = SleepHypopneaRiskEngine.Assessment(
         SleepHypopneaRiskEngine.Risk.LOW, cvhrPatternsPerHour = 1.0, validMinutes = 360,
         usedRr = true, source = "Wearable"

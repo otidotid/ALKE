@@ -146,7 +146,35 @@ jobs:
             android/app/build/test-results/testPersonalDebugUnitTest/
             android/app/build/reports/tests/testPersonalDebugUnitTest/
           if-no-files-found: warn
+      - name: Assemble Personal integration candidate
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew -PstagingRelease --no-daemon :app:assemblePersonalDebug
+      - name: Validate unchanged Personal package
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/personal/debug/app-personal-debug.apk
+          bt="$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)"
+          mkdir -p helio-native-output
+          "$bt/aapt" dump badging "$apk" > helio-native-output/badging.txt
+          grep -F "name='com.otidotid.alke.personal.debug'" helio-native-output/badging.txt
+          grep -F "versionCode='710'" helio-native-output/badging.txt
+          ! grep -F "application-label:'ALKE - HELIO'" helio-native-output/badging.txt
+          unzip -t "$apk" >/dev/null
+          ! unzip -Z1 "$apk" | grep -Eq '(\.p12$|\.jks$|\.keystore$|\.noopbak$|\.alkebak$)'
+          unzip -Z1 "$apk" | grep -F 'assets/helio-protocol-license/SOURCE.txt'
+          "$bt/apksigner" verify --print-certs "$apk"
+          cp "$apk" helio-native-output/ALKE-v710-integration-candidate-staging.apk
+          cp "$bt/lib/apksigner.jar" helio-native-output/
+          (cd helio-native-output && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ALKE-v710-integration-candidate
+          path: helio-native-output/
+          if-no-files-found: error
       - name: Prepare PhysioNet ECG annotation reference
+        timeout-minutes: 10
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/afib-venv"
@@ -191,32 +219,5 @@ jobs:
             else
               echo "- Strict research result unavailable; no validation inferred."
             fi
-            echo "- Exploratory acceptance does not establish AFib validity; staging APK is assembled only after successful exploratory and functional checks; not F34C signed."
+            echo "- Exploratory acceptance does not establish AFib validity; staging APK is assembled after functional checks, before the independent reference benchmark; not F34C signed. A missing or failed reference result is not a passed benchmark."
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Assemble Personal integration candidate
-        working-directory: android
-        run: |
-          chmod +x gradlew
-          ./gradlew -PstagingRelease --no-daemon :app:assemblePersonalDebug
-      - name: Validate unchanged Personal package
-        run: |
-          set -euo pipefail
-          apk=android/app/build/outputs/apk/personal/debug/app-personal-debug.apk
-          bt="$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)"
-          mkdir -p helio-native-output
-          "$bt/aapt" dump badging "$apk" > helio-native-output/badging.txt
-          grep -F "name='com.otidotid.alke.personal.debug'" helio-native-output/badging.txt
-          grep -F "versionCode='710'" helio-native-output/badging.txt
-          ! grep -F "application-label:'ALKE - HELIO'" helio-native-output/badging.txt
-          unzip -t "$apk" >/dev/null
-          ! unzip -Z1 "$apk" | grep -Eq '(\.p12$|\.jks$|\.keystore$|\.noopbak$|\.alkebak$)'
-          unzip -Z1 "$apk" | grep -F 'assets/helio-protocol-license/SOURCE.txt'
-          "$bt/apksigner" verify --print-certs "$apk"
-          cp "$apk" helio-native-output/ALKE-v710-integration-candidate-staging.apk
-          cp "$bt/lib/apksigner.jar" helio-native-output/
-          (cd helio-native-output && sha256sum *.apk > SHA256SUMS.txt)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ALKE-v710-integration-candidate
-          path: helio-native-output/
-          if-no-files-found: error

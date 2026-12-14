@@ -14,6 +14,7 @@ import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.RespiratoryRateRecord
 import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
+import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.Vo2MaxRecord
 import com.otidotid.alke.data.MetricSeriesRow
 import androidx.health.connect.client.records.metadata.Metadata
@@ -86,6 +87,7 @@ object HealthConnectWriter {
         RespiratoryRateRecord::class,
         HeartRateRecord::class,
         SleepSessionRecord::class,
+        StepsRecord::class,
     )
 
     /** The write-permission strings the UI must request before calling [write]. */
@@ -186,11 +188,8 @@ object HealthConnectWriter {
             }
         }
 
-        // NOTE: steps + active-calories are deliberately NOT written back (was #528). ALKE's strap
-        // step/kcal figures are estimates, and the phone pedometer / a watch already feed Health
-        // Connect the authoritative values — writing ours too would double-count in the OS's daily
-        // totals. iOS (#249) excludes them for the same reason; this keeps the two platforms aligned.
-        // The unique strap signals (vitals, HR, sleep, workouts) are still written below.
+        // Steps use the existing provenance-aware daily selection (see writeSteps).
+        // Active calories remain disabled to avoid double-counting imported energy.
 
         // Each export concern inserts independently so a failure in one — e.g. a revoked per-type WRITE
         // permission — can't suppress the others. Failures are CATEGORIZED (PII-safe, never raw messages)
@@ -219,6 +218,11 @@ object HealthConnectWriter {
         attempt(HealthPermission.getWritePermission(SleepSessionRecord::class)) {
             writeSleep(client,context,repo,deviceId)
         }
+        // Steps permission is optional. Existing grants keep sharing the other metrics.
+        if (HealthPermission.getWritePermission(StepsRecord::class) in granted) {
+            runCatching { writeSteps(client,repo,deviceId) }
+                .fold({ total += it }, { failures += it.writebackCategory() })
+        }
         // VO2 permission is optional: the absence of this grant must not pause vitals.
         if (granted.containsAll(VO2MAX_PERMISSIONS)) {
             runCatching { writeVo2Max(client, repo, deviceId, version) }
@@ -229,6 +233,56 @@ object HealthConnectWriter {
         val result = WritebackResult(total, failures.distinct())
         recordStatus(context, result)
         return result
+    }
+
+    /**
+     * The same daily selection used by ALKE's Steps UI. Only direct wearable and
+     * locally estimated/fused readings may be exported. Imported Health Connect,
+     * Apple Health and activity-file totals never become ALKE records.
+     * One stable record per day across source rotations, updated in place.
+     */
+    private suspend fun writeSteps(client: HealthConnectClient, repo: WhoopRepository, deviceId: String): Int {
+        val zone = ZoneId.systemDefault()
+        val now = Instant.now()
+        val today = now.atZone(zone).toLocalDate()
+        val from = today.minusDays(WINDOW_DAYS).toString()
+        val sources = repo.hypopneaSourceIds(deviceId)
+        val wearableIds = sources.toSet()
+        val computedIds = sources.map { repo.computedDeviceId(it) }.toSet()
+        val selected = repo.resolvedDailySteps(deviceId,from,today.toString())
+        val records = selected.mapNotNull { (day, reading) ->
+            buildStepsRecord(day,reading,wearableIds,computedIds,now,zone)
+        }
+        return insertChunked(client,records)
+    }
+
+    /** No inference, summation, recalibration or extrapolation in the export path. */
+    internal fun buildStepsRecord(
+        day: String,
+        reading: com.otidotid.alke.analytics.WearAwareStepsSelection.Reading,
+        wearableIds: Set<String>,
+        computedIds: Set<String>,
+        now: Instant,
+        zone: ZoneId,
+    ): StepsRecord? {
+        val source = reading.source
+        // Explicitly reject imports, even if an unexpected caller includes one in an allowlist.
+        if (source in setOf("health-connect","apple-health","activity-file")) return null
+        val local = reading.wearVerified ||
+            source in wearableIds || source in computedIds ||
+            (reading.estimated && source == "On-device · legacy estimate") ||
+            (com.otidotid.alke.helio.HelioLab.ID in wearableIds && source == "Helio · partial")
+        if (!local || reading.value !in 1..1_000_000) return null
+        val date = runCatching { LocalDate.parse(day) }.getOrNull() ?: return null
+        val start = date.atStartOfDay(zone).toInstant()
+        val end = minOf(now,date.plusDays(1).atStartOfDay(zone).toInstant())
+        if (end <= start) return null
+        return StepsRecord(
+            startTime = start, startZoneOffset = zone.rules.getOffset(start),
+            endTime = end, endZoneOffset = zone.rules.getOffset(end),
+            count = reading.value.toLong(),
+            metadata = meta("steps",day,now.toEpochMilli()),
+        )
     }
 
     /** Persist the last writeback outcome (PII-safe category + count + time) for the Data Sources UI (#660). */

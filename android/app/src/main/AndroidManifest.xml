@@ -99,6 +99,7 @@
     <!-- Health Connect (optional): read-only access to the user's own health data so it can
          be imported on-device. Nothing is uploaded. Granted at runtime, revocable any time. -->
     <uses-permission android:name="android.permission.health.READ_STEPS" />
+    <uses-permission android:name="android.permission.health.WRITE_STEPS" />
     <uses-permission android:name="android.permission.health.READ_TOTAL_CALORIES_BURNED" />
     <uses-permission android:name="android.permission.health.READ_ACTIVE_CALORIES_BURNED" />
     <uses-permission android:name="android.permission.health.READ_HEART_RATE" />

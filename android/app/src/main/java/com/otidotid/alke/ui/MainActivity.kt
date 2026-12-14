@@ -905,18 +905,26 @@ object AlkePrefs {
     const val KEY_HC_WB_STATUS = "alke.hcWritebackStatus"
     const val KEY_HC_WB_AT = "alke.hcWritebackAtMs"
     const val KEY_HC_WB_WRITTEN = "alke.hcWritebackWritten"
+    const val KEY_HC_WB_SUCCESS_AT = "alke.hcWritebackSuccessAtMs"
     const val HC_WB_OK = "OK"
     const val HC_WB_PERMISSION_DENIED = "PERMISSION_DENIED"
     const val HC_WB_REMOTE_ERROR = "REMOTE_ERROR"
+    const val HC_WB_PARTIAL = "PARTIAL"
 
     fun hcWritebackStatus(context: Context): String = of(context).getString(KEY_HC_WB_STATUS, "") ?: ""
     fun hcWritebackAt(context: Context): Long = of(context).getLong(KEY_HC_WB_AT, 0L)
     fun hcWritebackWritten(context: Context): Int = of(context).getInt(KEY_HC_WB_WRITTEN, 0)
+    fun hcWritebackSuccessAt(context: Context): Long = of(context).getLong(
+        KEY_HC_WB_SUCCESS_AT,
+        if (hcWritebackStatus(context) == HC_WB_OK || hcWritebackWritten(context) > 0) hcWritebackAt(context) else 0L,
+    )
     fun setHcWritebackStatus(context: Context, code: String, written: Int, atMs: Long) {
+        val lastSuccess = if (code == HC_WB_OK || written > 0) atMs else hcWritebackSuccessAt(context)
         of(context).edit()
             .putString(KEY_HC_WB_STATUS, code)
             .putInt(KEY_HC_WB_WRITTEN, written)
             .putLong(KEY_HC_WB_AT, atMs)
+            .putLong(KEY_HC_WB_SUCCESS_AT, lastSuccess)
             .apply()
     }
 

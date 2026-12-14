@@ -92,7 +92,7 @@ import com.otidotid.alke.analytics.PersonalOxygenEngine
  */
 /** Last Health Connect writeback outcome for the Data Sources UI (#660). [code] is a PII-safe
  *  category (see [AlkePrefs.HC_WB_OK] etc.); "" = never attempted. */
-data class HcWritebackStatus(val code: String, val atMs: Long, val written: Int)
+data class HcWritebackStatus(val code: String, val atMs: Long, val written: Int, val lastSuccessMs: Long = 0L)
 
 /**
  * The pure half of the body-clock binning (#852): hourly HR buckets + a timezone offset -> a per-hour
@@ -1454,7 +1454,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // cycle just upserts. Never let an HC hiccup (perm revoked mid-flight, provider
                 // update) break the analysis loop.
                 if (_hcWriteback.value) {
-                    runCatching { HealthConnectWriter.write(appContext, repository, deviceId) }
+                    runCatching { HealthConnectWriter.write(appContext, repository, activeStrapId) }
                     refreshHcWritebackStatus()   // #660: reflect the outcome the writer just persisted
                 }
                 // 15-min backstop cadence, but wake EARLY on an app-resume kick (#386 self-heal) so a
@@ -2734,6 +2734,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         code = AlkePrefs.hcWritebackStatus(appContext),
         atMs = AlkePrefs.hcWritebackAt(appContext),
         written = AlkePrefs.hcWritebackWritten(appContext),
+        lastSuccessMs = AlkePrefs.hcWritebackSuccessAt(appContext),
     )
     /** Re-read the persisted writeback outcome (a background BLE-path write updates prefs, not this VM). */
     fun refreshHcWritebackStatus() { _hcWritebackStatus.value = readHcWritebackStatus() }
@@ -2760,12 +2761,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** One immediate writeback (permissions assumed granted — the UI gates on that). */
-    fun writebackHealthConnectNow() {
+    fun writebackHealthConnectNow(onDone: ((HcWritebackStatus) -> Unit)? = null) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                runCatching { HealthConnectWriter.write(appContext, repository, deviceId) }
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    HealthConnectWriter.write(appContext, repository, activeStrapId)
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) {
+                    com.otidotid.alke.ingest.WritebackResult(0,listOf(com.otidotid.alke.ingest.WritebackFailure.REMOTE_ERROR)).also {
+                        AlkePrefs.setHcWritebackStatus(appContext,it.statusCode,it.written,System.currentTimeMillis())
+                    }
+                }
             }
-            refreshHcWritebackStatus()   // #660: surface the just-recorded outcome in Data Sources
+            refreshHcWritebackStatus()
+            onDone?.invoke(HcWritebackStatus(result.statusCode,System.currentTimeMillis(),result.written,
+                AlkePrefs.hcWritebackSuccessAt(appContext)))
         }
     }
 

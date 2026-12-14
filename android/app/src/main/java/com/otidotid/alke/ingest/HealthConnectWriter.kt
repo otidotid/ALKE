@@ -42,6 +42,7 @@ data class WritebackResult(val written: Int, val failures: List<WritebackFailure
     /** PII-safe status code persisted for the UI — a permission failure outranks a generic one, since it
      *  needs a distinct "re-grant" action. Pure/testable; must equal the `AlkePrefs.HC_WB_*` constants. */
     val statusCode: String get() = when {
+        written > 0 && failures.isNotEmpty() -> "PARTIAL"
         WritebackFailure.PERMISSION_DENIED in failures -> "PERMISSION_DENIED"
         failures.isNotEmpty() -> "REMOTE_ERROR"
         else -> "OK"
@@ -49,7 +50,7 @@ data class WritebackResult(val written: Int, val failures: List<WritebackFailure
 
     companion object {
         /** HC unavailable / nothing attempted — benign, not a failure. */
-        val UNAVAILABLE = WritebackResult(0, emptyList())
+        val UNAVAILABLE = WritebackResult(0, listOf(WritebackFailure.REMOTE_ERROR))
     }
 }
 
@@ -115,15 +116,30 @@ object HealthConnectWriter {
         exportMutex.withLock { writeLocked(context, repo, deviceId) }
 
     private suspend fun writeLocked(context: Context, repo: WhoopRepository, deviceId: String): WritebackResult {
-        if (HealthConnectClient.getSdkStatus(context) != HealthConnectClient.SDK_AVAILABLE) return WritebackResult.UNAVAILABLE
+        if (HealthConnectClient.getSdkStatus(context) != HealthConnectClient.SDK_AVAILABLE) {
+            return WritebackResult.UNAVAILABLE.also { recordStatus(context,it) }
+        }
 
         // Guard the pre-insert work (client acquisition + the day read) the same way the concern inserts
         // below are guarded, so a provider race or DB error can't throw PAST recordStatus and leave the
         // UI showing a stale "OK" while sharing is actually broken (#660). Cancellation still propagates.
-        val (client, days) = runCatching {
+        val (client, days, granted) = runCatching {
             val c = HealthConnectClient.getOrCreate(context)
             val cutoff = LocalDate.now().minusDays(WINDOW_DAYS).toString()
-            c to repo.days(repo.computedDeviceId(deviceId)).filter { it.day >= cutoff }
+            val sources = repo.hypopneaSourceIds(deviceId)
+            // Match wearable precedence without reading Health Connect imported rows.
+            val candidates = sources.flatMap { repo.days(repo.computedDeviceId(it)) } +
+                (if (com.otidotid.alke.helio.HelioLab.ID in sources)
+                    repo.days(com.otidotid.alke.helio.HelioLab.ID) else emptyList())
+            val merged = candidates.filter { it.day >= cutoff }.groupBy { it.day }.values.map { group ->
+                group.first().copy(
+                    restingHr = group.firstNotNullOfOrNull { it.restingHr },
+                    avgHrv = group.firstNotNullOfOrNull { it.avgHrv },
+                    spo2Pct = group.firstNotNullOfOrNull { it.spo2Pct?.takeIf { v -> v.isFinite() && v in 0.0..100.0 } },
+                    respRateBpm = group.firstNotNullOfOrNull { it.respRateBpm },
+                )
+            }
+            Triple(c, merged, c.permissionController.getGrantedPermissions())
         }.getOrElse { t ->
             val result = WritebackResult(0, listOf(t.writebackCategory()))
             recordStatus(context, result)
@@ -181,19 +197,35 @@ object HealthConnectWriter {
         // and folded into the result instead of collapsing to a silent 0, so the UI can surface them (#660).
         var total = 0
         val failures = mutableListOf<WritebackFailure>()
-        if (records.isNotEmpty()) {
-            runCatching { client.insertRecords(records); records.size }
+        // Isolate record types: one denied permission cannot discard other vitals.
+        for ((type, group) in records.groupBy { it::class }) {
+            if (HealthPermission.getWritePermission(type) !in granted) {
+                failures += WritebackFailure.PERMISSION_DENIED
+                continue
+            }
+            runCatching { insertChunked(client,group) }
                 .fold({ total += it }, { failures += it.writebackCategory() })
         }
-        runCatching { writeHeartRate(client, context, repo, deviceId, version) }
-            .fold({ total += it }, { failures += it.writebackCategory() })
-        runCatching { writeSleep(client, context, repo, deviceId) }
-            .fold({ total += it }, { failures += it.writebackCategory() })
-        // #1525: separate attempt on purpose. The daily records above go in ONE insertRecords call, so a
-        // missing permission there loses resting HR, HRV, SpO2 and respiratory rate together. On its own,
-        // an ungranted VO2 max permission costs only VO2 max and is categorized like any other failure.
-        runCatching { writeVo2Max(client, repo, deviceId, version) }
-            .fold({ total += it }, { failures += it.writebackCategory() })
+        suspend fun attempt(permission: String, write: suspend () -> Int) {
+            if (permission !in granted) {
+                failures += WritebackFailure.PERMISSION_DENIED
+                return
+            }
+            runCatching { write() }.fold({ total += it }, { failures += it.writebackCategory() })
+        }
+        attempt(HealthPermission.getWritePermission(HeartRateRecord::class)) {
+            writeHeartRate(client,context,repo,deviceId,version)
+        }
+        attempt(HealthPermission.getWritePermission(SleepSessionRecord::class)) {
+            writeSleep(client,context,repo,deviceId)
+        }
+        // VO2 permission is optional: the absence of this grant must not pause vitals.
+        if (granted.containsAll(VO2MAX_PERMISSIONS)) {
+            runCatching { writeVo2Max(client, repo, deviceId, version) }
+                .fold({ total += it }, { failures += it.writebackCategory() })
+        }
+        if (granted.intersect(PERMISSIONS + VO2MAX_PERMISSIONS + EXERCISE_PERMISSIONS).isEmpty())
+            failures += WritebackFailure.PERMISSION_DENIED
         val result = WritebackResult(total, failures.distinct())
         recordStatus(context, result)
         return result
@@ -228,14 +260,14 @@ object HealthConnectWriter {
         val floor = now - WINDOW_DAYS * 86_400
         val frontier = maxOf(AlkePrefs.hcHrFrontier(context), floor)
 
-        val samples = repo.hrSamplesForDevice(deviceId, from = frontier + 1, to = now, limit = 200_000)
+        val samples = repo.hrSamplesUnion(deviceId, from = frontier + 1, to = now, limit = 200_000)
             .map { HealthExportPlan.HrPoint(it.ts, it.bpm) }
         if (samples.isEmpty()) return 0
 
         // Workout + sleep windows where the full-resolution series matters; everything else decimates.
         val windows = buildList {
-            repo.workouts(deviceId, frontier, now).forEach { add(HealthExportPlan.Window(it.startTs, it.endTs)) }
-            repo.sleepSessionsForDevice(deviceId, frontier, now).forEach { add(HealthExportPlan.Window(it.startTs, it.endTs)) }
+            repo.workoutsUnion(deviceId, frontier, now).forEach { add(HealthExportPlan.Window(it.startTs, it.endTs)) }
+            repo.sleepSessionsUnion(deviceId, frontier, now).forEach { add(HealthExportPlan.Window(it.startTs, it.endTs)) }
         }
 
         val plan = HealthExportPlan.heartRate(samples, windows, frontier)
@@ -282,7 +314,10 @@ object HealthConnectWriter {
     ): Int {
         val now = System.currentTimeMillis() / 1000
         val floor = now - WINDOW_DAYS * 86_400
-        val sessions = repo.sleepSessionsMerged(deviceId, from = floor, to = now)
+        val sessions = WhoopRepository.mergeSleepRichness(
+            repo.sleepSessionsUnion(deviceId,floor,now),
+            repo.computedSleepSessionsUnion(deviceId,floor,now)
+        ) { Instant.ofEpochSecond(it.endTs).atZone(ZoneId.systemDefault()).toLocalDate().toString() }
             .map { HealthExportPlan.SleepInput(it.startTs, it.effectiveStartTs, it.endTs, it.stagesJSON) }
         val offsetSec = (java.util.TimeZone.getDefault().getOffset(now * 1000) / 1000).toLong()
         val plans = HealthExportPlan.sleepSessions(sessions, now, offsetSec)
@@ -468,8 +503,18 @@ object HealthConnectWriter {
     suspend fun writeExercise(context: Context, row: WorkoutRow, exerciseType: Int): WritebackResult {
         if (HealthConnectClient.getSdkStatus(context) != HealthConnectClient.SDK_AVAILABLE) return WritebackResult.UNAVAILABLE
         val recs = buildExerciseRecords(row, exerciseType)
-        val result = runCatching { HealthConnectClient.getOrCreate(context).insertRecords(recs); recs.size }
-            .fold({ WritebackResult(it, emptyList()) }, { WritebackResult(0, listOf(it.writebackCategory())) })
+        val result = runCatching {
+            val client = HealthConnectClient.getOrCreate(context)
+            val granted = client.permissionController.getGrantedPermissions()
+            var written = 0
+            val failures = mutableListOf<WritebackFailure>()
+            for (record in recs) {
+                if (HealthPermission.getWritePermission(record::class) !in granted) failures += WritebackFailure.PERMISSION_DENIED
+                else runCatching { client.insertRecords(listOf(record)) }
+                    .fold({ written++ }, { failures += it.writebackCategory() })
+            }
+            WritebackResult(written,failures.distinct())
+        }.getOrElse { WritebackResult(0,listOf(it.writebackCategory())) }
         recordStatus(context, result)
         return result
     }

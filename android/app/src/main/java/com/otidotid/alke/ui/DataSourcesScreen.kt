@@ -4,7 +4,6 @@ import com.otidotid.alke.R
 import androidx.compose.ui.res.stringResource
 import android.content.Context
 import android.content.SharedPreferences
-import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -406,69 +405,37 @@ fun DataSourcesScreen(vm: AppViewModel) {
         }
     }
 
-    // Writeback (computed metrics → Health Connect): WRITE permissions, requested only when the
-    // user opts in. Denial flips the toggle back off so the UI never claims it's writing.
-    val hcWritePermissionLauncher = rememberLauncherForActivityResult(
-        PermissionController.createRequestPermissionResultContract(),
-    ) { granted ->
-        // #1525: this prompt already included VO2 max, so whatever the answer was, do not ask again
-        // through the targeted one-shot below.
-        AlkePrefs.setHcVo2MaxAsked(context, true)
-        if (granted.containsAll(HealthConnectWriter.PERMISSIONS)) {
-            vm.writebackHealthConnectNow()
-        } else {
-            vm.setHcWriteback(false)
-            Toast.makeText(context, "Health Connect write access not granted.", Toast.LENGTH_LONG).show()
+    // Explicit sync always attempts the permissions already granted. A declined
+    // optional permission must not disable the user's other write categories.
+    var hcSharing by remember { mutableStateOf(false) }
+    var hcSharePopup by remember { mutableStateOf<HcWritebackStatus?>(null) }
+    val writePermissions = HealthConnectWriter.PERMISSIONS + HealthConnectWriter.EXERCISE_PERMISSIONS +
+        HealthConnectWriter.VO2MAX_PERMISSIONS
+    fun shareNow() {
+        if (hcSharing) return
+        hcSharing = true
+        vm.writebackHealthConnectNow { result ->
+            hcSharing = false
+            hcSharePopup = result
         }
     }
-
-    // Write immediately if the write permissions are already granted, otherwise request them first.
-    /**
-     * #1525: the one-shot ask for the VO2 max write permission, for installs that were set up before it
-     * existed. The outcome is deliberately ignored — VO2 max records are written in their own attempt, so
-     * a decline costs that metric and nothing else, and blocking the writeback on it would be the very
-     * regression keeping VO2 max out of the gate avoids. Either way we mark it asked, so a "no" is
-     * respected instead of re-prompted on every sync.
-     */
-    val hcVo2MaxPermissionLauncher = rememberLauncherForActivityResult(
+    val hcWritePermissionLauncher = rememberLauncherForActivityResult(
         PermissionController.createRequestPermissionResultContract(),
-    ) { _ ->
-        AlkePrefs.setHcVo2MaxAsked(context, true)
-        vm.writebackHealthConnectNow()
+    ) {
+        AlkePrefs.setHcVo2MaxAsked(context,true)
+        shareNow()
     }
-
-    fun startWriteback() {
+    fun startWriteback(requestMissing: Boolean = false) {
+        if (hcSharing) return
         scope.launch {
             val granted = runCatching {
                 HealthConnectImporter.client(context).permissionController.getGrantedPermissions()
             }.getOrDefault(emptySet())
-            // Gate on vitals AND exercise perms so a user who enabled writeback before exercise
-            // writeback shipped (vitals-only grant) still gets re-prompted for WRITE_EXERCISE/
-            // WRITE_DISTANCE — otherwise their workouts silently never reach Health Connect (#412).
-            // #1525: VO2 max is ASKED FOR below but deliberately absent from this gate. Adding it here
-            // would mean every existing user, who granted the older set, fails `containsAll` and gets
-            // re-prompted — and blocks their whole writeback until they accept. Out of the gate, a decline
-            // costs only VO2 max, whose records are written in their own attempt.
-            if (granted.containsAll(HealthConnectWriter.PERMISSIONS + HealthConnectWriter.EXERCISE_PERMISSIONS)) {
-                // #1525: this branch is where an existing install lands — it granted everything that
-                // existed at the time, so it never reaches the launcher below and would never be offered
-                // VO2 max. Ask exactly once, then write regardless of the answer.
-                if (!granted.containsAll(HealthConnectWriter.VO2MAX_PERMISSIONS) &&
-                    !AlkePrefs.hcVo2MaxAsked(context)
-                ) {
-                    hcVo2MaxPermissionLauncher.launch(HealthConnectWriter.VO2MAX_PERMISSIONS)
-                } else {
-                    vm.writebackHealthConnectNow()
-                }
-            } else {
-                // Request vitals + exercise-session write perms together so GPS workouts can write
-                // back too (the launcher-result handler stays keyed on the vital PERMISSIONS, so
-                // exercise writeback is opt-in + non-fatal if the user declines it). v1.71 / #412.
-                hcWritePermissionLauncher.launch(
-                    HealthConnectWriter.PERMISSIONS + HealthConnectWriter.EXERCISE_PERMISSIONS +
-                        HealthConnectWriter.VO2MAX_PERMISSIONS,
-                )
-            }
+            val missing = writePermissions - granted
+            if (requestMissing && missing.isNotEmpty()) {
+                try { hcWritePermissionLauncher.launch(missing) }
+                catch (_: Exception) { shareNow() }
+            } else shareNow()
         }
     }
 
@@ -588,7 +555,7 @@ fun DataSourcesScreen(vm: AppViewModel) {
                         onCheckedChange = { on ->
                             vm.setHcWriteback(on)
                             // Ensure write permissions (and an immediate first write) when turning on.
-                            if (on) startWriteback()
+                            if (on) startWriteback(requestMissing = true)
                         },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Palette.surfaceBase,
@@ -602,29 +569,15 @@ fun DataSourcesScreen(vm: AppViewModel) {
                         },
                     )
                 }
-                // #660: surface the last writeback OUTCOME so a silently-failing share (revoked
-                // permission, provider error) is visible instead of a healthy-looking toggle. Only
-                // while enabled and after at least one attempt (empty status = never tried).
-                if (hcWriteback && hcWbStatus.code.isNotEmpty()) {
-                    when (hcWbStatus.code) {
-                        AlkePrefs.HC_WB_PERMISSION_DENIED -> Text(
-                            "Last share was paused. Tap to re-check write access and retry.",
-                            style = AlkeType.footnote,
-                            color = Palette.accent,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { startWriteback() },   // tap re-requests the WRITE permissions
-                        )
-                        AlkePrefs.HC_WB_REMOTE_ERROR -> Text(
-                            uiString(R.string.l10n_data_sources_screen_last_share_didn_t_finish_alke_0d6c27f0),
-                            style = AlkeType.footnote,
-                            color = Palette.accent,
-                        )
-                        else -> Text(   // HC_WB_OK
-                            uiString(R.string.l10n_data_sources_screen_last_shared_6bf8389c, DateUtils.getRelativeTimeSpanString(hcWbStatus.atMs).toString()),
-                            style = AlkeType.footnote,
-                            color = Palette.textTertiary,
-                        )
+                if (hcWriteback) {
+                    BackupButton(
+                        label = if (hcSharing) "Syncing…" else "Sync Now",
+                        icon = Icons.Filled.FileUpload,
+                        enabled = !hcSharing,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { startWriteback() }
+                    TextButton(onClick = { startWriteback(requestMissing = true) },enabled = !hcSharing) {
+                        Text("Manage write access")
                     }
                 }
             } else {
@@ -938,6 +891,28 @@ fun DataSourcesScreen(vm: AppViewModel) {
         // Keep the final control clear of the app and system navigation bars on shorter phones.
         item { Spacer(Modifier.height(96.dp)) }
 
+    }
+
+    hcSharePopup?.let { result ->
+        AlertDialog(
+            onDismissRequest = { hcSharePopup = null },
+            containerColor = Palette.surfaceOverlay,
+            title = { Text("Health Connect",style = AlkeType.title2,color = Palette.textPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${result.written} records shared",style = AlkeType.subhead,color = Palette.textPrimary)
+                    Text("Last sync: " + if (result.lastSuccessMs > 0L) java.text.DateFormat.getDateTimeInstance(
+                        java.text.DateFormat.MEDIUM,java.text.DateFormat.SHORT).format(java.util.Date(result.lastSuccessMs)) else "Not yet synced",
+                        style = AlkeType.footnote,color = Palette.textSecondary)
+                    when(result.code) {
+                        AlkePrefs.HC_WB_PARTIAL -> Text("Some categories could not be shared.",style = AlkeType.footnote,color = Palette.textSecondary)
+                        AlkePrefs.HC_WB_PERMISSION_DENIED -> Text("Check write access in Health Connect.",style = AlkeType.footnote,color = Palette.textSecondary)
+                        AlkePrefs.HC_WB_REMOTE_ERROR -> Text("Sync did not finish. Try again.",style = AlkeType.footnote,color = Palette.textSecondary)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { hcSharePopup = null }) { Text("OK") } },
+        )
     }
 
     if (confirmHealthConnectImport) {

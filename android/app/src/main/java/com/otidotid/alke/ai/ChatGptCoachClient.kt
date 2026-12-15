@@ -36,6 +36,8 @@ import java.util.concurrent.TimeUnit
  * https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference
  * No token is sent to ALKE Cloud Coach; never accepts pasted cookies or API keys.
  */
+internal class ChatGptQuotaException : Exception("ChatGPT plan usage is limited. Check Manage usage.")
+
 object ChatGptCoachClient {
     private const val ISSUER = "https://auth.openai.com"
     private const val AUTHORIZE = ISSUER + "/api/accounts/authorize"
@@ -62,9 +64,11 @@ object ChatGptCoachClient {
         require(!value || connected(ctx)) { "Connect ChatGPT first." }
         prefs(ctx).edit().putBoolean("selected", value).apply()
     }
+    fun fallback(ctx: Context): Boolean = prefs(ctx).getBoolean("groq_fallback", false)
+    fun setFallback(ctx: Context, value: Boolean) { prefs(ctx).edit().putBoolean("groq_fallback", value).apply() }
     fun account(ctx: Context): String = record(ctx)?.optString("email").orEmpty()
     suspend fun disconnect(ctx: Context) = gate.withLock {
-        prefs(ctx).edit().remove("session").remove("selected").commit()
+        prefs(ctx).edit().remove("session").remove("selected").remove("groq_fallback").commit()
         Unit
     }
 
@@ -231,6 +235,7 @@ object ChatGptCoachClient {
             val bearer = "Bearer " + session.getString("access_token")
             val models = http.newCall(Request.Builder().url(API + "/models")
                 .header("Authorization", bearer).build()).execute().use { response ->
+                if (response.code == 429) throw ChatGptQuotaException()
                 check(response.isSuccessful) { "ChatGPT model discovery failed (" + response.code + ")." }
                 JSONObject(response.body?.string().orEmpty()).getJSONArray("models")
             }
@@ -247,6 +252,7 @@ object ChatGptCoachClient {
             val request = Request.Builder().url(API + "/responses").header("Authorization", bearer)
                 .header("Accept", "text/event-stream").post(payload.toString().toRequestBody(json)).build()
             http.newCall(request).execute().use { response ->
+                if (response.code == 429) throw ChatGptQuotaException()
                 check(response.isSuccessful) { "ChatGPT request failed (" + response.code + "). Check your plan usage." }
                 val source = response.body?.source() ?: error("Empty ChatGPT response.")
                 val output = StringBuilder()
@@ -261,8 +267,13 @@ object ChatGptCoachClient {
                     when (event.optString("type")) {
                         "response.output_text.delta" -> output.append(event.optString("delta"))
                         "response.completed" -> { completed = true; break }
-                        "response.failed", "response.incomplete", "error" ->
+                        "response.failed", "response.incomplete", "error" -> {
+                            val code = event.optJSONObject("response")?.optJSONObject("error")?.optString("code")
+                                ?: event.optJSONObject("error")?.optString("code") ?: event.optString("code")
+                            if (code in setOf("subscription_sharing_usage_limit_exceeded", "subscription_sharing_usage_unavailable"))
+                                throw ChatGptQuotaException()
                             error("ChatGPT did not complete the response. Check your plan usage or reconnect.")
+                        }
                     }
                     check(output.length <= 150000) { "ChatGPT response exceeded safe local limit." }
                 }

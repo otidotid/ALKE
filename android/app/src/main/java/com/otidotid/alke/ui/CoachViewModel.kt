@@ -170,6 +170,7 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
     fun setConsent(ctx: Context, value: Boolean) {
         _consent.value = value
         AiKeyStore.saveConsent(ctx, value)
+        if (!value) com.otidotid.alke.ai.PersonalCoachMonitorScheduler.setEnabled(ctx, false)
     }
 
     // MARK: - Editable system prompt
@@ -500,7 +501,25 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
                 _consent.value = consentNow
                 if (com.otidotid.alke.ai.ChatGptCoachClient.selected(appCtx)) {
                     _pendingNutrition.value = null
-                    accumulated = aiCoach.chatChatGpt(appCtx, _messages.value.dropLast(1))
+                    val history = _messages.value.dropLast(1)
+                    fun fallbackAllowed() = usesCloudCoach() &&
+                        com.otidotid.alke.ai.ChatGptCoachClient.fallback(appCtx) &&
+                        com.otidotid.alke.ai.ChatGptCoachClient.selected(appCtx) &&
+                        AiKeyStore.readConsent(appCtx) && AlkePrefs.coachEnabled(appCtx)
+                    accumulated = try {
+                        aiCoach.chatChatGpt(appCtx, history)
+                    } catch (limit: com.otidotid.alke.ai.ChatGptQuotaException) {
+                        if (!fallbackAllowed()) throw limit
+                        val cloudReply = aiCoach.chatCloud(
+                            ctx = appCtx, history = history, conversationId = cloudConversationId,
+                            consent = true, includeSignals = AlkePrefs.coachSignals(appCtx),
+                            personalPlanContext = com.otidotid.alke.ai.PersonalCoachPlan.context(appCtx),
+                            extraConsent = ::fallbackAllowed,
+                        )
+                        cloudConversationId = cloudReply.conversationId
+                        _pendingNutrition.value = cloudReply.nutrition.takeIf { cloudReply.intent == "food_log" }
+                        "Groq fallback (ChatGPT plan limit)\n\n" + cloudReply.answer
+                    }
                     _messages.value = _messages.value.map { msg ->
                         if (msg.id == placeholderId) msg.copy(text = accumulated) else msg
                     }

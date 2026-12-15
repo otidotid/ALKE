@@ -143,6 +143,7 @@ jobs:
             --tests 'com.otidotid.alke.ble.WhoopAutoWearPowerTest' \
             --tests 'com.otidotid.alke.analytics.AnalyticsEngineProvidedSleepTest' \
             --tests 'com.otidotid.alke.analytics.WearableScoringInputTest' \
+            --tests 'com.otidotid.alke.ai.PersonalCoachMonitoringPolicyTest' \
             --tests 'com.otidotid.alke.ai.CloudActivityContractTest' \
             --tests 'com.otidotid.alke.ai.CloudSleepContractTest' \
             --tests 'com.otidotid.alke.ai.CloudSleepEvidenceTest' \

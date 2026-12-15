@@ -90,9 +90,9 @@ class AiCoach(
      */
     /** Cloud-only Coach path. Existing ALKE health context remains authoritative. */
     /** Personal ChatGPT route: read-only health context, no shared Worker token or lab mutations. */
-    suspend fun chatChatGpt(ctx: Context, history: List<ChatMsg>): String = withContext(Dispatchers.IO) {
+    suspend fun chatChatGpt(ctx: Context, history: List<ChatMsg>, extraConsent: () -> Boolean = { true }): String = withContext(Dispatchers.IO) {
         require(history.lastOrNull()?.role == "user")
-        fun allowed() = AiKeyStore.readConsent(ctx) && AlkePrefs.coachEnabled(ctx)
+        fun allowed() = AiKeyStore.readConsent(ctx) && AlkePrefs.coachEnabled(ctx) && extraConsent()
         check(allowed()) { "Enable Coach data sharing before using ChatGPT." }
         val now = java.time.ZonedDateTime.now()
         val days = repo.daysMerged(activeStrapId())
@@ -125,6 +125,8 @@ class AiCoach(
         conversationId: String?,
         consent: Boolean,
         includeSignals: Boolean = true,
+        personalPlanContext: String = "",
+        extraConsent: () -> Boolean = { true },
     ): CloudCoachClient.Reply = withContext(Dispatchers.IO) {
         require(history.isNotEmpty()) { "Ask a question first." }
         require(history.last().role == "user") { "The last message must be your question." }
@@ -166,11 +168,13 @@ class AiCoach(
                 if (!stress.isNullOrBlank()) append("\n\n").append(stress)
                 if (!signals.isNullOrBlank()) append("\n\n").append(signals)
                 if (!todayNutrition.isNullOrBlank()) append("\n\n").append(todayNutrition)
+                if (personalPlanContext.isNotBlank()) append("\n\n").append(personalPlanContext)
             }
         } else {
             NO_CONSENT_NOTE
         }
 
+        check(extraConsent()) { "Coach provider fallback is disabled." }
         val cloud = CloudCoachClient()
         val reply = cloud.ask(
             context = ctx,

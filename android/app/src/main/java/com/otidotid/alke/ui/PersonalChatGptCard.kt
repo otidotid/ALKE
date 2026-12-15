@@ -15,6 +15,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.otidotid.alke.ai.ChatGptCoachClient
 import com.otidotid.alke.ai.PersonalCoachPlan
+import com.otidotid.alke.ai.PersonalCoachMonitorScheduler
+import com.otidotid.alke.BuildConfig
 import kotlinx.coroutines.launch
 
 @Composable
@@ -31,6 +33,10 @@ internal fun PersonalChatGptCard(vm: CoachViewModel) {
     var plan by remember { mutableStateOf(PersonalCoachPlan.read(context)) }
     var savedPlan by remember { mutableStateOf(plan) }
     var updated by remember { mutableStateOf(PersonalCoachPlan.updatedAt(context)) }
+    val planRevision by PersonalCoachPlan.revision.collectAsStateWithLifecycle()
+    val monitoring = remember(planRevision) { PersonalCoachPlan.monitoring(context) }
+    val review = remember(planRevision) { PersonalCoachPlan.review(context) }
+    var fallback by remember { mutableStateOf(ChatGptCoachClient.fallback(context)) }
 
     AlkeCard(padding = 14.dp, tint = Palette.chargeColor) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -43,13 +49,14 @@ internal fun PersonalChatGptCard(vm: CoachViewModel) {
                 Text(ChatGptCoachClient.account(context).ifBlank { "ChatGPT connected" },
                     color = Palette.textSecondary)
                 TextButton(enabled = !busy && !sending && (selected || consent), onClick = {
+                    if (selected) PersonalCoachMonitorScheduler.setEnabled(context, false)
                     ChatGptCoachClient.setSelected(context, !selected)
                     selected = !selected
                 }) { Text(if (selected) "Use existing Coach instead" else "Use ChatGPT for Coach Chat") }
                 TextButton(enabled = !busy && !sending, onClick = {
                     scope.launch {
                         busy = true
-                        try { ChatGptCoachClient.disconnect(context); connected = false; selected = false; status = "Disconnected on this device." }
+                        try { PersonalCoachMonitorScheduler.setEnabled(context, false); ChatGptCoachClient.disconnect(context); connected = false; selected = false; fallback = false; status = "Disconnected on this device." }
                         finally { busy = false }
                     }
                 }) { Text("Disconnect ChatGPT") }
@@ -72,6 +79,12 @@ internal fun PersonalChatGptCard(vm: CoachViewModel) {
             }) { Text("Manage usage") }
             if (status.isNotBlank()) Text(status, color = Palette.textSecondary)
             if (!consent) Text("Enable Coach data sharing to use ChatGPT.", color = Palette.textSecondary)
+            if (selected && BuildConfig.CLOUD_COACH_BASE_URL.startsWith("https://")) {
+                Text("Optional Groq fallback sends the chat and consented plan/data to your existing Cloud Coach when ChatGPT plan usage is limited.", style = AlkeType.subhead, color = Palette.textSecondary)
+                TextButton(enabled = !sending && !busy && (fallback || consent), onClick = {
+                    ChatGptCoachClient.setFallback(context, !fallback); fallback = !fallback
+                }) { Text(if (fallback) "Groq fallback: on" else "Enable Groq fallback") }
+            }
             Text("Training plan", style = AlkeType.headline, color = Palette.textPrimary)
             Text("Saved locally across days. Review it against actual workouts and recovery; only you can replace it.",
                 style = AlkeType.subhead, color = Palette.textSecondary)
@@ -80,7 +93,7 @@ internal fun PersonalChatGptCard(vm: CoachViewModel) {
             }, modifier = Modifier.fillMaxWidth(), minLines = 4, maxLines = 10, label = { Text("Active plan") })
             if (updated.isNotBlank()) Text("Saved: " + updated, color = Palette.textSecondary)
             TextButton(enabled = plan != savedPlan && !sending, onClick = {
-                try { PersonalCoachPlan.save(context, plan); savedPlan = plan; updated = PersonalCoachPlan.updatedAt(context); status = "Training plan saved." }
+                try { PersonalCoachPlan.save(context, plan); savedPlan = plan; updated = PersonalCoachPlan.updatedAt(context); if (plan.isBlank()) PersonalCoachMonitorScheduler.setEnabled(context, false); status = "Training plan saved." }
                 catch (_: Exception) { status = "Unable to save training plan." }
             }) { Text("Save plan") }
             val latest = messages.lastOrNull { it.role == "assistant" && it.text.isNotBlank() }?.text
@@ -92,6 +105,19 @@ internal fun PersonalChatGptCard(vm: CoachViewModel) {
                 vm.send(context, PersonalCoachPlan.REVIEW_QUESTION)
                 status = "Review requested. Return to Coach Chat to see the result."
             }) { Text("Review training plan") }
+            Text("Automatic monitoring", style = AlkeType.headline, color = Palette.textPrimary)
+            Text("Explicit opt-in: allow one background ChatGPT review attempt per local day, including a weekly assessment every seven days. Uses your ChatGPT plan, may be delayed by Android, never purchases credits, and does not silently modify your plan. Manage credit permissions in ChatGPT.",
+                style = AlkeType.subhead, color = Palette.textSecondary)
+            TextButton(enabled = !busy && !sending && (monitoring || (selected && consent && savedPlan.isNotBlank())), onClick = {
+                try { PersonalCoachMonitorScheduler.setEnabled(context, !monitoring); status = if (monitoring) "Monitoring turned off." else "Daily monitoring enabled." }
+                catch (_: Exception) { status = "Could not change monitoring. Check connection and consent." }
+            }) { Text(if (monitoring) "Stop automatic monitoring" else "Enable daily monitoring") }
+            val monitorStatus = remember(planRevision) { PersonalCoachPlan.monitoringStatus(context) }
+            if (monitoring && monitorStatus.isNotBlank()) Text(monitorStatus, color = Palette.textSecondary)
+            if (review.isNotBlank()) {
+                Text("Latest automatic review · " + PersonalCoachPlan.reviewAt(context), style = AlkeType.subhead, color = Palette.textPrimary)
+                Text(review, style = AlkeType.subhead, color = Palette.textSecondary)
+            }
         }
     }
 }

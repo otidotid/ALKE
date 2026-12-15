@@ -378,7 +378,7 @@ private fun CoachChat(
                 verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
                 Text("ALKE Coach", style = AlkeType.subhead, color = Palette.textPrimary)
-                Text("AI provider configured", style = AlkeType.caption, color = Palette.textTertiary)
+                Text(if (com.otidotid.alke.ai.ChatGptCoachClient.selected(context)) "Using ChatGPT plan" else "AI provider configured", style = AlkeType.caption, color = Palette.textTertiary)
             }
                 if (messages.isNotEmpty()) {
                     val clearInteraction = remember { MutableInteractionSource() }

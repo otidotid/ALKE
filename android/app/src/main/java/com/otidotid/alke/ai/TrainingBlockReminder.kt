@@ -182,6 +182,7 @@ class TrainingBlockReminderReceiver:BroadcastReceiver() {
             } else if(intent?.action in setOf(Intent.ACTION_BOOT_COMPLETED,Intent.ACTION_TIME_CHANGED,
                 Intent.ACTION_TIMEZONE_CHANGED,Intent.ACTION_MY_PACKAGE_REPLACED,
                 "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED")) TrainingBlockReminder.rearm(context)
+            Unit
         }
     }
 }

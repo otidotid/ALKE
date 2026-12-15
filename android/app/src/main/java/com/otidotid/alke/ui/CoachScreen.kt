@@ -303,6 +303,7 @@ private fun CoachChat(
     val context = LocalContext.current
     val messages by vm.messages.collectAsStateWithLifecycle()
     val sending by vm.sending.collectAsStateWithLifecycle()
+    val coachStage by vm.coachStage.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
     val suggestions by vm.suggestions.collectAsStateWithLifecycle()
     val pendingNutrition by vm.pendingNutrition.collectAsStateWithLifecycle()
@@ -456,7 +457,7 @@ private fun CoachChat(
                 }
             } else {
                 messages.forEach { msg -> ChatBubble(msg, vm) }
-                if (sending) ThinkingBubble()
+                if (sending) ThinkingBubble(coachStage)
                 pendingNutrition?.let { estimate ->
                     NutritionReviewCard(
                         estimate = estimate,
@@ -618,7 +619,7 @@ private fun ChatBubble(msg: ChatMsg, vm: CoachViewModel) {
 }
 
 @Composable
-private fun ThinkingBubble() {
+private fun ThinkingBubble(stage: String = "") {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
         Row(
             modifier = Modifier
@@ -634,7 +635,7 @@ private fun ThinkingBubble() {
                 strokeWidth = 2.dp,
                 color = Palette.accent,
             )
-            Text(uiString(R.string.l10n_coach_screen_thinking_a60d9c9c), style = AlkeType.subhead, color = Palette.textSecondary)
+            Text(stage.ifBlank { uiString(R.string.l10n_coach_screen_thinking_a60d9c9c) }, style = AlkeType.subhead, color = Palette.textSecondary)
         }
     }
 }

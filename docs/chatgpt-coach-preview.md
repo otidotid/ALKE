@@ -21,3 +21,7 @@ https://openai.com/policies/sign-in-with-chatgpt-terms/
 - Durable memory and current condition notes are encrypted and editable. Automatic learning is opt-in, proposes only verbatim latest-user excerpts using the existing response, and is not used in automatic reviews or Groq fallback. Condition notes do not automatically clear; a wearable score does not establish medical clearance.
 - User-approved training block, plan and condition are available to interactive and automatic reviews. A context revision invalidates an older automatic review. Periodization, illness and return-to-training decisions are AI recommendations rather than automatic changes to workouts or the existing ALKE metrics.
 - Verify the opt-in memory lifecycle, context consent, missing-data behavior, deduplication, and illness/periodization scenarios on a real device before release.
+
+### v717 timeout hardening
+
+- Stage-specific UI and errors; bounded local evidence reads; reduced prompt and recent-session details while retaining 90-day weekly summaries. Prefer documented eligible general model, no Pro escalation unless no alternative. Cancellable HTTP, 25-second discovery/refresh, 180-second inference, 270-second interactive deadline. No automatic retries or new billed path. Device latency/root cause must still be validated.

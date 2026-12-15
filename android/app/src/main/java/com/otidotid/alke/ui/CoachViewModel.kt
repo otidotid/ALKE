@@ -65,6 +65,8 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
     /** The conversation so far (user/assistant turns), oldest first. */
     val messages: StateFlow<List<ChatMsg>> = _messages.asStateFlow()
 
+    private val _coachStage = MutableStateFlow("")
+    val coachStage: StateFlow<String> = _coachStage.asStateFlow()
     private val _sending = MutableStateFlow(false)
     /** True while a request is in flight, the UI disables Send and shows a thinking state. */
     val sending: StateFlow<Boolean> = _sending.asStateFlow()
@@ -507,7 +509,10 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
                         com.otidotid.alke.ai.ChatGptCoachClient.selected(appCtx) &&
                         AiKeyStore.readConsent(appCtx) && AlkePrefs.coachEnabled(appCtx)
                     accumulated = try {
-                        aiCoach.chatChatGpt(appCtx, history, learnFromTurn = true)
+                        kotlinx.coroutines.withTimeout(270_000L) {
+                            aiCoach.chatChatGpt(appCtx, history, learnFromTurn = true,
+                                onStage = { _coachStage.value = it })
+                        }
                     } catch (limit: com.otidotid.alke.ai.ChatGptQuotaException) {
                         if (!fallbackAllowed()) throw limit
                         val cloudReply = aiCoach.chatCloud(
@@ -586,10 +591,16 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
                     // No text received at all — remove the empty placeholder.
                     _messages.value = _messages.value.filterNot { it.id == placeholderId }
                 }
-                _error.value = e.message ?: "Something went wrong. Please try again."
+                val stage = _coachStage.value
+                _error.value = if (e is java.io.InterruptedIOException || e is kotlinx.coroutines.TimeoutCancellationException ||
+                    e.message?.contains("timeout", ignoreCase = true) == true) {
+                    "Coach timed out" + if (stage.isBlank()) ". Please try again." else " during: $stage. Please try again."
+                } else if (stage.isNotBlank()) "$stage: " + (e.message ?: "Request failed.") else
+                    e.message ?: "Something went wrong. Please try again."
                 // Typed, never text-matched: the message is localized and the type is not.
                 _keyRejected.value = e is AiKeyRejectedException
             } finally {
+                _coachStage.value = ""
                 _sending.value = false
                 // K2: persist once the turn is fully settled (success, mid-stream error, or empty-
                 // stream removal) — not per streamed chunk, so a long reply doesn't hammer the store.

@@ -11,6 +11,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
+import java.io.IOException
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -49,6 +54,8 @@ object ChatGptCoachClient {
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS).build()
+    private val inferenceHttp = http.newBuilder().readTimeout(180, TimeUnit.SECONDS)
+        .callTimeout(180, TimeUnit.SECONDS).build()
     private val json = "application/json; charset=utf-8".toMediaType()
     private fun prefs(ctx: Context) = SecurePrefs.of(ctx.applicationContext, "chatgpt_coach_session")
     private fun b64(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
@@ -215,17 +222,40 @@ object ChatGptCoachClient {
     }
 
     /** No guessing model names, no billed API-key fallback, no partial response marked complete. */
+    /** Cancellation closes the active socket, including during streaming. No automatic retry. */
+    private suspend fun <T> request(
+        request: Request, inference: Boolean = false, read: (Response) -> T,
+    ): T = suspendCancellableCoroutine { continuation ->
+        val call = (if (inference) inferenceHttp else http).newCall(request)
+        if (!inference) call.timeout().timeout(25, TimeUnit.SECONDS)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (continuation.isActive) continuation.resumeWith(Result.failure(e))
+            }
+            override fun onResponse(call: Call, response: Response) {
+                val result = runCatching { response.use { read(it) } }
+                if (continuation.isActive) continuation.resumeWith(result)
+            }
+        })
+    }
+
     suspend fun ask(ctx: Context, instructions: String, messages: List<ChatMsg>,
-                    consentNow: () -> Boolean): String = gate.withLock {
+                    consentNow: () -> Boolean, onStage: (String) -> Unit = {}): String = gate.withLock {
         withContext(Dispatchers.IO) {
             var session = record(ctx) ?: error("Connect ChatGPT first.")
             check(selected(ctx) && consentNow()) { "Coach data sharing or ChatGPT is disabled." }
             if (session.optLong("expires_at") <= System.currentTimeMillis() / 1000 + 60) {
                 val refresh = session.optString("refresh_token").takeIf { it.isNotBlank() }
                     ?: error("ChatGPT session expired. Reconnect.")
-                val next = token(FormBody.Builder().add("grant_type", "refresh_token")
+                onStage("Refreshing ChatGPT session")
+                val form = FormBody.Builder().add("grant_type", "refresh_token")
                     .add("client_id", session.getString("client_id")).add("refresh_token", refresh)
-                    .add("resource", API).build())
+                    .add("resource", API).build()
+                val next = request(Request.Builder().url(TOKEN).post(form).build()) {
+                    check(it.isSuccessful) { "ChatGPT authentication failed (" + it.code + "). Reconnect." }
+                    JSONObject(it.body?.string().orEmpty())
+                }
                 for (key in listOf("client_id", "subject", "email", "scope", "refresh_token", "id_token")) {
                     if (!next.has(key) && session.has(key)) next.put(key, session.get(key))
                 }
@@ -233,15 +263,19 @@ object ChatGptCoachClient {
                 session = next
             }
             val bearer = "Bearer " + session.getString("access_token")
-            val models = http.newCall(Request.Builder().url(API + "/models")
-                .header("Authorization", bearer).build()).execute().use { response ->
+            onStage("Checking available ChatGPT models")
+            val models = request(Request.Builder().url(API + "/models")
+                .header("Authorization", bearer).build()) { response ->
                 if (response.code == 429) throw ChatGptQuotaException()
                 check(response.isSuccessful) { "ChatGPT model discovery failed (" + response.code + ")." }
                 JSONObject(response.body?.string().orEmpty()).getJSONArray("models")
             }
-            val model = (0 until models.length()).map { models.getJSONObject(it) }
-                .firstOrNull { it.optString("visibility") == "list" && it.optString("slug").isNotBlank() }
-                ?.getString("slug") ?: error("No eligible ChatGPT model.")
+            val available = (0 until models.length()).map { models.getJSONObject(it) }
+                .filter { it.optString("visibility") == "list" && it.optString("slug").isNotBlank() }
+            // Prefer the documented general model when entitled, not a high-latency Pro variant.
+            val model = (available.firstOrNull { it.optString("slug") == "gpt-6.2-sol" }
+                ?: available.firstOrNull { !it.optString("slug").contains("pro", ignoreCase = true) }
+                ?: available.firstOrNull())?.getString("slug") ?: error("No eligible ChatGPT model.")
             val input = JSONArray()
             messages.filter { it.role in setOf("user", "assistant") && it.text.isNotBlank() }.forEach {
                 input.put(JSONObject().put("role", it.role).put("content", it.text.take(24000)))
@@ -249,16 +283,17 @@ object ChatGptCoachClient {
             val payload = JSONObject().put("model", model).put("instructions", instructions)
                 .put("input", input).put("store", false).put("stream", true)
             check(selected(ctx) && consentNow()) { "Coach data sharing or ChatGPT is disabled." }
-            val request = Request.Builder().url(API + "/responses").header("Authorization", bearer)
+            val inferenceRequest = Request.Builder().url(API + "/responses").header("Authorization", bearer)
                 .header("Accept", "text/event-stream").post(payload.toString().toRequestBody(json)).build()
-            http.newCall(request).execute().use { response ->
+            onStage("Waiting for ChatGPT (" + model + ")")
+            val answer = request(inferenceRequest, inference = true) { response ->
+                onStage("Generating response (" + model + ")")
                 if (response.code == 429) throw ChatGptQuotaException()
                 check(response.isSuccessful) { "ChatGPT request failed (" + response.code + "). Check your plan usage." }
                 val source = response.body?.source() ?: error("Empty ChatGPT response.")
                 val output = StringBuilder()
                 var completed = false
                 while (true) {
-                    currentCoroutineContext().ensureActive()
                     val line = source.readUtf8Line() ?: break
                     if (!line.startsWith("data:")) continue
                     val data = line.removePrefix("data:").trim()
@@ -278,9 +313,10 @@ object ChatGptCoachClient {
                     check(output.length <= 150000) { "ChatGPT response exceeded safe local limit." }
                 }
                 check(completed && output.isNotBlank()) { "ChatGPT response interrupted or empty." }
-                check(selected(ctx) && consentNow()) { "Coach data sharing or ChatGPT is disabled." }
                 output.toString().trim()
             }
+            check(selected(ctx) && consentNow()) { "Coach data sharing or ChatGPT is disabled." }
+            answer
         }
     }
 }

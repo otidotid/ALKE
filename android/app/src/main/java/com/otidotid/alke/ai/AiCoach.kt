@@ -90,12 +90,14 @@ class AiCoach(
      */
     /** Cloud-only Coach path. Existing ALKE health context remains authoritative. */
     /** Personal ChatGPT route: read-only health context, no shared Worker token or lab mutations. */
-    suspend fun chatChatGpt(ctx: Context, history: List<ChatMsg>, extraConsent: () -> Boolean = { true }, learnFromTurn: Boolean = false): String = withContext(Dispatchers.IO) {
+    suspend fun chatChatGpt(ctx: Context, history: List<ChatMsg>, extraConsent: () -> Boolean = { true }, learnFromTurn: Boolean = false, onStage: (String) -> Unit = {}): String = withContext(Dispatchers.IO) {
         require(history.lastOrNull()?.role == "user")
         fun allowed() = AiKeyStore.readConsent(ctx) && AlkePrefs.coachEnabled(ctx) && extraConsent()
         check(allowed()) { "Enable Coach data sharing before using ChatGPT." }
         val now = java.time.ZonedDateTime.now()
-        val days = repo.daysMerged(activeStrapId())
+        onStage("Reading saved Health data")
+        val days = kotlinx.coroutines.withTimeoutOrNull(15_000L) { repo.daysMerged(activeStrapId()) }
+            ?: emptyList()
         val question = history.last().text
         val memoryVersion = PersonalCoachMemory.version(ctx)
         val learn = learnFromTurn && PersonalCoachMemory.enabled(ctx)
@@ -104,38 +106,45 @@ class AiCoach(
         val planVersion = PersonalCoachPlan.updatedAt(ctx)
         val planContext = PersonalCoachPlan.context(ctx)
         suspend fun evidence(label: String, read: suspend () -> String): String = try {
-            read()
+            kotlinx.coroutines.withTimeoutOrNull(12_000L) { read() }
+                ?: "$label read timed out; do not infer zero."
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { "$label unavailable; do not infer zero." }
+        onStage("Reading requested Health and Train evidence")
         val requested = evidence("Requested evidence") {
             CoachDataContext.build(ctx, repo, activeStrapId(), days,
                 CoachDataContext.queryForRetrieval(question, history.dropLast(1).lastOrNull { it.role == "user" }?.text, now),
                 optionalSignals, { from, to -> visibleWorkoutRows(from, to) }, now)
         }
+        onStage("Reading current Health summary")
         val baseline = evidence("Current health evidence") {
             CoachDataContext.build(ctx, repo, activeStrapId(), days,
                 "Review today: sleep, recovery, HRV, heart rate, stress, training, steps, fitness age and VO2 Max.",
                 optionalSignals, { from, to -> visibleWorkoutRows(from, to) }, now)
         }
+        onStage("Summarizing 90-day Train history")
         val training = evidence("Train history") { personalCoachTrainContext(ctx, now) }
+        onStage("Preparing Coach Memory and plan")
         val context = listOf(
-            "Local clock: " + now, memoryContext, planContext, buildContext(days),
-            training, baseline, requested,
-            evidence("Stress") { stressLineToday().orEmpty() },
-            evidence("Nutrition") { buildTodayNutritionContext(ctx) },
+            "Local clock: " + now, memoryContext.take(9000), planContext.take(12000), buildContext(days),
+            training.take(12500), baseline.take(5500), requested.take(6500),
+            evidence("Stress") { stressLineToday().orEmpty() }.take(1000),
+            evidence("Nutrition") { buildTodayNutritionContext(ctx) }.take(1500),
             if (optionalSignals) evidence("Adaptive HR zones") {
                 com.otidotid.alke.ui.AdaptiveHrEvidence.context(ctx)?.toString().orEmpty()
-            } else ""
+            }.take(2500) else ""
         ).filter { it.isNotBlank() }.joinToString("\n\n")
         val instructions = resolveSystemPrompt(ctx) + "\n\n" + CoachMemoryProtocol.coachingInstructions +
             (if (learn) "\n\n" + CoachMemoryProtocol.extractionInstructions else "") +
-            "\n\nALKE evidence and user-approved plan:\n" + context.take(100000)
+            "\n\nALKE evidence and user-approved plan (bounded summaries; omitted details are not absent):\n" + context.take(50000)
         fun snapshotAllowed() = allowed() && PersonalCoachMemory.version(ctx) == memoryVersion &&
             PersonalCoachPlan.updatedAt(ctx) == planVersion &&
             (!optionalSignals || AlkePrefs.coachSignals(ctx))
-        val raw = ChatGptCoachClient.ask(ctx, instructions, history.takeLast(12).map {
-            it.copy(text = LabInterpretation.stripLocalAppendix(it.text))
-        }, ::snapshotAllowed)
+        val boundedHistory = history.takeLast(8).mapIndexed { index, message ->
+            val text = LabInterpretation.stripLocalAppendix(message.text)
+            message.copy(text = if (index == minOf(history.size, 8) - 1) text.take(24000) else text.take(3000))
+        }
+        val raw = ChatGptCoachClient.ask(ctx, instructions, boundedHistory, ::snapshotAllowed, onStage)
         val parsed = CoachMemoryProtocol.parse(raw, question)
         check(parsed.answer.isNotBlank()) { "Coach response is empty." }
         if (learn && snapshotAllowed()) PersonalCoachMemory.apply(ctx, memoryVersion, parsed.updates)
@@ -166,10 +175,10 @@ class AiCoach(
                     append("; ").append(if (minutes.isEmpty()) "duration unknown" else "known duration " + fmt1(minutes.sum() / 60) + " min (" + minutes.size + "/" + sessions.size + " sessions)").append("\n")
                 }
             }
-            append("Recent 30-day session detail (").append(minOf(recent.size, 180)).append(" of ").append(recent.size).append("):\n")
+            append("Recent 30-day session detail (").append(minOf(recent.size, 60)).append(" of ").append(recent.size).append("):\n")
             if (recent.isNotEmpty()) {
                 append("Session details in chronological reverse order; pace derived only when duration and distance are present.\n")
-                recent.take(180).forEach { w ->
+                recent.take(60).forEach { w ->
                     val date = java.time.Instant.ofEpochSecond(w.startTs).atZone(now.zone).toLocalDateTime()
                     val distance = w.distanceM?.takeIf { it.isFinite() && it > 0 }
                     val duration = w.durationS?.takeIf { it.isFinite() && it > 0 }

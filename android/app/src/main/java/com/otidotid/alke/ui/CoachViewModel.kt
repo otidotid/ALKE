@@ -507,13 +507,15 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
                         com.otidotid.alke.ai.ChatGptCoachClient.selected(appCtx) &&
                         AiKeyStore.readConsent(appCtx) && AlkePrefs.coachEnabled(appCtx)
                     accumulated = try {
-                        aiCoach.chatChatGpt(appCtx, history)
+                        aiCoach.chatChatGpt(appCtx, history, learnFromTurn = true)
                     } catch (limit: com.otidotid.alke.ai.ChatGptQuotaException) {
                         if (!fallbackAllowed()) throw limit
                         val cloudReply = aiCoach.chatCloud(
                             ctx = appCtx, history = history, conversationId = cloudConversationId,
                             consent = true, includeSignals = AlkePrefs.coachSignals(appCtx),
-                            personalPlanContext = com.otidotid.alke.ai.PersonalCoachPlan.context(appCtx),
+                            personalPlanContext = listOf(com.otidotid.alke.ai.PersonalCoachPlan.context(appCtx),
+                                com.otidotid.alke.ai.PersonalCoachMemory.context(appCtx),
+                                com.otidotid.alke.ai.CoachMemoryProtocol.coachingInstructions).filter { it.isNotBlank() }.joinToString("\n\n"),
                             extraConsent = ::fallbackAllowed,
                         )
                         cloudConversationId = cloudReply.conversationId

@@ -14,3 +14,10 @@ https://developers.openai.com/siwc/token-sharing-open-source/sign-in
 https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference
 https://developers.openai.com/siwc/native-mobile
 https://openai.com/policies/sign-in-with-chatgpt-terms/
+
+## AI Personal Coach — adaptive context
+
+- Read-only Health and Train: current baseline + requested date/time evidence, 14-day daily health table and 30-day averages, 90-calendar-day weekly deduplicated workout summaries by original sport, up to 180 recent sessions across 30 days. Optional signals remain gated. Missing data stays unknown.
+- Durable memory and current condition notes are encrypted and editable. Automatic learning is opt-in, proposes only verbatim latest-user excerpts using the existing response, and is not used in automatic reviews or Groq fallback. Condition notes do not automatically clear; a wearable score does not establish medical clearance.
+- User-approved training block, plan and condition are available to interactive and automatic reviews. A context revision invalidates an older automatic review. Periodization, illness and return-to-training decisions are AI recommendations rather than automatic changes to workouts or the existing ALKE metrics.
+- Verify the opt-in memory lifecycle, context consent, missing-data behavior, deduplication, and illness/periodization scenarios on a real device before release.

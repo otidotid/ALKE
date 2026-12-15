@@ -35,6 +35,7 @@ object PersonalCoachPlan {
         changed()
     }
     fun review(ctx: Context): String = prefs(ctx).getString("review", "").orEmpty()
+    fun reviewMatchesContext(ctx: Context): Boolean = prefs(ctx).getString("review_context", "").orEmpty() == PersonalCoachMemory.version(ctx)
     fun reviewAt(ctx: Context): String = prefs(ctx).getString("review_at", "").orEmpty()
     fun monitoringStatus(ctx: Context): String = prefs(ctx).getString("monitor_status", "").orEmpty()
     @Synchronized fun status(ctx: Context, value: String) {
@@ -49,11 +50,11 @@ object PersonalCoachPlan {
     }
     fun weeklyDue(ctx: Context, today: LocalDate): Boolean =
         PersonalCoachMonitoringPolicy.weeklyDue(today, prefs(ctx).getString("weekly_at", null))
-    @Synchronized fun saveReview(ctx: Context, planVersion: String, today: LocalDate, weekly: Boolean, review: String) {
-        if (!monitoring(ctx) || updatedAt(ctx) != planVersion || !AiKeyStore.readConsent(ctx) ||
+    @Synchronized fun saveReview(ctx: Context, planVersion: String, today: LocalDate, weekly: Boolean, review: String, contextVersion: String) {
+        if (!monitoring(ctx) || updatedAt(ctx) != planVersion || PersonalCoachMemory.version(ctx) != contextVersion || !AiKeyStore.readConsent(ctx) ||
             !ChatGptCoachClient.selected(ctx) || !com.otidotid.alke.ui.AlkePrefs.coachEnabled(ctx)) return
         check(prefs(ctx).edit().putString("review", review.take(48000))
-            .putString("review_at", ZonedDateTime.now().toString())
+            .putString("review_at", ZonedDateTime.now().toString()).putString("review_context", contextVersion)
             .putString("monitor_status", if (weekly) "Daily and weekly review completed" else "Daily review completed")
             .apply { if (weekly) putString("weekly_at", today.toString()) }.commit())
         changed()

@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.otidotid.alke.ai.ChatGptCoachClient
 import com.otidotid.alke.ai.PersonalCoachPlan
+import com.otidotid.alke.ai.PersonalCoachMemory
 import com.otidotid.alke.ai.PersonalCoachMonitorScheduler
 import com.otidotid.alke.BuildConfig
 import kotlinx.coroutines.launch
@@ -40,7 +41,8 @@ internal fun PersonalChatGptCard(vm: CoachViewModel) {
 
     AlkeCard(padding = 14.dp, tint = Palette.chargeColor) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Personal Coach", style = AlkeType.headline, color = Palette.textPrimary)
+            Text("AI Personal Coach", style = AlkeType.headline, color = Palette.textPrimary)
+            Text("Your Strength and Rest Companion", style = AlkeType.subhead, color = Palette.textSecondary)
             Text("Experimental ChatGPT plan connection. Only Coach Chat uses it; other ALKE AI features stay unchanged. When enabled, your current conversation and consented ALKE health summary are sent directly to OpenAI.",
                 style = AlkeType.subhead, color = Palette.textSecondary)
             Text(if (selected) "Using ChatGPT plan" else "Using existing Coach provider",
@@ -80,11 +82,12 @@ internal fun PersonalChatGptCard(vm: CoachViewModel) {
             if (status.isNotBlank()) Text(status, color = Palette.textSecondary)
             if (!consent) Text("Enable Coach data sharing to use ChatGPT.", color = Palette.textSecondary)
             if (selected && BuildConfig.CLOUD_COACH_BASE_URL.startsWith("https://")) {
-                Text("Optional Groq fallback sends the chat and consented plan/data to your existing Cloud Coach when ChatGPT plan usage is limited.", style = AlkeType.subhead, color = Palette.textSecondary)
+                Text("Optional Groq fallback sends the chat, consented plan, memory, current condition, block and health data to your existing Cloud Coach when ChatGPT plan usage is limited.", style = AlkeType.subhead, color = Palette.textSecondary)
                 TextButton(enabled = !sending && !busy && (fallback || consent), onClick = {
                     ChatGptCoachClient.setFallback(context, !fallback); fallback = !fallback
                 }) { Text(if (fallback) "Groq fallback: on" else "Enable Groq fallback") }
             }
+            PersonalCoachContextEditor(enabled = !sending && !busy)
             Text("Training plan", style = AlkeType.headline, color = Palette.textPrimary)
             Text("Saved locally across days. Review it against actual workouts and recovery; only you can replace it.",
                 style = AlkeType.subhead, color = Palette.textSecondary)
@@ -114,7 +117,10 @@ internal fun PersonalChatGptCard(vm: CoachViewModel) {
             }) { Text(if (monitoring) "Stop automatic monitoring" else "Enable daily monitoring") }
             val monitorStatus = remember(planRevision) { PersonalCoachPlan.monitoringStatus(context) }
             if (monitoring && monitorStatus.isNotBlank()) Text(monitorStatus, color = Palette.textSecondary)
-            if (review.isNotBlank()) {
+            val memoryRevision by PersonalCoachMemory.revision.collectAsStateWithLifecycle()
+            val reviewCurrent = remember(memoryRevision, planRevision) { PersonalCoachPlan.reviewMatchesContext(context) }
+            if (review.isNotBlank() && !reviewCurrent) Text("Earlier review is outdated after a Coach context change. Review the updated plan before training.", color = Palette.textSecondary)
+            if (review.isNotBlank() && reviewCurrent) {
                 Text("Latest automatic review · " + PersonalCoachPlan.reviewAt(context), style = AlkeType.subhead, color = Palette.textPrimary)
                 Text(review, style = AlkeType.subhead, color = Palette.textSecondary)
             }

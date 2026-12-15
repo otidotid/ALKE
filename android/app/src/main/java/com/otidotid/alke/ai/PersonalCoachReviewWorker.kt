@@ -53,11 +53,12 @@ class PersonalCoachReviewWorker(ctx: Context, params: WorkerParameters) : Corout
         if (!allowed() || PersonalBackupBootstrap.needsInitialRestore(ctx)) return Result.success()
         val app = ctx as? AlkeApplication ?: return Result.success()
         val planVersion = PersonalCoachPlan.updatedAt(ctx)
+        val memoryVersion = PersonalCoachMemory.version(ctx)
         if (planVersion.isBlank()) return Result.success()
         val today = LocalDate.now()
         if (!PersonalCoachPlan.reserve(ctx, today)) return Result.success()
         val weekly = PersonalCoachPlan.weeklyDue(ctx, today)
-        fun stillAllowed() = allowed() && PersonalCoachPlan.updatedAt(ctx) == planVersion
+        fun stillAllowed() = allowed() && PersonalCoachPlan.updatedAt(ctx) == planVersion && PersonalCoachMemory.version(ctx) == memoryVersion
         if (!stillAllowed()) return Result.success()
         PersonalCoachPlan.status(ctx, "Review in progress")
         try {
@@ -66,7 +67,7 @@ class PersonalCoachReviewWorker(ctx: Context, params: WorkerParameters) : Corout
                 if (weekly) " Include a weekly comparison using the last 7 days. Propose a revised future schedule if needed."
                 else " Focus on today and yesterday; flag any change needed to the next planned session."
             val review = coach.chatChatGpt(ctx, listOf(ChatMsg(role = "user", text = question)), ::stillAllowed)
-            if (stillAllowed()) PersonalCoachPlan.saveReview(ctx, planVersion, today, weekly, review)
+            if (stillAllowed()) PersonalCoachPlan.saveReview(ctx, planVersion, today, weekly, review, memoryVersion)
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) {
             if (stillAllowed()) PersonalCoachPlan.status(ctx, "Review unavailable. Check ChatGPT connection and plan usage. No automatic retry today.")

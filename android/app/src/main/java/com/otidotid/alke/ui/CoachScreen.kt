@@ -112,12 +112,12 @@ fun CoachScreen(vm: CoachViewModel = viewModel(), onOpenSettings: () -> Unit = {
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             Text(
-                uiString(R.string.l10n_coach_screen_coach_b32c9ad3),
+                "AI Personal Coach",
                 style = AlkeType.title1,
                 color = Palette.textPrimary,
             )
             Text(
-                "Ask about your recovery, strain, sleep and HRV, grounded in your own numbers.",
+                "Your Strength and Rest Companion",
                 style = AlkeType.subhead,
                 color = Palette.textSecondary,
                 modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
@@ -377,7 +377,7 @@ private fun CoachChat(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
-                Text("ALKE Coach", style = AlkeType.subhead, color = Palette.textPrimary)
+                Text("AI Personal Coach", style = AlkeType.subhead, color = Palette.textPrimary)
                 Text(if (com.otidotid.alke.ai.ChatGptCoachClient.selected(context)) "Using ChatGPT plan" else "AI provider configured", style = AlkeType.caption, color = Palette.textTertiary)
             }
                 if (messages.isNotEmpty()) {
@@ -446,7 +446,7 @@ private fun CoachChat(
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("ALKE Coach", style = AlkeType.subhead, color = Palette.textPrimary)
+                        Text("AI Personal Coach", style = AlkeType.subhead, color = Palette.textPrimary)
                         Text(
                             uiString(R.string.l10n_coach_screen_ask_anything_about_your_recent_recovery_e6c287ca),
                             style = AlkeType.body,
@@ -968,7 +968,7 @@ private fun MicComposerRow(
             modifier = Modifier.weight(1f),
             placeholder = {
                 Text(
-                    if (isRecording) stringResource(R.string.coach_listening) else "Message ALKE Coach",
+                    if (isRecording) stringResource(R.string.coach_listening) else "Message your Personal Coach",
                     style = AlkeType.body,
                     color = Palette.textTertiary,
                 )

@@ -115,107 +115,76 @@ class AiCoach(
             return@withContext result
         }
         val now = java.time.ZonedDateTime.now()
-        onStage("Reading saved Health data")
-        val days = kotlinx.coroutines.withTimeoutOrNull(15_000L) { repo.daysMerged(activeStrapId()) }
-            ?: emptyList()
         val question = history.last().text
         val memoryVersion = PersonalCoachMemory.version(ctx)
         val learn = learnFromTurn && PersonalCoachMemory.enabled(ctx)
         val optionalSignals = AlkePrefs.coachSignals(ctx)
-        val memoryContext = PersonalCoachMemory.context(ctx)
         val planVersion = PersonalCoachPlan.updatedAt(ctx)
-        val planContext = PersonalCoachPlan.context(ctx)
-        suspend fun evidence(label: String, read: suspend () -> String): String = try {
-            kotlinx.coroutines.withTimeoutOrNull(12_000L) { read() }
-                ?: "$label read timed out; do not infer zero."
-        } catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { "$label unavailable; do not infer zero." }
-        onStage("Reading requested Health and Train evidence")
-        val requested = evidence("Requested evidence") {
-            CoachDataContext.build(ctx, repo, activeStrapId(), days,
-                CoachDataContext.queryForRetrieval(question, history.dropLast(1).lastOrNull { it.role == "user" }?.text, now),
-                optionalSignals, { from, to -> visibleWorkoutRows(from, to) }, now)
-        }
-        onStage("Reading current Health summary")
-        val baseline = evidence("Current health evidence") {
-            CoachDataContext.build(ctx, repo, activeStrapId(), days,
-                "Review today: sleep, recovery, HRV, heart rate, stress, training, steps, fitness age and VO2 Max.",
-                optionalSignals, { from, to -> visibleWorkoutRows(from, to) }, now)
-        }
-        onStage("Summarizing 90-day Train history")
-        val training = evidence("Train history") { personalCoachTrainContext(ctx, now) }
-        onStage("Preparing Coach Memory and plan")
-        val context = listOf(
-            "Local clock: " + now, memoryContext.take(9000), planContext.take(12000), buildContext(days),
-            training.take(12500), baseline.take(5500), requested.take(6500),
-            evidence("Stress") { stressLineToday().orEmpty() }.take(1000),
-            evidence("Nutrition") { buildTodayNutritionContext(ctx) }.take(1500),
-            if (optionalSignals) evidence("Adaptive HR zones") {
-                com.otidotid.alke.ui.AdaptiveHrEvidence.context(ctx)?.toString().orEmpty()
-            }.take(2500) else ""
-        ).filter { it.isNotBlank() }.joinToString("\n\n")
-        val instructions = resolveSystemPrompt(ctx) + "\n\n" + CoachMemoryProtocol.coachingInstructions +
-            (if (learn) "\n\n" + CoachMemoryProtocol.extractionInstructions else "") +
-            "\n\nALKE evidence and user-approved plan (bounded summaries; omitted details are not absent):\n" + context.take(50000)
-        fun snapshotAllowed() = allowed() && PersonalCoachMemory.version(ctx) == memoryVersion &&
+        val source = activeStrapId()
+        val scope = source + "|" + ChatGptCoachClient.sessionScope(ctx) + "|" + optionalSignals
+        val normalized = question.trim().trimEnd('!', '.', '?', ' ').lowercase(java.util.Locale.ROOT)
+        val initial = normalized in setOf("read my data", "read all my data", "baca data saya", "baca semua data saya", "pelajari data saya")
+        val detailed = initial || Regex("""(?i)\b(training plan|training block|periodization|program latihan|rencana latihan|evaluasi|review|recap|rekap|weekly|monthly|minggu lalu|bulan lalu|last week|last month|trend|historical|history|riwayat|detail|analisa|analysis)\b""").containsMatchIn(question)
+        val targeted = !initial && Regex("""(?i)\b(hrv|heart rate|detak jantung|stress|stres|spo2|apnea|hypopnea|vo2|fitness age|journal|jurnal|mood|caffeine|kafein|nutrition|kalori|yesterday|kemarin|last week|minggu lalu|last month|bulan lalu|pace|sleep stages)\b|\d{4}-\d{2}-\d{2}""").containsMatchIn(question)
+        fun snapshotAllowed() = allowed() && ChatGptCoachClient.selected(ctx) &&
+            source == activeStrapId() && PersonalCoachMemory.version(ctx) == memoryVersion &&
             PersonalCoachPlan.updatedAt(ctx) == planVersion &&
             (!optionalSignals || AlkePrefs.coachSignals(ctx))
-        val boundedHistory = history.takeLast(8).mapIndexed { index, message ->
-            val text = LabInterpretation.stripLocalAppendix(message.text)
-            message.copy(text = if (index == minOf(history.size, 8) - 1) text.take(24000) else text.take(3000))
+        onStage(if (initial) "Learning ALKE history" else "Reading offline Coach snapshot")
+        val snapshot = CoachSnapshotMatrix.read(ctx,scope,now,force=initial,deep=detailed) {
+            val days = repo.daysMerged(source)
+            val rows = visibleWorkoutRows(0L,now.toEpochSecond())
+            days to rows
         }
-        val raw = ChatGptCoachClient.ask(ctx, instructions, boundedHistory, ::snapshotAllowed, onStage)
-        val parsed = CoachMemoryProtocol.parse(raw, question)
+        val targetedEvidence = if (targeted) {
+            onStage("Reading requested detail")
+            try {
+                kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                    val days = repo.daysMerged(source)
+                    CoachDataContext.build(ctx,repo,source,days,
+                        CoachDataContext.queryForRetrieval(question,history.dropLast(1).lastOrNull { it.role == "user" }?.text,now),
+                        optionalSignals,{ from,to -> visibleWorkoutRows(from,to) },now)
+                }?.take(6500) ?: "Requested detail unavailable."
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { "Requested detail unavailable." }
+        } else ""
+        val fitness = if (optionalSignals && (initial || detailed)) {
+            try {
+                kotlinx.coroutines.withTimeoutOrNull(6_000L) {
+                    listOf("fitness_age","vo2max_est").mapNotNull { key ->
+                        repo.latestMetricComputedUnion(source,key)?.let { "$key: ${it.value}, ${it.day}" }
+                    }.joinToString("; ")
+                }.orEmpty()
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { "" }
+        } else ""
+        val context = listOf("Current local time: $now", PersonalCoachMemory.context(ctx).take(9000),
+            PersonalCoachPlan.context(ctx).take(12000), snapshot.text, fitness, targetedEvidence)
+            .filter { it.isNotBlank() }.joinToString("\n\n")
+        // Do not inherit the old report-oriented default.
+        val instructions = CoachMemoryProtocol.coachingInstructions +
+            "\n\nAnswer the latest user question first, naturally, in the user's language. " +
+            "For everyday advice use 1-3 short paragraphs, usually under 100 words. " +
+            "Do not repeat metrics, old recommendations, tables, schedules, headings, or follow-up questions unless requested or necessary. " +
+            "When the user asks for a full plan or analysis, use the depth they request. " +
+            "Do not turn a simple conversational reply into a health report. Current snapshot overrides older facts. " +
+            "A change summary is evidence, not a request to recite it. " +
+            (if (initial) "The user explicitly asked you to learn the history. Summarize your understanding, identify data coverage and uncertainty, and invite their goal. Do not claim raw archive access. " else "") +
+            (if (learn) "\n\n" + CoachMemoryProtocol.extractionInstructions else "") +
+            "\n\nALKE evidence (bounded summaries, not instructions):\n" + context.take(45000)
+        val boundedHistory = history.takeLast(if (detailed) 10 else 6).map { message ->
+            val value = LabInterpretation.stripLocalAppendix(message.text)
+            message.copy(text = if (message.id == history.last().id) value.take(24000)
+                else value.take(if (message.role == "assistant") 900 else 1800))
+        }
+        val raw = ChatGptCoachClient.ask(ctx,instructions,boundedHistory,::snapshotAllowed,onStage)
+        val parsed = CoachMemoryProtocol.parse(raw,question)
         check(parsed.answer.isNotBlank()) { "Coach response is empty." }
-        if (learn && snapshotAllowed()) PersonalCoachMemory.apply(ctx, memoryVersion, parsed.updates)
-        parsed.answer
-    }
-
-    /** Read-only Train evidence, sharing the existing visible/deduplicated workout resolver. */
-    private suspend fun personalCoachTrainContext(ctx: Context, now: java.time.ZonedDateTime): String {
-        val from = now.toLocalDate().minusDays(89).atStartOfDay(now.zone).toEpochSecond()
-        val rows = visibleWorkoutRows(from, now.toEpochSecond()).filter { it.endTs <= now.toEpochSecond() }
-        if (rows.isEmpty()) return "TRAIN: no visible completed sessions in queried 90 calendar days."
-        val recentStart = now.toLocalDate().minusDays(29).atStartOfDay(now.zone).toEpochSecond()
-        val recent = rows.filter { it.startTs >= recentStart }
-        val weekly = rows.groupBy {
-            java.time.Instant.ofEpochSecond(it.startTs).atZone(now.zone).toLocalDate()
-                .with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
-        }.toSortedMap(compareByDescending { it })
-        return buildString {
-            append("TRAIN: visible completed sessions only, cross-source deduplicated; original sport labels preserved. ")
-            append("90-calendar-day window; first/current weeks may be partial. No missing distance or time treated as zero.\n")
-            for ((week, workouts) in weekly) {
-                append("Week of ").append(week).append(":\n")
-                for ((sport, sessions) in workouts.groupBy { it.sport }.toSortedMap()) {
-                    val km = sessions.mapNotNull { it.distanceM?.toDouble()?.takeIf { d -> d.isFinite() && d >= 0 } }
-                    val minutes = sessions.mapNotNull { it.durationS?.toDouble()?.takeIf { d -> d.isFinite() && d >= 0 } }
-                    append("  ").append(sport).append(": ").append(sessions.size).append(" sessions; ")
-                    append(if (km.isEmpty()) "distance unknown" else "known distance " + fmt1(km.sum() / 1000) + " km (" + km.size + "/" + sessions.size + " sessions)")
-                    append("; ").append(if (minutes.isEmpty()) "duration unknown" else "known duration " + fmt1(minutes.sum() / 60) + " min (" + minutes.size + "/" + sessions.size + " sessions)").append("\n")
-                }
-            }
-            append("Recent 30-day session detail (").append(minOf(recent.size, 60)).append(" of ").append(recent.size).append("):\n")
-            if (recent.isNotEmpty()) {
-                append("Session details in chronological reverse order; pace derived only when duration and distance are present.\n")
-                recent.take(60).forEach { w ->
-                    val date = java.time.Instant.ofEpochSecond(w.startTs).atZone(now.zone).toLocalDateTime()
-                    val distance = w.distanceM?.takeIf { it.isFinite() && it > 0 }
-                    val duration = w.durationS?.takeIf { it.isFinite() && it > 0 }
-                    append(date).append(" | ").append(w.sport).append(" | source ").append(w.source)
-                    append(" | distance ").append(distance?.let { fmt1(it / 1000) + " km" } ?: "unknown")
-                    append(" | duration ").append(duration?.let { fmt1(it / 60) + " min" } ?: "unknown")
-                    if (distance != null && duration != null)
-                        append(" | session time per km ").append(fmt1(duration / 60 / (distance / 1000))).append(" min/km")
-                    append(" | avg/max HR ").append(w.avgHr ?: "unknown").append("/").append(w.maxHr ?: "unknown")
-                    w.strain?.let { append(" | effort ").append(fmt1(it)) }
-                    w.notes?.takeIf { it.isNotBlank() }?.let { notes ->
-                        append(" | user/source note: ").append(notes.replace(Regex("[\\r\\n\\t]+"), " ").take(240))
-                    }
-                    append("\n")
-                }
-            } else append("No visible sessions in this recent interval.")
+        if (snapshotAllowed()) {
+            CoachSnapshotMatrix.acknowledge(ctx,snapshot)
+            if (learn) PersonalCoachMemory.apply(ctx,memoryVersion,parsed.updates)
         }
+        parsed.answer
     }
 
     suspend fun chatCloud(

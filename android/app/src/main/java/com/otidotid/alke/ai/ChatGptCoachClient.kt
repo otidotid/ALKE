@@ -74,8 +74,10 @@ object ChatGptCoachClient {
     fun fallback(ctx: Context): Boolean = prefs(ctx).getBoolean("groq_fallback", false)
     fun setFallback(ctx: Context, value: Boolean) { prefs(ctx).edit().putBoolean("groq_fallback", value).apply() }
     fun account(ctx: Context): String = record(ctx)?.optString("email").orEmpty()
+    internal fun sessionScope(ctx: Context): String = record(ctx)?.optString("subject").orEmpty()
     suspend fun disconnect(ctx: Context) = gate.withLock {
         prefs(ctx).edit().remove("session").remove("selected").remove("groq_fallback").commit()
+        CoachSnapshotMatrix.clear(ctx)
         Unit
     }
 

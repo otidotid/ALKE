@@ -172,7 +172,10 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
     fun setConsent(ctx: Context, value: Boolean) {
         _consent.value = value
         AiKeyStore.saveConsent(ctx, value)
-        if (!value) com.otidotid.alke.ai.PersonalCoachMonitorScheduler.setEnabled(ctx, false)
+        if (!value) {
+            com.otidotid.alke.ai.PersonalCoachMonitorScheduler.setEnabled(ctx, false)
+            viewModelScope.launch { com.otidotid.alke.ai.CoachSnapshotMatrix.clear(ctx) }
+        }
     }
 
     // MARK: - Editable system prompt
@@ -669,7 +672,8 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
         val lastDay = localEpochDay(rows.maxOf { it.createdAt })
         // Retire by NOT restoring. The next append replaces the stored rows wholesale, so nothing is
         // deleted here and a transcript is never destroyed by merely opening the screen.
-        if (isStaleConversation(lastDay, LocalDate.now().toEpochDay())) return
+        if (!com.otidotid.alke.ai.ChatGptCoachClient.selected(getApplication<Application>()) &&
+            isStaleConversation(lastDay, LocalDate.now().toEpochDay())) return
         _messages.value = rows.sortedBy { it.orderIndex }
             .map { ChatMsg(id = it.id, role = it.role, text = it.text) }
         conversationDay = lastDay
@@ -691,6 +695,7 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
      * Twin of Swift `AICoachEngine.retireStaleConversationIfNeeded()`.
      */
     fun retireStaleConversationIfNeeded() {
+        if (com.otidotid.alke.ai.ChatGptCoachClient.selected(getApplication<Application>())) return
         if (!isStaleConversation(conversationDay, LocalDate.now().toEpochDay())) return
         _messages.value = emptyList()
         conversationDay = null

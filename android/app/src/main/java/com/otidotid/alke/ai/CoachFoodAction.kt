@@ -5,10 +5,11 @@ import java.util.Locale
 internal object CoachFoodAction {
     private val food=Regex("""\b(makan|minum|ate|drank|consumed|food|meal|kalori|calories|sarapan|snack|makanan|gram|grams|kcal|porsi|g)\b""",RegexOption.IGNORE_CASE)
     private val save=Regex("""\b(catat|simpan|masukin|masukkan|masukan|input|tambahkan|add|record|save|log)\b""",RegexOption.IGNORE_CASE)
-    fun requested(text:String):Boolean {
+    private val reference=Regex("""\b(ini|itu|tadi|this|that|it|tersebut)\b""",RegexOption.IGNORE_CASE)
+    fun requested(text:String, previousUser:String=""):Boolean {
         if(Regex("""\b(jangan|don't|do not|tidak perlu|ga usah|gak usah|misalnya|contoh|kalau saya)\b""",RegexOption.IGNORE_CASE).containsMatchIn(text)) return false
         return TrainingReminderCommand.parse(text)==null && !CoachBlockAction.requested(text) &&
-            food.containsMatchIn(text) && save.containsMatchIn(text)
+            save.containsMatchIn(text) && (food.containsMatchIn(text) || (reference.containsMatchIn(text) && food.containsMatchIn(previousUser)))
     }
     data class Draft(val answer:String,val nutrition:CloudCoachClient.NutritionEstimate?)
     fun parse(raw:String):Draft?=runCatching {

@@ -366,20 +366,7 @@ private fun CoachChat(
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier
-                    .size(8.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Palette.accent),
-            )
-            Spacer(Modifier.width(8.dp))
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp),
-            ) {
-                Text("AI Personal Coach", style = AlkeType.subhead, color = Palette.textPrimary)
-                Text(if (com.otidotid.alke.ai.ChatGptCoachClient.selected(context)) "Using ChatGPT plan" else "AI provider configured", style = AlkeType.caption, color = Palette.textTertiary)
-            }
+            Spacer(Modifier.weight(1f))
                 if (messages.isNotEmpty()) {
                     val clearInteraction = remember { MutableInteractionSource() }
                     Icon(
@@ -618,7 +605,7 @@ private fun ChatBubble(msg: ChatMsg, vm: CoachViewModel) {
 }
 
 @Composable
-private fun ThinkingBubble(stage: String = "") {
+private fun ThinkingBubble() {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
         Row(
             modifier = Modifier
@@ -634,7 +621,7 @@ private fun ThinkingBubble(stage: String = "") {
                 strokeWidth = 2.dp,
                 color = Palette.accent,
             )
-            Text(stage.ifBlank { uiString(R.string.l10n_coach_screen_thinking_a60d9c9c) }, style = AlkeType.subhead, color = Palette.textSecondary)
+            Text(uiString(R.string.l10n_coach_screen_thinking_a60d9c9c), style = AlkeType.subhead, color = Palette.textSecondary)
         }
     }
 }
@@ -919,37 +906,75 @@ private fun MicComposerRow(
     var isRecording by remember { mutableStateOf(false) }
     var voiceStatus by remember { mutableStateOf<String?>(null) }
 
-    // The voice controller is remembered for the lifetime of the composer; destroyed on leave.
-    val voiceInput = remember {
+    val latestInput by androidx.compose.runtime.rememberUpdatedState(input)
+    val latestChange by androidx.compose.runtime.rememberUpdatedState(onInputChange)
+    var baseDraft by remember { mutableStateOf("") }
+    var partialDraft by remember { mutableStateOf("") }
+    var allowSystemSpeech by remember { mutableStateOf(false) }
+    fun mergeVoice(spoken: String): String = listOf(baseDraft.trim(), spoken.trim()).filter { it.isNotBlank() }.joinToString(" ")
+    val voiceInput = remember(context) {
         CoachVoiceInput(
             context = context,
-            onPartial = { partial -> onInputChange(partial) },
+            onPartial = { partial -> partialDraft = partial; latestChange(mergeVoice(partial)) },
             onFinal = { final ->
-                val trimmed = final.trim()
-                if (trimmed.isNotEmpty()) {
-                    // Append to the draft (not replace) so voice composes with typed text.
-                    val merged = if (input.isBlank()) trimmed else "$input $trimmed"
-                    onInputChange(merged)
-                }
+                latestChange(mergeVoice(final.ifBlank { partialDraft }))
+                isRecording = false
             },
-            onError = { msg -> voiceStatus = msg },
+            onError = { msg ->
+                voiceStatus = msg
+                isRecording = false
+                latestChange(mergeVoice(partialDraft))
+            },
         )
     }
-    // Release the recognizer when the composer leaves composition.
     androidx.compose.runtime.DisposableEffect(voiceInput) {
         onDispose { voiceInput.destroy() }
     }
-
-    // Runtime RECORD_AUDIO permission launcher — raised on the first mic tap if not yet granted.
+    val systemSpeech = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        isRecording = false
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val spoken = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+            if (spoken.isNotBlank()) latestChange(mergeVoice(spoken))
+            else voiceStatus = "No speech recognized. Try again."
+        }
+    }
+    fun startVoice() {
+        baseDraft = latestInput
+        partialDraft = ""
+        voiceStatus = null
+        if (voiceInput.isAvailable()) {
+            isRecording = voiceInput.start()
+        } else {
+            allowSystemSpeech = true
+        }
+    }
     val permLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (granted) {
-            voiceInput.start()
-            isRecording = true
-        } else {
-            voiceStatus = context.getString(R.string.coach_voice_permission_denied)
-        }
+        if (granted) startVoice()
+        else voiceStatus = context.getString(R.string.coach_voice_permission_denied)
+    }
+    if (allowSystemSpeech) {
+        AlertDialog(
+            onDismissRequest = { allowSystemSpeech = false },
+            title = { Text("Use system voice input?") },
+            text = { Text("The offline recognizer is unavailable or failed. Android's speech provider may process audio online. Continue only if you agree.") },
+            confirmButton = { TextButton(onClick = {
+                allowSystemSpeech = false
+                baseDraft = latestInput
+                try {
+                    val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
+                        putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                    }
+                    systemSpeech.launch(intent)
+                } catch (_: Exception) { voiceStatus = "Android speech service unavailable. Use keyboard dictation or install a speech service." }
+            }) { Text("Continue") } },
+            dismissButton = { TextButton(onClick = { allowSystemSpeech = false }) { Text("Cancel") } }
+        )
     }
 
     Row(
@@ -976,7 +1001,7 @@ private fun MicComposerRow(
             textStyle = AlkeType.body,
             singleLine = false,
             maxLines = 5,
-            enabled = !sending,
+            enabled = !sending && !isRecording,
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = Palette.textPrimary,
                 unfocusedTextColor = Palette.textPrimary,
@@ -995,30 +1020,27 @@ private fun MicComposerRow(
         // K4: mic button — on-device voice input. Hidden entirely when on-device recognition
         // is not available (API < 31 or locale without an offline model), matching iOS which
         // disables voice when `supportsOnDeviceRecognition` is false.
-        if (voiceInput.isAvailable()) {
+        run {
             MicButton(
                 isRecording = isRecording,
                 enabled = !sending,
                 statusMessage = voiceStatus,
                 onClick = {
-                    voiceStatus = null
                     if (isRecording) {
                         voiceInput.stop()
-                        isRecording = false
+                    } else if (voiceStatus != null || !voiceInput.isAvailable()) {
+                        allowSystemSpeech = true
+                    } else if (voiceInput.isPermissionGranted()) {
+                        startVoice()
                     } else {
-                        if (voiceInput.isPermissionGranted()) {
-                            voiceInput.start()
-                            isRecording = true
-                        } else {
-                            permLauncher.launch(voiceInput.requiredPermission)
-                        }
+                        permLauncher.launch(voiceInput.requiredPermission)
                     }
                 },
             )
         }
 
         SendButton(
-            enabled = input.isNotBlank() && !sending,
+            enabled = input.isNotBlank() && !sending && !isRecording,
             sending = sending,
             onClick = onSend,
         )

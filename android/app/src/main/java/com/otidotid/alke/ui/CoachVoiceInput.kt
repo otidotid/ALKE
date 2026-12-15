@@ -76,24 +76,25 @@ class CoachVoiceInput(
      * (per its contract). Uses [createOnDeviceSpeechRecognizer] so audio is guaranteed to stay
      * on-device — no server fallback is possible.
      */
-    fun start() {
-        if (isRecording) return
+    fun start(): Boolean {
+        if (isRecording) return true
         if (!isAvailable()) {
             onError(context.getString(R.string.coach_voice_error_unavailable))
-            return
+            return false
         }
         if (!isPermissionGranted()) {
             onError(context.getString(R.string.coach_voice_error_permission))
-            return
+            return false
         }
         // SpeechRecognizer must be created on the main thread; this class is called from Compose
         // which runs there, so we're safe.
         recognizer?.destroy()
-        recognizer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-        } else {
-            // Unreachable: isAvailable() gates on API 31+ above.
-            return
+        recognizer = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            else return false
+        } catch (_: Exception) {
+            onError(context.getString(R.string.coach_voice_error_unavailable))
+            return false
         }
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -101,7 +102,8 @@ class CoachVoiceInput(
             // Partial results so the composer updates live as the user speaks.
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             // Use the device's current locale.
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
 
         recognizer?.setRecognitionListener(object : RecognitionListener {
@@ -136,8 +138,15 @@ class CoachVoiceInput(
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
 
-        recognizer?.startListening(intent)
         isRecording = true
+        return try {
+            recognizer?.startListening(intent)
+            true
+        } catch (_: Exception) {
+            isRecording = false
+            onError(context.getString(R.string.coach_voice_error_generic))
+            false
+        }
     }
 
     /** Stop the active session. The final result (if any) arrives via [onFinal]. */

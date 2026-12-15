@@ -519,7 +519,7 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
                     } catch (limit: com.otidotid.alke.ai.ChatGptQuotaException) {
                         if (history.lastOrNull()?.text?.trim()?.equals("/test-connection", ignoreCase = true) == true ||
                             com.otidotid.alke.ai.CoachBlockAction.requested(history.lastOrNull()?.text.orEmpty()) ||
-                            com.otidotid.alke.ai.CoachFoodAction.requested(history.lastOrNull()?.text.orEmpty()) ||
+                            com.otidotid.alke.ai.CoachFoodAction.requested(history.lastOrNull()?.text.orEmpty(),history.dropLast(1).lastOrNull { it.role=="user" }?.text.orEmpty()) ||
                             !fallbackAllowed()) throw limit
                         val cloudReply = aiCoach.chatCloud(
                             ctx = appCtx, history = history, conversationId = cloudConversationId,

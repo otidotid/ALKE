@@ -82,13 +82,20 @@ fun CoachSettingsScreen(vm: CoachViewModel) {
         // only renders once a provider is connected, and nothing here can disconnect one (Disconnect
         // stays on the coach page). A "not connected yet" card would be unreachable, and the Swift twin
         // has no equivalent.
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                CoachConsentCard(vm = vm)
-            CoachLabInterpretationConsentCard(vm = vm)
-            MetabolicSettingsCard()
-            CoachInstructions(vm = vm)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            CoachConsentCard(vm = vm)
             PersonalChatGptCard(vm = vm)
-            MorningBriefCard(vm = vm)
+            var legacy by remember { mutableStateOf(false) }
+            if (!com.otidotid.alke.ai.ChatGptCoachClient.selected(context)) {
+                TextButton(onClick = { legacy = !legacy }) {
+                    Text(if (legacy) "Hide existing provider settings" else "Existing provider settings")
+                }
+                if (legacy) {
+                    CoachLabInterpretationConsentCard(vm = vm)
+                    CoachInstructions(vm = vm)
+                    MorningBriefCard(vm = vm)
+                }
+            }
         }
     }
 }

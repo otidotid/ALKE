@@ -87,7 +87,7 @@ internal object CoachSnapshotMatrix {
                 .append(byDay.keys.minOrNull() ?: "none").append(" to ").append(byDay.keys.maxOrNull() ?: "none")
                 .append(" (").append(done.size).append(" completed sessions). Locally readable resolved records only; archived/raw data not included. Unknown is not zero.\n")
             append("30-day observed Health baseline: ").append(averages(daily.filterKeys { it >= today.minusDays(29).toString() }.values.toList())).append("\n")
-            for (window in listOf(7L, 30L, 90L)) {
+            for (window in listOf(7L, 30L, 90L, 365L)) {
                 append("Last ").append(window).append(" calendar days Train: ")
                     .append(workouts(done.filter { date(it) >= today.minusDays(window-1).toString() }).ifBlank { "no visible completed sessions" }).append("\n")
             }

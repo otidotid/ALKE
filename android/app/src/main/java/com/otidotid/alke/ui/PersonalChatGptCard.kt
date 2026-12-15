@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -43,6 +45,8 @@ internal fun PersonalChatGptCard(vm: CoachViewModel) {
     val monitoring = remember(planRevision) { PersonalCoachPlan.monitoring(context) }
     val review = remember(planRevision) { PersonalCoachPlan.review(context) }
     val reviewCurrent = remember(memoryRevision, planRevision) { PersonalCoachPlan.reviewMatchesContext(context) }
+    val memoryEnabled = remember(memoryRevision) { PersonalCoachMemory.enabled(context) }
+    var confirmClearMemory by remember { mutableStateOf(false) }
     var fallback by remember { mutableStateOf(ChatGptCoachClient.fallback(context)) }
     val idle = !busy && !sending
 
@@ -114,6 +118,19 @@ internal fun PersonalChatGptCard(vm: CoachViewModel) {
                         }
                     }) { Text("Disconnect") }
                 }
+                if (connected) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Personalization", style = AlkeType.subhead, color = Palette.textPrimary)
+                            Text("Remember your preferences from chat on this device.", style = AlkeType.footnote, color = Palette.textSecondary)
+                        }
+                        Switch(checked = memoryEnabled, enabled = idle, onCheckedChange = {
+                            try { PersonalCoachMemory.setEnabled(context, it) }
+                            catch (_: Exception) { status = "Unable to change personalization." }
+                        })
+                    }
+                    TextButton(enabled = idle, onClick = { confirmClearMemory = true }) { Text("Clear personalization") }
+                }
                 TextButton(onClick = {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com/settings/usage")))
                 }) { Text("Manage usage") }
@@ -132,6 +149,17 @@ internal fun PersonalChatGptCard(vm: CoachViewModel) {
             if (status.isNotBlank()) Text(status, style = AlkeType.footnote, color = Palette.textSecondary)
         }
     }
+    if (confirmClearMemory) AlertDialog(
+        onDismissRequest = { confirmClearMemory = false },
+        title = { Text("Clear personalization?") },
+        text = { Text("Removes local Coach preferences, condition notes and active training block, and turns off automatic memory. Chat history, the separate saved plan and reminder schedule are unchanged.") },
+        confirmButton = { TextButton(onClick = {
+            try { PersonalCoachMemory.clear(context); status = "Personalization cleared." }
+            catch (_: Exception) { status = "Unable to clear personalization." }
+            confirmClearMemory = false
+        }) { Text("Clear") } },
+        dismissButton = { TextButton(onClick = { confirmClearMemory = false }) { Text("Cancel") } }
+    )
     if (connected || selected) AlkeCard(padding = 14.dp, tint = Palette.chargeColor) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Personal Coaching", style = AlkeType.headline, color = Palette.textPrimary)
@@ -141,7 +169,8 @@ internal fun PersonalChatGptCard(vm: CoachViewModel) {
             Text(if (reminderMinute >= 0) "Daily training reminder · " + com.otidotid.alke.ai.TrainingBlockReminder.label(reminderMinute)
                 else "Set a training reminder in chat.",
                 style = AlkeType.footnote, color = Palette.textSecondary)
-            PersonalCoachContextEditor(enabled = idle)
+            Text(if (PersonalCoachMemory.block(context).isNotBlank()) "Active training block saved."
+                else "Manage your training block in chat.", style = AlkeType.footnote, color = Palette.textSecondary)
             TextButton(onClick = { coachingOptions = !coachingOptions }) {
                 Text(if (coachingOptions) "Hide training plan & monitoring" else "Training plan & monitoring")
             }

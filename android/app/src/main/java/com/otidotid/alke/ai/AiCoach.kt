@@ -117,7 +117,7 @@ class AiCoach(
         val question = history.last().text
         if (learnFromTurn) TrainingReminderCommand.parse(question)?.let { action ->
             check(allowed() && ChatGptCoachClient.selected(ctx)) { "Coach disabled." }
-            onStage("Updating local Training Block reminder")
+            onStage("Updating local ALKE reminder")
             return@withContext TrainingBlockReminder.handle(ctx, action)
         }
         // An explicit command uses a dedicated, bounded inference to resolve the agreed

@@ -165,9 +165,9 @@ internal fun PersonalChatGptCard(vm: CoachViewModel) {
             Text("Personal Coaching", style = AlkeType.headline, color = Palette.textPrimary)
             Text(if (savedPlan.isBlank()) "Tell your Coach about your goals in chat. No form is required." else "Your active training plan is saved.",
                 style = AlkeType.footnote, color = Palette.textSecondary)
-            val reminderMinute = com.otidotid.alke.ai.TrainingBlockReminder.minute(context)
-            Text(if (reminderMinute >= 0) "Daily training reminder · " + com.otidotid.alke.ai.TrainingBlockReminder.label(reminderMinute)
-                else "Set a training reminder in chat.",
+            val reminderCount = com.otidotid.alke.ai.TrainingBlockReminder.count(context)
+            Text(if (reminderCount > 0) "$reminderCount active reminders · manage in chat"
+                else "Create reminders in chat.",
                 style = AlkeType.footnote, color = Palette.textSecondary)
             Text(if (PersonalCoachMemory.block(context).isNotBlank()) "Active training block saved."
                 else "Manage your training block in chat.", style = AlkeType.footnote, color = Palette.textSecondary)

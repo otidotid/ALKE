@@ -8,117 +8,178 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.otidotid.alke.R
-import com.otidotid.alke.ui.AlkePrefs
+import com.otidotid.alke.data.SecurePrefs
 import com.otidotid.alke.ui.MainActivity
-import java.time.ZonedDateTime
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
 import java.time.LocalTime
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.UUID
 
-/** One independent daily local reminder, never a wake alarm or a background AI request. */
+/** Independent local reminders: multiple one-shot and recurring entries; no inference at delivery. */
 internal object TrainingBlockReminder {
-    private const val CHANNEL = "alke_training_block_reminder"
-    private const val ID = 71841
+    private const val CHANNEL = "alke_coach_reminders"
     private const val ACTION = "com.otidotid.alke.TRAINING_BLOCK_REMINDER"
-    private fun prefs(c: Context) = c.applicationContext.getSharedPreferences("training_block_reminder", Context.MODE_PRIVATE)
-    fun minute(c: Context): Int = prefs(c).getInt("minute", -1)
-    fun label(minute: Int): String = String.format(Locale.US, "%02d:%02d", minute / 60, minute % 60)
-    fun next(now: ZonedDateTime, minute: Int): ZonedDateTime {
-        require(minute in 0..1439)
-        var slot = now.toLocalDate().atTime(LocalTime.of(minute/60, minute%60)).atZone(now.zone)
-        if (!slot.isAfter(now)) slot = now.toLocalDate().plusDays(1).atTime(LocalTime.of(minute/60, minute%60)).atZone(now.zone)
-        return slot
+    private const val MAX = 100
+    private const val GRACE = 3L*60*60*1000
+    private fun prefs(c: Context) = SecurePrefs.of(c.applicationContext,"alke_coach_reminders_v2")
+    private data class Item(val id:String,val title:String,val due:Long,val minute:Int,val repeatDay:Int)
+    private fun read(c:Context):List<Item> {
+        val a=JSONArray(prefs(c).getString("items","[]"))
+        return (0 until a.length()).map { i ->
+            val x=a.getJSONObject(i)
+            Item(x.getString("id"),x.getString("title"),x.getLong("due"),x.getInt("minute"),x.getInt("repeat"))
+        }
     }
-    private fun alarms(c: Context) = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-    private fun manager(c: Context) = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    private fun pending(c: Context) = PendingIntent.getBroadcast(c, ID,
-        Intent(c, TrainingBlockReminderReceiver::class.java).setAction(ACTION),
+    private fun write(c:Context, items:List<Item>):Boolean {
+        val a=JSONArray()
+        items.forEach { x -> a.put(JSONObject().put("id",x.id).put("title",x.title).put("due",x.due)
+            .put("minute",x.minute).put("repeat",x.repeatDay)) }
+        return prefs(c).edit().putString("items",a.toString()).commit()
+    }
+    fun count(c:Context):Int = runCatching { read(c).size }.getOrDefault(0)
+    fun next(now:ZonedDateTime,minute:Int,repeatDay:Int=8):ZonedDateTime {
+        require(minute in 0..1439 && repeatDay in 1..8)
+        var day=now.toLocalDate()
+        repeat(8) {
+            val slot=day.atTime(LocalTime.of(minute/60,minute%60)).atZone(now.zone)
+            if (slot.isAfter(now) && (repeatDay==8 || day.dayOfWeek.value==repeatDay)) return slot
+            day=day.plusDays(1)
+        }
+        error("No next occurrence")
+    }
+    private fun alarms(c:Context)=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    private fun manager(c:Context)=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    private fun pending(c:Context,id:String)=PendingIntent.getBroadcast(c,0,
+        Intent(c,TrainingBlockReminderReceiver::class.java).setAction(ACTION)
+            .setData(Uri.parse("alke-reminder://local/"+id)),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    private fun channel(c: Context) {
-        manager(c).createNotificationChannel(NotificationChannel(CHANNEL, "Training block reminder", NotificationManager.IMPORTANCE_DEFAULT))
+    private fun channel(c:Context) {
+        manager(c).createNotificationChannel(NotificationChannel(CHANNEL,"ALKE Reminders",NotificationManager.IMPORTANCE_DEFAULT))
     }
-    fun notificationsAllowed(c: Context): Boolean {
+    private fun notificationsAllowed(c:Context):Boolean {
         channel(c)
         return NotificationManagerCompat.from(c).areNotificationsEnabled() &&
-            manager(c).getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+            manager(c).getNotificationChannel(CHANNEL)?.importance!=NotificationManager.IMPORTANCE_NONE
     }
-    fun exactAllowed(c: Context): Boolean = Build.VERSION.SDK_INT < 31 || alarms(c).canScheduleExactAlarms()
-    @Synchronized fun set(c: Context, minute: Int): Boolean {
-        require(minute in 0..1439)
-        if (!prefs(c).edit().putInt("minute", minute).remove("last_day").commit()) return false
-        return try { rearm(c); true } catch (_: Exception) {
-            prefs(c).edit().remove("minute").commit()
-            alarms(c).cancel(pending(c))
-            false
-        }
-    }
-    @Synchronized fun stop(c: Context): Boolean {
-        if (!prefs(c).edit().remove("minute").remove("last_day").commit()) return false
-        alarms(c).cancel(pending(c))
-        NotificationManagerCompat.from(c).cancel(ID)
-        return true
-    }
+    private fun exactAllowed(c:Context)=Build.VERSION.SDK_INT<31 || alarms(c).canScheduleExactAlarms()
     @SuppressLint("ScheduleExactAlarm")
-    @Synchronized fun rearm(c: Context) {
-        val m = minute(c)
-        val alarm = alarms(c)
-        val pi = pending(c)
-        alarm.cancel(pi)
-        if (m !in 0..1439 || !AlkePrefs.coachEnabled(c)) return
-        val whenMs = next(ZonedDateTime.now(), m).toInstant().toEpochMilli()
-        if (exactAllowed(c)) {
-            try { alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, whenMs, pi); return }
-            catch (_: SecurityException) { /* inexact fallback */ }
+    private fun schedule(c:Context,x:Item):Boolean {
+        val a=alarms(c); val pi=pending(c,x.id)
+        val whenMs=maxOf(x.due,System.currentTimeMillis()+1000)
+        if(exactAllowed(c)) try { a.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,whenMs,pi); return true }
+        catch(_:SecurityException) { /* inexact fallback */ }
+        a.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,whenMs,pi)
+        return false
+    }
+    private fun time(c:Context,x:Item):String {
+        val z=Instant.ofEpochMilli(x.due).atZone(java.time.ZoneId.systemDefault())
+        val f=z.format(DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm",Locale("id","ID")))
+        return when(x.repeatDay) {
+            0 -> f
+            8 -> "setiap hari "+z.format(DateTimeFormatter.ofPattern("HH:mm"))
+            else -> "setiap "+z.format(DateTimeFormatter.ofPattern("EEEE, HH:mm",Locale("id","ID")))
         }
-        alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, whenMs, pi)
+    }
+    @Synchronized private fun create(c:Context,a:TrainingReminderCommand.Action.Create):String {
+        val now=ZonedDateTime.now()
+        val due=when {
+            a.relativeMinutes!=null -> now.plusMinutes(a.relativeMinutes).toInstant().toEpochMilli()
+            a.repeatDay!=0 -> next(now,a.minute,a.repeatDay).toInstant().toEpochMilli()
+            else -> (a.date ?: now.toLocalDate()).atTime(a.minute/60,a.minute%60).atZone(now.zone).toInstant().toEpochMilli()
+        }
+        if(due<=now.toInstant().toEpochMilli()) return "Waktu reminder sudah lewat. Tentukan waktu berikutnya."
+        val old=read(c)
+        val duplicate=old.firstOrNull { it.title.equals(a.title,true) && it.repeatDay==a.repeatDay &&
+            (if(a.repeatDay==0) it.due==due else it.minute==a.minute) }
+        if(duplicate!=null) return "Reminder sudah ada: "+duplicate.title+" — "+time(c,duplicate)+"."
+        if(old.size>=MAX) return "Batas 100 reminder aktif tercapai. Hapus reminder yang tidak diperlukan."
+        val item=Item(UUID.randomUUID().toString(),a.title,due,a.minute,a.repeatDay)
+        if(!write(c,old+item)) return "Reminder belum tersimpan."
+        val exact=try { schedule(c,item) } catch(_:Exception) {
+            write(c,old); alarms(c).cancel(pending(c,item.id)); return "Reminder belum berhasil dijadwalkan."
+        }
+        return "Oke, saya ingatkan "+item.title+" — "+time(c,item)+" (waktu lokal HP)."+
+            (if(!notificationsAllowed(c)) " Aktifkan notifikasi ALKE agar pengingat muncul." else "")+
+            (if(!exact) " Android dapat menunda pengingat karena izin alarm tepat waktu belum aktif." else "")
+    }
+    @Synchronized private fun stop(c:Context,title:String?):String {
+        val old=read(c)
+        val matches=if(title==null) old else old.filter {
+            it.title.equals(title,true) || it.id.take(8).equals(title,true)
+        }
+        if(matches.isEmpty()) return "Reminder tidak ditemukan. Ketik 'list reminder' untuk melihat jadwal aktif."
+        if(title!=null && matches.size>1) return "Ada beberapa reminder dengan nama itu. Ketik 'list reminder', lalu batalkan menggunakan ID."
+        if(!write(c,old-matches.toSet())) return "Reminder belum dibatalkan."
+        matches.forEach { alarms(c).cancel(pending(c,it.id)); manager(c).cancel(it.id,0) }
+        return if(title==null) "Semua reminder ALKE dibatalkan." else "Reminder "+matches.single().title+" dibatalkan."
+    }
+    @Synchronized private fun list(c:Context):String {
+        val entries=read(c).sortedBy { it.due }
+        if(entries.isEmpty()) return "Belum ada reminder aktif."
+        return "Reminder aktif:\n"+entries.joinToString("\n") { "- "+it.title+" — "+time(c,it)+" [ID "+it.id.take(8)+"]" }
+    }
+    /** Re-arm after boot, clock/timezone change or app update. Recurring times follow local wall time;
+     * one-shot reminders retain the selected instant. Late one-shots over 3 hours are expired. */
+    @Synchronized fun rearm(c:Context) {
+        val now=ZonedDateTime.now(); val ms=now.toInstant().toEpochMilli()
+        val old=read(c)
+        val keep=old.mapNotNull { x ->
+            when {
+                x.repeatDay==0 && x.due<ms-GRACE -> null
+                x.repeatDay==0 -> x
+                else -> x.copy(due=next(now,x.minute,x.repeatDay).toInstant().toEpochMilli())
+            }
+        }
+        if(!write(c,keep)) return
+        (old.map { it.id }-keep.map { it.id }.toSet()).forEach { alarms(c).cancel(pending(c,it)) }
+        keep.forEach { schedule(c,it) }
     }
     @SuppressLint("MissingPermission")
-    @Synchronized fun deliver(c: Context) {
-        val m = minute(c)
-        if (m !in 0..1439 || !AlkePrefs.coachEnabled(c)) return
-        try {
-            val now = ZonedDateTime.now()
-            val day = now.toLocalDate().toString()
-            if (prefs(c).getString("last_day","") == day || now.hour * 60 + now.minute < m ||
-                now.hour * 60 + now.minute - m > 180 || !notificationsAllowed(c)) return
-            val hasBlock = PersonalCoachMemory.block(c).isNotBlank()
-            val body = if (hasBlock) "Review your active training block and readiness before today's training."
-                else "Open Coach to prepare or save your training block."
-            val open = PendingIntent.getActivity(c, ID, Intent(c, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            val notification = NotificationCompat.Builder(c, CHANNEL)
-                .setSmallIcon(R.drawable.ic_stat_heart)
-                .setContentTitle("ALKE · Training Block")
-                .setContentText(body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                .setContentIntent(open).setAutoCancel(true)
-                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                .setCategory(NotificationCompat.CATEGORY_REMINDER).build()
-            NotificationManagerCompat.from(c).notify(ID,notification)
-            prefs(c).edit().putString("last_day",day).apply()
-        } finally { rearm(c) }
+    @Synchronized fun deliver(c:Context,id:String) {
+        val old=read(c); val item=old.firstOrNull { it.id==id } ?: return
+        val now=ZonedDateTime.now(); val ms=now.toInstant().toEpochMilli()
+        if(ms+1000<item.due) { schedule(c,item); return }
+        val following=if(item.repeatDay==0) null else item.copy(due=next(now,item.minute,item.repeatDay).toInstant().toEpochMilli())
+        val updated=old.filterNot { it.id==id }+listOfNotNull(following)
+        if(!write(c,updated)) return
+        if(following!=null) schedule(c,following)
+        if(ms-item.due>GRACE || !notificationsAllowed(c)) return
+        val open=PendingIntent.getActivity(c,0,Intent(c,MainActivity::class.java)
+            .setData(Uri.parse("alke-reminder://open/"+id))
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n=NotificationCompat.Builder(c,CHANNEL).setSmallIcon(R.drawable.ic_stat_heart)
+            .setContentTitle("ALKE Reminder").setContentText(item.title)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(item.title))
+            .setContentIntent(open).setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER).build()
+        manager(c).notify(id,0,n)
     }
-    fun handle(c: Context, action: TrainingReminderCommand.Action): String = when (action) {
-        is TrainingReminderCommand.Action.Daily -> {
-            if (!set(c, action.minute)) "Reminder belum berhasil dijadwalkan."
-            else "Reminder training block dijadwalkan setiap hari pukul " + label(action.minute) + " waktu lokal HP." +
-                (if (!notificationsAllowed(c)) " Aktifkan notifikasi ALKE di pengaturan Android agar muncul." else "") +
-                (if (!exactAllowed(c)) " Android dapat menunda notifikasi; izin alarm tepat waktu belum aktif." else "")
+    fun handle(c:Context,action:TrainingReminderCommand.Action):String = try {
+        when(action) {
+            is TrainingReminderCommand.Action.Create -> create(c,action)
+            is TrainingReminderCommand.Action.Stop -> stop(c,action.title)
+            TrainingReminderCommand.Action.ListAll -> list(c)
+            is TrainingReminderCommand.Action.NeedTime -> action.message
         }
-        TrainingReminderCommand.Action.Stop -> if (stop(c)) "Reminder training block sudah dihentikan." else "Reminder belum berhasil dihentikan."
-        TrainingReminderCommand.Action.NeedTime -> "Reminder training block mendukung jadwal harian. Sebutkan waktu yang jelas, misalnya setiap hari jam 04:00 atau jam 4 pagi."
-    }
-    fun isDelivery(action: String?) = action == ACTION
+    } catch(_:Exception) { "Reminder tidak dapat diproses. Coba lagi." }
+    fun isDelivery(action:String?)=action==ACTION
 }
-class TrainingBlockReminderReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent?) {
+class TrainingBlockReminderReceiver:BroadcastReceiver() {
+    override fun onReceive(context:Context,intent:Intent?) {
         runCatching {
-            if (TrainingBlockReminder.isDelivery(intent?.action)) TrainingBlockReminder.deliver(context)
-            else if (intent?.action in setOf(Intent.ACTION_BOOT_COMPLETED,Intent.ACTION_TIME_CHANGED,
+            if(TrainingBlockReminder.isDelivery(intent?.action)) {
+                intent?.data?.lastPathSegment?.let { TrainingBlockReminder.deliver(context,it) }
+            } else if(intent?.action in setOf(Intent.ACTION_BOOT_COMPLETED,Intent.ACTION_TIME_CHANGED,
                 Intent.ACTION_TIMEZONE_CHANGED,Intent.ACTION_MY_PACKAGE_REPLACED,
                 "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED")) TrainingBlockReminder.rearm(context)
         }

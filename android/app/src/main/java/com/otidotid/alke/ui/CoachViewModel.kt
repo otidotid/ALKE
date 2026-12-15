@@ -219,6 +219,7 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
      * Custom (local) provider, a committed base URL (a key is optional there). Gates setup vs. chat.
      */
     fun isConfigured(): Boolean {
+        if (com.otidotid.alke.ai.ChatGptCoachClient.selected(getApplication<Application>().applicationContext)) return true
         if (usesCloudCoach()) return true
         val context = getApplication<Application>().applicationContext
         return when (_provider.value) {
@@ -497,7 +498,13 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
                 // must not be able to survive in memory on the one call that egresses data.
                 val consentNow = AiKeyStore.readConsent(appCtx)
                 _consent.value = consentNow
-                if (usesCloudCoach()) {
+                if (com.otidotid.alke.ai.ChatGptCoachClient.selected(appCtx)) {
+                    _pendingNutrition.value = null
+                    accumulated = aiCoach.chatChatGpt(appCtx, _messages.value.dropLast(1))
+                    _messages.value = _messages.value.map { msg ->
+                        if (msg.id == placeholderId) msg.copy(text = accumulated) else msg
+                    }
+                } else if (usesCloudCoach()) {
                     // Keep the existing managed Cloud Coach transport, nutrition intent and
                     // conversation identity unchanged when that endpoint is configured.
                     val cloudReply = aiCoach.chatCloud(

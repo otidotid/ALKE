@@ -87,6 +87,7 @@ fun CoachSettingsScreen(vm: CoachViewModel) {
             CoachLabInterpretationConsentCard(vm = vm)
             MetabolicSettingsCard()
             CoachInstructions(vm = vm)
+            PersonalChatGptCard(vm = vm)
             MorningBriefCard(vm = vm)
         }
     }

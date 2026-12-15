@@ -115,6 +115,11 @@ class AiCoach(
             return@withContext result
         }
         val question = history.last().text
+        if (learnFromTurn) TrainingReminderCommand.parse(question)?.let { action ->
+            check(allowed() && ChatGptCoachClient.selected(ctx)) { "Coach disabled." }
+            onStage("Updating local Training Block reminder")
+            return@withContext TrainingBlockReminder.handle(ctx, action)
+        }
         // An explicit command uses a dedicated, bounded inference to resolve the agreed
         // block from the conversation, not a health report or automatic memory extraction.
         if (learnFromTurn && CoachBlockAction.requested(question)) {
@@ -200,7 +205,7 @@ class AiCoach(
             "When the user asks for a full plan or analysis, use the depth they request. " +
             "Do not turn a simple conversational reply into a health report. Current snapshot overrides older facts. " +
             "A change summary is evidence, not a request to recite it. " +
-            "Never say you saved, updated or deleted an ALKE training block, plan or other app data in a normal chat response. " +
+            "Never claim you saved, updated, deleted or scheduled ALKE data or notifications in a normal chat response. " +
             "Explicit save commands are handled separately by the app. Tell the user what can be proposed, not that it is saved. " +
             (if (initial) "The user explicitly asked you to learn the history. Summarize your understanding, identify data coverage and uncertainty, and invite their goal. Do not claim raw archive access. " else "") +
             (if (learn) "\n\n" + CoachMemoryProtocol.extractionInstructions else "") +

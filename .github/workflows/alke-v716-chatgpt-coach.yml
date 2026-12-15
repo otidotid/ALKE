@@ -147,6 +147,7 @@ jobs:
             --tests 'com.otidotid.alke.ai.CoachMemoryProtocolTest' \
             --tests 'com.otidotid.alke.ai.CoachSnapshotMatrixTest' \
             --tests 'com.otidotid.alke.ai.CoachBlockActionTest' \
+            --tests 'com.otidotid.alke.ai.TrainingReminderCommandTest' \
             --tests 'com.otidotid.alke.ai.CloudActivityContractTest' \
             --tests 'com.otidotid.alke.ai.CloudSleepContractTest' \
             --tests 'com.otidotid.alke.ai.CloudSleepEvidenceTest' \

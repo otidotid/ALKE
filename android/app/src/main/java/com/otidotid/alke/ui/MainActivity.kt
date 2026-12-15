@@ -170,6 +170,7 @@ class MainActivity : ComponentActivity() {
 
         // K5: self-heal the scheduled Coach morning-brief job (no-op when off / already scheduled).
         runCatching { CoachBriefScheduler.reschedule(applicationContext) }
+        runCatching { com.otidotid.alke.ai.TrainingBlockReminder.rearm(applicationContext) }
 
         // Backup & Sync (#791): self-heal the daily auto-backup schedule (no-op when off / no folder),
         // and run a DEFERRED on-launch catch-up backup. Must-fix #4: the catch-up is gated on the toggle

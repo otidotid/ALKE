@@ -514,11 +514,12 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
                     accumulated = try {
                         kotlinx.coroutines.withTimeout(270_000L) {
                             aiCoach.chatChatGpt(appCtx, history, learnFromTurn = true,
-                                onStage = { _coachStage.value = it })
+                                onStage = { _coachStage.value = it }, onNutritionDraft = { _pendingNutrition.value = it })
                         }
                     } catch (limit: com.otidotid.alke.ai.ChatGptQuotaException) {
                         if (history.lastOrNull()?.text?.trim()?.equals("/test-connection", ignoreCase = true) == true ||
                             com.otidotid.alke.ai.CoachBlockAction.requested(history.lastOrNull()?.text.orEmpty()) ||
+                            com.otidotid.alke.ai.CoachFoodAction.requested(history.lastOrNull()?.text.orEmpty()) ||
                             !fallbackAllowed()) throw limit
                         val cloudReply = aiCoach.chatCloud(
                             ctx = appCtx, history = history, conversationId = cloudConversationId,

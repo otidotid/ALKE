@@ -90,7 +90,7 @@ class AiCoach(
      */
     /** Cloud-only Coach path. Existing ALKE health context remains authoritative. */
     /** Personal ChatGPT route: read-only health context, no shared Worker token or lab mutations. */
-    suspend fun chatChatGpt(ctx: Context, history: List<ChatMsg>, extraConsent: () -> Boolean = { true }, learnFromTurn: Boolean = false, onStage: (String) -> Unit = {}): String = withContext(Dispatchers.IO) {
+    suspend fun chatChatGpt(ctx: Context, history: List<ChatMsg>, extraConsent: () -> Boolean = { true }, learnFromTurn: Boolean = false, onStage: (String) -> Unit = {}, onNutritionDraft: (CloudCoachClient.NutritionEstimate) -> Unit = {}): String = withContext(Dispatchers.IO) {
         require(history.lastOrNull()?.role == "user")
         fun allowed() = AiKeyStore.readConsent(ctx) && AlkePrefs.coachEnabled(ctx) && extraConsent()
         check(allowed()) { "Enable Coach data sharing before using ChatGPT." }
@@ -115,6 +115,20 @@ class AiCoach(
             return@withContext result
         }
         val question = history.last().text
+        if (learnFromTurn && CoachFoodAction.requested(question)) {
+            val account = ChatGptCoachClient.sessionScope(ctx)
+            fun foodAllowed() = allowed() && ChatGptCoachClient.selected(ctx) && ChatGptCoachClient.sessionScope(ctx)==account
+            if (Regex("""(?i)\b(kemarin|lusa|besok|yesterday|tomorrow|minggu lalu|last week|bulan lalu|last month)\b|\d{4}-\d{2}-\d{2}""").containsMatchIn(question))
+                return@withContext "Untuk tanggal selain hari ini, gunakan Food Log ALKE pada tanggal yang sesuai. Belum disimpan."
+            onStage("Estimating food nutrition")
+            val raw=ChatGptCoachClient.ask(ctx,
+                "Estimate nutrition for today's explicitly requested food log. Use only the user's food description. Return one JSON object, no markdown. If food or portion unclear return intent=clarify, answer=short question. Otherwise intent=food_log and nutrition object: foodName, servingDescription, servingGrams (number or null), mealType, caloriesKcal, minimumCaloriesKcal, maximumCaloriesKcal, proteinGrams, carbohydrateGrams, fatGrams, fiberGrams, confidence (low/medium/high), assumptions (string array). Respect exact reported quantity; totals for whole portion, not per 100 g. Null for unknown. No invented sources. Include range if recipe uncertain. Do not claim saved; ALKE displays review.",
+                listOf(ChatMsg(role="user",text=question)),::foodAllowed,onStage)
+            val draft=CoachFoodAction.parse(raw) ?: return@withContext "Estimasi belum valid. Belum ada makanan disimpan."
+            check(foodAllowed()) { "Coach permission changed." }
+            draft.nutrition?.let(onNutritionDraft)
+            return@withContext draft.answer
+        }
         if (learnFromTurn) TrainingReminderCommand.parse(question)?.let { action ->
             check(allowed() && ChatGptCoachClient.selected(ctx)) { "Coach disabled." }
             onStage("Updating local ALKE reminder")

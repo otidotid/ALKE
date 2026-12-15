@@ -303,7 +303,6 @@ private fun CoachChat(
     val context = LocalContext.current
     val messages by vm.messages.collectAsStateWithLifecycle()
     val sending by vm.sending.collectAsStateWithLifecycle()
-    val coachStage by vm.coachStage.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
     val suggestions by vm.suggestions.collectAsStateWithLifecycle()
     val pendingNutrition by vm.pendingNutrition.collectAsStateWithLifecycle()
@@ -457,7 +456,7 @@ private fun CoachChat(
                 }
             } else {
                 messages.forEach { msg -> ChatBubble(msg, vm) }
-                if (sending) ThinkingBubble(coachStage)
+                if (sending) ThinkingBubble()
                 pendingNutrition?.let { estimate ->
                     NutritionReviewCard(
                         estimate = estimate,

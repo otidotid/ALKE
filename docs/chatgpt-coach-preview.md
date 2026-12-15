@@ -25,3 +25,5 @@ https://openai.com/policies/sign-in-with-chatgpt-terms/
 ### v717 timeout hardening
 
 - Stage-specific UI and errors; bounded local evidence reads; reduced prompt and recent-session details while retaining 90-day weekly summaries. Prefer documented eligible general model, no Pro escalation unless no alternative. Cancellable HTTP, 25-second discovery/refresh, 180-second inference, 270-second interactive deadline. No automatic retries or new billed path. Device latency/root cause must still be validated.
+
+- Connection isolation: exact standalone greetings and `/test-connection` send only a minimal real ChatGPT request, no Health/Train, saved plan, memory, or previous turns. The test reports successful inference only on the expected reply and never uses Groq fallback. The UI distinguishes session, discovery, HTTP status and first text. Full coaching requests still use ALKE context.

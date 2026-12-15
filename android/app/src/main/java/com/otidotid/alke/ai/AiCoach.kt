@@ -94,6 +94,26 @@ class AiCoach(
         require(history.lastOrNull()?.role == "user")
         fun allowed() = AiKeyStore.readConsent(ctx) && AlkePrefs.coachEnabled(ctx) && extraConsent()
         check(allowed()) { "Enable Coach data sharing before using ChatGPT." }
+        val latestQuestion = history.last().text.trim()
+        val diagnostic = latestQuestion.equals("/test-connection", ignoreCase = true)
+        val greeting = latestQuestion.trimEnd('!', '.', '?', ' ').lowercase(java.util.Locale.ROOT) in
+            setOf("halo", "hello", "hi", "hai", "hey", "hallo", "hola", "selamat pagi", "selamat malam", "selamat siang", "selamat sore")
+        // Real inference isolation: no ALKE data, memory, old messages, custom prompt or fallback.
+        if (diagnostic || greeting) {
+            onStage("Connecting to ChatGPT (no ALKE data)")
+            val start = android.os.SystemClock.elapsedRealtime()
+            val result = ChatGptCoachClient.ask(ctx,
+                if (diagnostic) "Reply with exactly ALKE_CONNECTION_OK and nothing else."
+                else "You are ALKE AI Personal Coach. Reply briefly and warmly in the user's language. You have not read health or training data for this greeting.",
+                listOf(ChatMsg(role = "user", text = if (diagnostic) "ALKE connection test." else latestQuestion)),
+                ::allowed, onStage)
+            if (diagnostic) {
+                val elapsed = (android.os.SystemClock.elapsedRealtime() - start) / 1000.0
+                check(result.trim() == "ALKE_CONNECTION_OK") { "ChatGPT responded, but the diagnostic reply did not match." }
+                return@withContext "ChatGPT connection OK. Real inference completed in ${elapsed}s. No Health, Train, memory or conversation history was sent."
+            }
+            return@withContext result
+        }
         val now = java.time.ZonedDateTime.now()
         onStage("Reading saved Health data")
         val days = kotlinx.coroutines.withTimeoutOrNull(15_000L) { repo.daysMerged(activeStrapId()) }

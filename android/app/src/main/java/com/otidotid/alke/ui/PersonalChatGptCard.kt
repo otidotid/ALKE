@@ -79,6 +79,12 @@ internal fun PersonalChatGptCard(vm: CoachViewModel) {
             TextButton(onClick = {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com/settings/usage")))
             }) { Text("Manage usage") }
+            if (selected) {
+                TextButton(enabled = !busy && !sending && consent, onClick = {
+                    vm.send(context, "/test-connection")
+                    status = "Connection test sent. Return to Coach Chat for the result."
+                }) { Text("Test ChatGPT connection (no ALKE data)") }
+            }
             if (status.isNotBlank()) Text(status, color = Palette.textSecondary)
             if (!consent) Text("Enable Coach data sharing to use ChatGPT.", color = Palette.textSecondary)
             if (selected && BuildConfig.CLOUD_COACH_BASE_URL.startsWith("https://")) {

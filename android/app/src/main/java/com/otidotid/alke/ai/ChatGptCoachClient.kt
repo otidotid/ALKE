@@ -243,6 +243,7 @@ object ChatGptCoachClient {
     suspend fun ask(ctx: Context, instructions: String, messages: List<ChatMsg>,
                     consentNow: () -> Boolean, onStage: (String) -> Unit = {}): String = gate.withLock {
         withContext(Dispatchers.IO) {
+            onStage("Reading ChatGPT session")
             var session = record(ctx) ?: error("Connect ChatGPT first.")
             check(selected(ctx) && consentNow()) { "Coach data sharing or ChatGPT is disabled." }
             if (session.optLong("expires_at") <= System.currentTimeMillis() / 1000 + 60) {
@@ -287,7 +288,7 @@ object ChatGptCoachClient {
                 .header("Accept", "text/event-stream").post(payload.toString().toRequestBody(json)).build()
             onStage("Waiting for ChatGPT (" + model + ")")
             val answer = request(inferenceRequest, inference = true) { response ->
-                onStage("Generating response (" + model + ")")
+                onStage("ChatGPT HTTP " + response.code + " (" + model + ")")
                 if (response.code == 429) throw ChatGptQuotaException()
                 check(response.isSuccessful) { "ChatGPT request failed (" + response.code + "). Check your plan usage." }
                 val source = response.body?.source() ?: error("Empty ChatGPT response.")
@@ -300,7 +301,10 @@ object ChatGptCoachClient {
                     if (data.isEmpty() || data == "[DONE]") continue
                     val event = JSONObject(data)
                     when (event.optString("type")) {
-                        "response.output_text.delta" -> output.append(event.optString("delta"))
+                        "response.output_text.delta" -> {
+                            if (output.isEmpty()) onStage("Receiving ChatGPT text (" + model + ")")
+                            output.append(event.optString("delta"))
+                        }
                         "response.completed" -> { completed = true; break }
                         "response.failed", "response.incomplete", "error" -> {
                             val code = event.optJSONObject("response")?.optJSONObject("error")?.optString("code")

@@ -514,7 +514,8 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
                                 onStage = { _coachStage.value = it })
                         }
                     } catch (limit: com.otidotid.alke.ai.ChatGptQuotaException) {
-                        if (!fallbackAllowed()) throw limit
+                        if (history.lastOrNull()?.text?.trim()?.equals("/test-connection", ignoreCase = true) == true ||
+                            !fallbackAllowed()) throw limit
                         val cloudReply = aiCoach.chatCloud(
                             ctx = appCtx, history = history, conversationId = cloudConversationId,
                             consent = true, includeSignals = AlkePrefs.coachSignals(appCtx),

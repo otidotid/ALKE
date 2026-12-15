@@ -99,9 +99,9 @@ internal object PersonalCoachMemory {
     @Synchronized fun saveManual(c: Context, notes: String, condition: String, block: String) {
         require(notes.length <= 20000 && condition.length <= 4000 && block.length <= 8000)
         val e = prefs(c).edit().putString("notes", notes.trim())
-        if (condition.trim() != condition(c)) e.putString("condition", condition.trim())
+        if (condition.trim() != this.condition(c)) e.putString("condition", condition.trim())
             .putString("condition_at", if (condition.isBlank()) "" else stamp())
-        if (block.trim() != block(c)) e.putString("block", block.trim())
+        if (block.trim() != this.block(c)) e.putString("block", block.trim())
             .putString("block_at", if (block.isBlank()) "" else stamp())
         check(e.putString("version", UUID.randomUUID().toString()).commit())
         changed()

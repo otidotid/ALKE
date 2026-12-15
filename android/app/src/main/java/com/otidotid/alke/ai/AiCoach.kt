@@ -101,6 +101,7 @@ class AiCoach(
         val learn = learnFromTurn && PersonalCoachMemory.enabled(ctx)
         val optionalSignals = AlkePrefs.coachSignals(ctx)
         val memoryContext = PersonalCoachMemory.context(ctx)
+        val planVersion = PersonalCoachPlan.updatedAt(ctx)
         val planContext = PersonalCoachPlan.context(ctx)
         suspend fun evidence(label: String, read: suspend () -> String): String = try {
             read()
@@ -123,13 +124,14 @@ class AiCoach(
             evidence("Stress") { stressLineToday().orEmpty() },
             evidence("Nutrition") { buildTodayNutritionContext(ctx) },
             if (optionalSignals) evidence("Adaptive HR zones") {
-                com.otidotid.alke.ui.AdaptiveHrEvidence.context(ctx).orEmpty()
+                com.otidotid.alke.ui.AdaptiveHrEvidence.context(ctx)?.toString().orEmpty()
             } else ""
         ).filter { it.isNotBlank() }.joinToString("\n\n")
         val instructions = resolveSystemPrompt(ctx) + "\n\n" + CoachMemoryProtocol.coachingInstructions +
             (if (learn) "\n\n" + CoachMemoryProtocol.extractionInstructions else "") +
             "\n\nALKE evidence and user-approved plan:\n" + context.take(100000)
         fun snapshotAllowed() = allowed() && PersonalCoachMemory.version(ctx) == memoryVersion &&
+            PersonalCoachPlan.updatedAt(ctx) == planVersion &&
             (!optionalSignals || AlkePrefs.coachSignals(ctx))
         val raw = ChatGptCoachClient.ask(ctx, instructions, history.takeLast(12).map {
             it.copy(text = LabInterpretation.stripLocalAppendix(it.text))
@@ -165,8 +167,25 @@ class AiCoach(
                 }
             }
             append("Recent 30-day session detail (").append(minOf(recent.size, 180)).append(" of ").append(recent.size).append("):\n")
-            if (recent.isNotEmpty()) append(formatWorkoutsBlock(recent, UnitPrefs.distanceSystem(ctx), 180))
-            else append("No visible sessions in this recent interval.")
+            if (recent.isNotEmpty()) {
+                append("Session details in chronological reverse order; pace derived only when duration and distance are present.\n")
+                recent.take(180).forEach { w ->
+                    val date = java.time.Instant.ofEpochSecond(w.startTs).atZone(now.zone).toLocalDateTime()
+                    val distance = w.distanceM?.takeIf { it.isFinite() && it > 0 }
+                    val duration = w.durationS?.takeIf { it.isFinite() && it > 0 }
+                    append(date).append(" | ").append(w.sport).append(" | source ").append(w.source)
+                    append(" | distance ").append(distance?.let { fmt1(it / 1000) + " km" } ?: "unknown")
+                    append(" | duration ").append(duration?.let { fmt1(it / 60) + " min" } ?: "unknown")
+                    if (distance != null && duration != null)
+                        append(" | session time per km ").append(fmt1(duration / 60 / (distance / 1000))).append(" min/km")
+                    append(" | avg/max HR ").append(w.avgHr ?: "unknown").append("/").append(w.maxHr ?: "unknown")
+                    w.strain?.let { append(" | effort ").append(fmt1(it)) }
+                    w.notes?.takeIf { it.isNotBlank() }?.let { notes ->
+                        append(" | user/source note: ").append(notes.replace(Regex("[\\r\\n\\t]+"), " ").take(240))
+                    }
+                    append("\n")
+                }
+            } else append("No visible sessions in this recent interval.")
         }
     }
 

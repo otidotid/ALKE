@@ -107,6 +107,20 @@ internal object PersonalCoachMemory {
         check(e.putString("version", UUID.randomUUID().toString()).commit())
         changed()
     }
+    /** Explicit user-approved block write; preserves profile, condition and separate plan.
+     * Read-back verification is the only successful outcome. */
+    @Synchronized fun saveBlockFromChat(c: Context, expectedVersion: String, account: String, block: String): Boolean {
+        if (block.length !in 20..8000 || version(c) != expectedVersion ||
+            !AiKeyStore.readConsent(c) || !ChatGptCoachClient.selected(c) ||
+            ChatGptCoachClient.sessionScope(c) != account ||
+            !com.otidotid.alke.ui.AlkePrefs.coachEnabled(c)) return false
+        val clean = block.trim()
+        val ok = prefs(c).edit().putString("block", clean).putString("block_at", stamp())
+            .putString("version", UUID.randomUUID().toString()).commit()
+        if (!ok || this.block(c) != clean) return false
+        changed()
+        return true
+    }
     @Synchronized fun clear(c: Context) {
         check(prefs(c).edit().clear().putString("version", UUID.randomUUID().toString()).commit())
         changed()

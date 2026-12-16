@@ -27,6 +27,11 @@ internal object CoachSnapshotMatrix {
     private var lastGeneration = -1L
     private var lastReadMs = 0L
     private var current: Snapshot? = null
+    private val invalidatedAt=mutableMapOf<String,Long>()
+    private var cachedInputs: Inputs?=null
+    private data class Inputs(val scope:String,val fingerprints:Map<String,String>,val daily:List<DailyMetric>,val workouts:List<WorkoutRow>)
+    internal fun dirtyDays(old:Map<String,String>,new:Map<String,String>,today:String):Set<String> =
+        (old.keys+new.keys).filterTo(linkedSetOf()) { old[it]!=new[it] }.apply { add(today) }
     private const val MAX_CACHE = 6_000_000
     private const val MAX_DELTA = 24
     private fun prefs(ctx: Context) = SecurePrefs.of(ctx.applicationContext, "personal_coach_snapshot_v1")
@@ -150,8 +155,14 @@ internal object CoachSnapshotMatrix {
     private fun observe(ctx: Context) {
         if (observed) return
         WhoopDatabase.get(ctx).invalidationTracker.addObserver(object : InvalidationTracker.Observer(
-            "dailyMetric", "workout", "dismissedWorkout", "sleepSession", "metricSeries") {
-            override fun onInvalidated(tables: Set<String>) { changes.incrementAndGet() }
+            "dailyMetric", "workout", "dismissedWorkout", "sleepSession", "metricSeries",
+            "appleDaily", "pairedDevice", "dayOwnership", "device") {
+            override fun onInvalidated(tables: Set<String>) {
+                synchronized(invalidatedAt) {
+                    val gen=changes.incrementAndGet()
+                    tables.forEach { invalidatedAt[it]=gen }
+                }
+            }
         })
         observed = true
     }
@@ -162,26 +173,49 @@ internal object CoachSnapshotMatrix {
         j.keys().asSequence().associateWith { j.getString(it) }
     }.getOrDefault(emptyMap())
     suspend fun read(ctx: Context, source: String, now: ZonedDateTime, force: Boolean, deep: Boolean,
+        fingerprints: (suspend () -> Map<String,String>)?=null,
+        dayReader: (suspend (String)->DailyMetric?)?=null,
+        workoutReader: (suspend ()->List<WorkoutRow>)?=null,
         reader: suspend () -> Pair<List<DailyMetric>, List<WorkoutRow>>): View = lock.withLock {
         val scope = hash(source + "|" + now.zone.id)
         val p = prefs(ctx)
         observe(ctx)
         val old = current?.takeIf { it.scope == scope }
             ?: unpack(p.getString("snapshot","").orEmpty())?.takeIf { it.scope == scope }
-        val generation = changes.get()
+        val (generation,dirtyTables)=synchronized(invalidatedAt) {
+            changes.get() to invalidatedAt.filterValues { it>lastGeneration }.keys.toSet()
+        }
         val ms = android.os.SystemClock.elapsedRealtime()
         val sameDay = old?.let { Instant.ofEpochMilli(it.at).atZone(now.zone).toLocalDate() == now.toLocalDate() } == true
         val reuse = !force && current?.scope == scope && sameDay && lastGeneration == generation &&
             ms - lastReadMs in 0L..120_000L
+        var nextInputs:Inputs?=null
         val refreshed = if (reuse) old else try {
             withTimeoutOrNull(30_000L) {
-                val (daily, workouts) = reader()
+                val before=cachedInputs?.takeIf { it.scope==scope }
+                // Only a known isolated dailyMetric invalidation permits indexed day merges.
+                // Registry, sleep, metric-series and other changes use the authoritative full merge.
+                val keys=fingerprints?.invoke()
+                val affected=if(!force && sameDay && before!=null && keys!=null &&
+                    dayReader!=null && workoutReader!=null && dirtyTables==setOf("dailyMetric"))
+                    dirtyDays(before.fingerprints,keys,now.toLocalDate().toString()) else null
+                val (daily, workouts)=if(affected!=null && affected.size<=31 && before!=null && dayReader!=null && workoutReader!=null) {
+                    val updated=before.daily.associateBy { it.day }.toMutableMap()
+                    for(day in affected) {
+                        val row=dayReader(day)
+                        if(row==null) updated.remove(day) else updated[day]=row
+                    }
+                    updated.values.sortedBy { it.day } to workoutReader()
+                } else reader()
+                if(keys!=null) nextInputs=Inputs(scope,keys,daily,workouts)
                 make(scope,now,daily,workouts)
             }
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { null }
         if (refreshed != null && !reuse) {
             current = refreshed
+            // If an observed write overlapped the read, no incremental base is trusted.
+            cachedInputs=nextInputs.takeIf { changes.get()==generation }
             lastGeneration = generation
             lastReadMs = ms
             val packed = pack(refreshed)
@@ -225,7 +259,7 @@ internal object CoachSnapshotMatrix {
         }
     }
     suspend fun clear(ctx: Context) = lock.withLock {
-        current = null; lastGeneration = -1; lastReadMs = 0
+        current = null; cachedInputs=null; lastGeneration = -1; lastReadMs = 0
         prefs(ctx).edit().clear().commit()
     }
 }

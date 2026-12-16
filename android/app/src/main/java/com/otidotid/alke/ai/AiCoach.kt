@@ -189,7 +189,10 @@ class AiCoach(
             PersonalCoachPlan.updatedAt(ctx) == planVersion &&
             (!optionalSignals || AlkePrefs.coachSignals(ctx))
         onStage(if (initial) "Learning ALKE history" else "Reading offline Coach snapshot")
-        val snapshot = CoachSnapshotMatrix.read(ctx,scope,now,force=initial,deep=detailed) {
+        val snapshot = CoachSnapshotMatrix.read(ctx,scope,now,force=initial,deep=detailed,
+            fingerprints={ repo.coachDailyInputFingerprints(source) },
+            dayReader={ day -> repo.dayMerged(source,day) },
+            workoutReader={ visibleWorkoutRows(0L,now.toEpochSecond()) }) {
             val days = repo.daysMerged(source)
             val rows = visibleWorkoutRows(0L,now.toEpochSecond())
             days to rows

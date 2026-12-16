@@ -54,3 +54,5 @@ https://openai.com/policies/sign-in-with-chatgpt-terms/
 - Sleep breathing verdict may be replaced after canonical bounds correction; same window still pinned. Clinical screening algorithms unchanged.
 - Passphrase-encrypted Google Drive backup includes allowlisted private coach memory, plan and reminder entries; legacy/default plain backup does not export private coach preferences. Login/session credentials and automatic monitoring consent not restored. Private restore requires end-to-end verification.
 - Full Personal unit suite requested, research and resource-backed visual gate separate. Device and upgrade verification pending. Storage retention unchanged.
+
+- Incremental snapshot: detect exact changed/deleted daily aggregate rows, merge only affected days (plus today's time-sensitive row) when the sole observed change is dailyMetric. A source/registry/series/sleep/workout change, large import, uncertain state or cold start uses the complete canonical reader; workouts still re-resolve for cross-source dedup. Lightweight input fingerprints scan daily aggregate rows, not raw sensor history. Full per-workout/day invalidation remains a future refinement.

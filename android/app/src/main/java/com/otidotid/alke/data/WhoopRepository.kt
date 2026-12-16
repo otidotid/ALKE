@@ -2422,6 +2422,15 @@ class WhoopRepository(
         }.sortedBy { it.day }
     }
 
+    /** Lightweight exact daily-input identity for Coach incremental merge. No raw sensor scans.
+     * All source rows are included in order, so deletion, edit and source substitution are visible. */
+    internal suspend fun coachDailyInputFingerprints(deviceId:String):Map<String,String> {
+        val ids=(importedSourceIds(deviceId)+computedSourceIds(deviceId)+ACTIVITY_FILE_SOURCE+HelioLab.ID).distinct()
+        return ids.flatMap { dao.days(it) }.groupBy { it.day }.mapValues { (_,rows) ->
+            rows.joinToString("\n") { it.toString() }
+        }
+    }
+
     suspend fun daysMerged(deviceId: String): List<DailyMetric> {
         val imported = unionByDay(importedSourceIds(deviceId).map { dao.days(it) })
         val computed = unionByDay(computedSourceIds(deviceId).map { dao.days(it) })

@@ -269,6 +269,9 @@ val syncRoomSchemaSnapshot = tasks.register<Sync>("syncRoomSchemaSnapshot") {
 }
 
 tasks.withType<Test>().configureEach {
+    if(project.hasProperty("alkeFullFunctional")) {
+        filter.excludeTestsMatching("com.otidotid.alke.analytics.AfibReferenceBenchmarkTest")
+    }
     // Resource-backed rendering is executed explicitly by the separate visual CI gate.
     // Preserve the original resource-free environment for existing regression tests.
     if (!project.hasProperty("visualUpscaleRender")) {

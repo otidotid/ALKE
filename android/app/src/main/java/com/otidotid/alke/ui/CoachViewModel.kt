@@ -73,6 +73,15 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _pendingNutrition = MutableStateFlow<CloudCoachClient.NutritionEstimate?>(null)
     val pendingNutrition: StateFlow<CloudCoachClient.NutritionEstimate?> = _pendingNutrition.asStateFlow()
+    private var nutritionDraftId: String? = null
+    private var nutritionDraftTime: Long? = null
+    private var savingNutrition = false
+    private fun setNutritionDraft(estimate: CloudCoachClient.NutritionEstimate?, id:String, consumedAt:Long) {
+        if (estimate == null) return
+        nutritionDraftId=id
+        nutritionDraftTime=consumedAt
+        _pendingNutrition.value=estimate
+    }
 
     private val _error = MutableStateFlow<String?>(null)
     /** Non-null when the last send failed; the UI shows it in red. Cleared on the next send. */
@@ -462,7 +471,12 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun send(ctx: Context, text: String) {
         val question = text.trim()
-        if (question.isEmpty() || _sending.value) return
+        if (question.isEmpty() || _sending.value || savingNutrition) return
+        if (_pendingNutrition.value != null && com.otidotid.alke.ai.CoachActionEngine.route(question,
+            _messages.value.lastOrNull { it.role=="user" }?.text.orEmpty()) == com.otidotid.alke.ai.CoachActionEngine.Intent.Food) {
+            _error.value="Simpan atau abaikan Nutrition Review yang masih terbuka sebelum membuat catatan makanan baru."
+            return
+        }
 
         // The master switch, checked at the EGRESS rather than only on the routes in. Every way into this
         // screen is gated, but "gated everywhere I thought of" is what #2254 already got wrong once: a
@@ -488,7 +502,20 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
 
         val appCtx = ctx.applicationContext
         _error.value = null
-        appendMessage(ChatMsg(role = "user", text = question))
+        val userTurn=ChatMsg(role = "user", text = question)
+        val requestedAt=java.time.ZonedDateTime.now()
+        val previousUser=_messages.value.lastOrNull { it.role=="user" }?.text.orEmpty()
+        val foodTime=com.otidotid.alke.ai.CoachFoodTime.resolve(question,requestedAt)
+        val priorTime=if (Regex("""(?i)\b(jam|pukul|at)\s*\d""").containsMatchIn(question)) foodTime
+            else if(com.otidotid.alke.ai.CoachFoodAction.requested(question,previousUser) &&
+                !Regex("""(?i)\b(makan|minum|ate|drank|gram|grams|porsi)\b""").containsMatchIn(question))
+                com.otidotid.alke.ai.CoachFoodTime.resolve(previousUser,requestedAt) else foodTime
+        if(com.otidotid.alke.ai.CoachFoodAction.requested(question,previousUser) && priorTime==null) {
+            _error.value="Waktu makan belum jelas atau masih di masa depan. Gunakan jam 24 jam, misalnya 07:30."
+            return
+        }
+        val consumedAt=priorTime ?: requestedAt.toEpochSecond()
+        appendMessage(userTurn)
         _sending.value = true
 
         // K1: append a placeholder assistant message, then mutate its text as chunks arrive.
@@ -505,7 +532,6 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
                 val consentNow = AiKeyStore.readConsent(appCtx)
                 _consent.value = consentNow
                 if (com.otidotid.alke.ai.ChatGptCoachClient.selected(appCtx)) {
-                    _pendingNutrition.value = null
                     val history = _messages.value.dropLast(1)
                     fun fallbackAllowed() = usesCloudCoach() &&
                         com.otidotid.alke.ai.ChatGptCoachClient.fallback(appCtx) &&
@@ -514,12 +540,11 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
                     accumulated = try {
                         kotlinx.coroutines.withTimeout(270_000L) {
                             aiCoach.chatChatGpt(appCtx, history, learnFromTurn = true,
-                                onStage = { _coachStage.value = it }, onNutritionDraft = { _pendingNutrition.value = it })
+                                onStage = { _coachStage.value = it }, onNutritionDraft = { setNutritionDraft(it,userTurn.id,consumedAt) })
                         }
                     } catch (limit: com.otidotid.alke.ai.ChatGptQuotaException) {
                         if (history.lastOrNull()?.text?.trim()?.equals("/test-connection", ignoreCase = true) == true ||
-                            com.otidotid.alke.ai.CoachBlockAction.requested(history.lastOrNull()?.text.orEmpty()) ||
-                            com.otidotid.alke.ai.CoachFoodAction.requested(history.lastOrNull()?.text.orEmpty(),history.dropLast(1).lastOrNull { it.role=="user" }?.text.orEmpty()) ||
+                            com.otidotid.alke.ai.CoachActionEngine.route(history.lastOrNull()?.text.orEmpty(),history.dropLast(1).lastOrNull { it.role=="user" }?.text.orEmpty()) != com.otidotid.alke.ai.CoachActionEngine.Intent.Chat ||
                             !fallbackAllowed()) throw limit
                         val cloudReply = aiCoach.chatCloud(
                             ctx = appCtx, history = history, conversationId = cloudConversationId,
@@ -530,7 +555,7 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
                             extraConsent = ::fallbackAllowed,
                         )
                         cloudConversationId = cloudReply.conversationId
-                        _pendingNutrition.value = cloudReply.nutrition.takeIf { cloudReply.intent == "food_log" }
+                        setNutritionDraft(cloudReply.nutrition.takeIf { cloudReply.intent == "food_log" },userTurn.id,consumedAt)
                         "Groq fallback (ChatGPT plan limit)\n\n" + cloudReply.answer
                     }
                     _messages.value = _messages.value.map { msg ->
@@ -547,7 +572,7 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
                         includeSignals = consentNow && AlkePrefs.coachSignals(appCtx),
                     )
                     cloudConversationId = cloudReply.conversationId
-                    _pendingNutrition.value = cloudReply.nutrition.takeIf { cloudReply.intent == "food_log" }
+                    setNutritionDraft(cloudReply.nutrition.takeIf { cloudReply.intent == "food_log" },userTurn.id,consumedAt)
                     accumulated = cloudReply.answer
                     _messages.value = _messages.value.map { msg ->
                         if (msg.id == placeholderId) ChatMsg(id = placeholderId, role = "assistant", text = accumulated)
@@ -557,7 +582,6 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
                     // The existing BYO-key/OpenAI/Anthropic/Gemini/Custom engine was still
                     // present but unreachable from the chat's Cloud-only dispatch path.
                     // Stream from the selected provider without persisting or exposing its key.
-                    _pendingNutrition.value = null
                     aiCoach.chatStream(
                         ctx = appCtx,
                         history = _messages.value.dropLast(1),
@@ -598,11 +622,12 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
                     _messages.value = _messages.value.filterNot { it.id == placeholderId }
                 }
                 val stage = _coachStage.value
+                android.util.Log.w("ALKE-Coach","Request failed at stage="+stage.take(120)+" type="+e.javaClass.simpleName)
                 _error.value = if (e is java.io.InterruptedIOException || e is kotlinx.coroutines.TimeoutCancellationException ||
                     e.message?.contains("timeout", ignoreCase = true) == true) {
-                    "Coach timed out" + if (stage.isBlank()) ". Please try again." else " during: $stage. Please try again."
-                } else if (stage.isNotBlank()) "$stage: " + (e.message ?: "Request failed.") else
-                    e.message ?: "Something went wrong. Please try again."
+                    "Coach timed out. Please try again."
+                } else if (e is com.otidotid.alke.ai.ChatGptQuotaException) "Coach limit reached. Please try again later."
+                else "Coach request failed. Check connection and permissions."
                 // Typed, never text-matched: the message is localized and the type is not.
                 _keyRejected.value = e is AiKeyRejectedException
             } finally {
@@ -616,19 +641,27 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissNutritionEstimate() {
+        if(savingNutrition) return
         _pendingNutrition.value = null
+        nutritionDraftId=null
+        nutritionDraftTime=null
     }
 
     fun saveNutritionEstimate(ctx: Context) {
         val estimate = _pendingNutrition.value ?: return
-        val now = System.currentTimeMillis()
+        if (savingNutrition || _sending.value) return
+        val id=nutritionDraftId ?: return
+        val now=(nutritionDraftTime ?: return)*1000L
+        savingNutrition=true
         val day = java.time.Instant.ofEpochMilli(now)
             .atZone(java.time.ZoneId.systemDefault())
             .toLocalDate()
             .toString()
         viewModelScope.launch {
+            try {
             FoodIntakeRepository.get(ctx.applicationContext).save(
                 FoodIntakeEntry(
+                    id = id,
                     localDay = day,
                     consumedAt = now / 1000L,
                     foodName = estimate.foodName,
@@ -645,9 +678,16 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
                     referenceSummary = estimate.sources.joinToString(" | ").takeIf { it.isNotBlank() },
                 ),
             )
-            _pendingNutrition.value = null
+            if (nutritionDraftId == id) {
+                _pendingNutrition.value = null
+                nutritionDraftId=null
+                nutritionDraftTime=null
+            }
             appendMessage(ChatMsg(role = "assistant", text = "Saved to Calories Intake."))
             persistMessages()
+            } catch(cancel:kotlinx.coroutines.CancellationException) { throw cancel }
+            catch(_:Exception) { _error.value="Calories Intake belum berhasil disimpan. Coba Save lagi." }
+            finally { savingNutrition=false }
         }
     }
 

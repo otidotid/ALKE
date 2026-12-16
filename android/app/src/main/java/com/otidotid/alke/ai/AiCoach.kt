@@ -116,7 +116,14 @@ class AiCoach(
         }
         val question = history.last().text
         val recentFoodUser = history.dropLast(1).lastOrNull { it.role == "user" }?.text.orEmpty()
-        if (learnFromTurn && CoachFoodAction.requested(question,recentFoodUser)) {
+        val intent = if (learnFromTurn) CoachActionEngine.route(question,recentFoodUser) else CoachActionEngine.Intent.Chat
+        if (intent == CoachActionEngine.Intent.ResolveCondition) {
+            check(allowed() && ChatGptCoachClient.selected(ctx)) { "Coach disabled." }
+            return@withContext if (PersonalCoachMemory.resolveCondition(ctx))
+                "Saya catat bahwa kondisi sebelumnya Anda nyatakan sudah pulih. Riwayatnya tetap ada. Kembali latihan secara bertahap; ini bukan penilaian medis."
+            else "Kondisi sebelumnya belum berhasil diperbarui."
+        }
+        if (intent == CoachActionEngine.Intent.Food) {
             val account = ChatGptCoachClient.sessionScope(ctx)
             fun foodAllowed() = allowed() && ChatGptCoachClient.selected(ctx) && ChatGptCoachClient.sessionScope(ctx)==account
             if (Regex("""(?i)\b(kemarin|lusa|besok|yesterday|tomorrow|minggu lalu|last week|bulan lalu|last month)\b|\d{4}-\d{2}-\d{2}""").containsMatchIn(question))
@@ -130,14 +137,14 @@ class AiCoach(
             draft.nutrition?.let(onNutritionDraft)
             return@withContext draft.answer
         }
-        if (learnFromTurn) TrainingReminderCommand.parse(question)?.let { action ->
+        if (intent is CoachActionEngine.Intent.Reminder) {
             check(allowed() && ChatGptCoachClient.selected(ctx)) { "Coach disabled." }
             onStage("Updating local ALKE reminder")
-            return@withContext TrainingBlockReminder.handle(ctx, action)
+            return@withContext TrainingBlockReminder.handle(ctx, intent.action)
         }
         // An explicit command uses a dedicated, bounded inference to resolve the agreed
         // block from the conversation, not a health report or automatic memory extraction.
-        if (learnFromTurn && CoachBlockAction.requested(question)) {
+        if (intent == CoachActionEngine.Intent.Block) {
             val version = PersonalCoachMemory.version(ctx)
             val account = ChatGptCoachClient.sessionScope(ctx)
             fun writeAllowed() = allowed() && ChatGptCoachClient.selected(ctx) &&

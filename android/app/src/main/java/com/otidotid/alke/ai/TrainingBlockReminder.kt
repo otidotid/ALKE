@@ -122,6 +122,28 @@ internal object TrainingBlockReminder {
         matches.forEach { alarms(c).cancel(pending(c,it.id)); manager(c).cancel(it.id,0) }
         return if(title==null) "Semua reminder ALKE dibatalkan." else "Reminder "+matches.single().title+" dibatalkan."
     }
+    @Synchronized private fun reschedule(c:Context,a:TrainingReminderCommand.Action.Reschedule):String {
+        val old=read(c)
+        val matches=old.filter { it.title.equals(a.target,true) || it.id.take(8).equals(a.target,true) }
+        val item=matches.singleOrNull() ?: return "Pilih satu reminder melalui nama atau ID dari list reminder."
+        val now=ZonedDateTime.now()
+        val v=a.replacement
+        val repeat=if(v.relativeMinutes!=null || v.date!=null) 0 else v.repeatDay
+        val due=when {
+            v.relativeMinutes!=null -> now.plusMinutes(v.relativeMinutes).toInstant().toEpochMilli()
+            repeat!=0 -> next(now,v.minute,repeat).toInstant().toEpochMilli()
+            else -> (v.date?:now.toLocalDate()).atTime(v.minute/60,v.minute%60).atZone(now.zone).toInstant().toEpochMilli()
+        }
+        if(due<=now.toInstant().toEpochMilli()) return "Waktu sudah lewat."
+        val updated=item.copy(due=due,minute=v.minute,repeatDay=repeat)
+        if(!write(c,old.map { if(it.id==item.id) updated else it })) return "Reminder belum diubah."
+        val exact=try { schedule(c,updated) } catch(_:Exception) {
+            write(c,old); runCatching { schedule(c,item) }; return "Reminder belum berhasil diubah."
+        }
+        return "Reminder "+item.title+" diubah ke "+time(c,updated)+"."+
+            (if(!notificationsAllowed(c)) " Aktifkan notifikasi ALKE." else "")+
+            (if(!exact) " Android dapat menunda pengingat." else "")
+    }
     @Synchronized private fun list(c:Context):String {
         val entries=read(c).sortedBy { it.due }
         if(entries.isEmpty()) return "Belum ada reminder aktif."
@@ -136,6 +158,7 @@ internal object TrainingBlockReminder {
             when {
                 x.repeatDay==0 && x.due<ms-GRACE -> null
                 x.repeatDay==0 -> x
+                x.due in (ms-GRACE)..ms -> x // retain due occurrence during a restart
                 else -> x.copy(due=next(now,x.minute,x.repeatDay).toInstant().toEpochMilli())
             }
         }
@@ -168,6 +191,7 @@ internal object TrainingBlockReminder {
         when(action) {
             is TrainingReminderCommand.Action.Create -> create(c,action)
             is TrainingReminderCommand.Action.Stop -> stop(c,action.title)
+            is TrainingReminderCommand.Action.Reschedule -> reschedule(c,action)
             TrainingReminderCommand.Action.ListAll -> list(c)
             is TrainingReminderCommand.Action.NeedTime -> action.message
         }

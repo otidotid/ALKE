@@ -1110,7 +1110,7 @@ private fun NutritionReviewCard(
             }
             Text("≈${estimate.caloriesKcal.roundToInt()} kcal", style = AlkeType.chartValueLarge, color = Palette.metricAmber)
             Text(
-                "Protein ${estimate.proteinGrams?.roundToInt() ?: 0} g · Carbs ${estimate.carbohydrateGrams?.roundToInt() ?: 0} g · Fat ${estimate.fatGrams?.roundToInt() ?: 0} g · Fiber ${estimate.fiberGrams?.roundToInt() ?: 0} g",
+                "Protein ${estimate.proteinGrams?.roundToInt()?.toString() ?: "–"} g · Carbs ${estimate.carbohydrateGrams?.roundToInt()?.toString() ?: "–"} g · Fat ${estimate.fatGrams?.roundToInt()?.toString() ?: "–"} g · Fiber ${estimate.fiberGrams?.roundToInt()?.toString() ?: "–"} g",
                 style = AlkeType.footnote,
                 color = Palette.textSecondary,
             )

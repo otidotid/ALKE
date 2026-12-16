@@ -121,6 +121,17 @@ internal object PersonalCoachMemory {
         changed()
         return true
     }
+    /** Only an explicit first-person resolution closes current symptoms; preserve history. */
+    @Synchronized fun resolveCondition(c: Context):Boolean {
+        val old=condition(c)
+        val past=prefs(c).getString("condition_history","").orEmpty()
+        val history=(past+"\n"+stamp()+": user reported recovery; prior active notes:\n"+old).trim().takeLast(12000)
+        val ok=prefs(c).edit().putString("condition_history",history)
+            .remove("condition").remove("condition_at").putString("condition_resolved_at",stamp())
+            .putString("version",UUID.randomUUID().toString()).commit()
+        if(ok) changed()
+        return ok
+    }
     @Synchronized fun clear(c: Context) {
         check(prefs(c).edit().clear().putString("version", UUID.randomUUID().toString()).commit())
         changed()
@@ -164,6 +175,7 @@ internal object PersonalCoachMemory {
     }
     fun context(c: Context): String = listOf(
         condition(c).takeIf { it.isNotBlank() }?.let { "CURRENT USER-REPORTED CONDITION (last updated " + conditionAt(c) + "; not medical clearance):\n" + it },
+        prefs(c).getString("condition_resolved_at","").orEmpty().takeIf { it.isNotBlank() && condition(c).isBlank() }?.let { "User explicitly reported recovery at $it; not medical clearance. Return gradually." },
         block(c).takeIf { it.isNotBlank() }?.let { "USER-APPROVED TRAINING BLOCK (saved " + blockAt(c) + "):\n" + it },
         notes(c).takeIf { it.isNotBlank() }?.let { "USER-REPORTED COACHING MEMORY (may be stale; corrections supersede old facts):\n" + it }
     ).filterNotNull().joinToString("\n\n")

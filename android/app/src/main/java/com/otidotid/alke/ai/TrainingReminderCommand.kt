@@ -10,6 +10,7 @@ internal object TrainingReminderCommand {
         data class Create(val title: String, val minute: Int, val date: LocalDate?, val repeatDay: Int = 0,
                           val relativeMinutes: Long? = null) : Action
         data class Stop(val title: String?) : Action
+        data class Reschedule(val target:String,val replacement:Create):Action
         data object ListAll : Action
         data class NeedTime(val message: String) : Action
     }
@@ -26,6 +27,12 @@ internal object TrainingReminderCommand {
         val q = text.trim().replace(Regex("""\s+""")," ")
         if (Regex("""\b(misalnya|contoh|hypothetically|kalau saya|how does|bagaimana cara|apa itu)\b""",RegexOption.IGNORE_CASE).containsMatchIn(q)) return null
         if (list.matches(q)) return Action.ListAll
+        val move=Regex("""^(?:ubah|ganti|geser|reschedule|move)\s+(?:reminder|pengingat)\s+(.+?)\s+(?:ke|to)\s+(.+)$""",RegexOption.IGNORE_CASE).matchEntire(q)
+        if(move!=null) {
+            val target=move.groupValues[1].trim()
+            val replacement=parse("remind "+target+" "+move.groupValues[2],now)
+            return if(replacement is Action.Create) Action.Reschedule(target,replacement) else replacement ?: need()
+        }
         cancel.find(q)?.let {
             val target = q.substring(it.range.last+1).trim().trimEnd('?','!','.')
             return if (target.isBlank()) need("Reminder mana yang ingin dihentikan? Sebutkan nama aktivitas, ID, atau semua reminder.")
@@ -83,7 +90,7 @@ internal object TrainingReminderCommand {
         if (suffix.isNotBlank()) {
             if (hour !in 1..12) return need("Gunakan format jam 24 jam atau pagi/siang/sore/malam.")
             if (suffix in setOf("pm","sore","malam","siang") && hour < 12) hour += 12
-            if (suffix in setOf("am","pagi") && hour == 12) hour = 0
+            if (suffix in setOf("am","pagi","malam") && hour == 12) hour = 0
         } else if (hour in 1..12 && m.groupValues[2].isBlank()) return need("Maksudnya jam $hour pagi atau sore? Gunakan format 24 jam agar jelas.")
         val minuteOfDay = hour*60+minute
         if ((isDaily || dayOfWeek != 0) && dateValues.isNotEmpty()) return need("Pilih jadwal berulang atau tanggal tertentu.")

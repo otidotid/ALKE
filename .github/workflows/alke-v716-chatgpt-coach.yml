@@ -65,17 +65,17 @@ jobs:
           PY
           mkdir -p android/app/src/test/resources/workout
           cp "$root/resources/workout/"*.bin android/app/src/test/resources/workout/
-      - name: Cache pinned Robolectric Android 5 and 14 runtimes
+      - name: Cache pinned Robolectric Android 5, 9, 13 and 14 runtimes
         uses: actions/cache@v4
         with:
           path: .ci-robolectric
-          key: robolectric-runtime-21-34-i6-v2
+          key: robolectric-runtime-21-28-33-34-i6-v3
       - name: Prepare verified Robolectric runtime before regression gate
         env:
           ALKE_ROBOLECTRIC_DIR: ${{ github.workspace }}/.ci-robolectric
         run: |
           set -euo pipefail
-          for version in 14-robolectric-10818077-i6 5.0.2_r3-robolectric-r0-i6; do
+          for version in 14-robolectric-10818077-i6 5.0.2_r3-robolectric-r0-i6 9-robolectric-4913185-2-i6 13-robolectric-9030017-i6; do
             jar=android-all-instrumented-$version.jar
             artifact=org/robolectric/android-all-instrumented/$version/$jar
             dir="$ALKE_ROBOLECTRIC_DIR"

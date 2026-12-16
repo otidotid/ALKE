@@ -132,6 +132,26 @@ internal object PersonalCoachMemory {
         if(ok) changed()
         return ok
     }
+    @Synchronized fun privateBackup(c:Context):org.json.JSONObject {
+        val p=prefs(c)
+        val out=org.json.JSONObject()
+        for(k in listOf("notes","condition","condition_at","condition_history","condition_resolved_at","block","block_at")) {
+            p.getString(k,null)?.let { out.put(k,it) }
+        }
+        return out
+    }
+    @Synchronized fun restorePrivate(c:Context,j:org.json.JSONObject):Boolean {
+        val limits=mapOf("notes" to 20000,"condition" to 4000,"condition_at" to 100,"condition_history" to 12000,
+            "condition_resolved_at" to 100,"block" to 8000,"block_at" to 100)
+        if(j.keys().asSequence().any { it !in limits }) return false
+        if(limits.any { (k,n)->j.has(k) && ((j.opt(k) as? String)?.length ?: Int.MAX_VALUE)>n }) return false
+        val e=prefs(c).edit()
+        // Do not restore a consent/learning switch from a different installation.
+        limits.keys.forEach { k -> if(j.has(k)) e.putString(k,j.getString(k)) else e.remove(k) }
+        val ok=e.putString("version",UUID.randomUUID().toString()).commit()
+        if(ok) changed()
+        return ok
+    }
     @Synchronized fun clear(c: Context) {
         check(prefs(c).edit().clear().putString("version", UUID.randomUUID().toString()).commit())
         changed()

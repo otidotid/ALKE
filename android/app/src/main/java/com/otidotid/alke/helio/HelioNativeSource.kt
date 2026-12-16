@@ -127,7 +127,7 @@ class HelioNativeSource(
             HelioLab.hrStatus.value = (if(channel) "Zepp channel" else "Standard BLE") + " · $received readings"
             HelioLab.liveState.update { state ->
                 val next = if (rr.isNotEmpty()) state.withRRIntervals(rr) else state
-                next.copy(heartRate=bpm, connected=true, streamingLiveHR=true)
+                next.copy(heartRate=bpm, heartRateAtElapsedMs=arrival, connected=true, streamingLiveHR=true)
             }
             live(bpm,rr)
             val now=System.currentTimeMillis()/1000

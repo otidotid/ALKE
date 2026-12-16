@@ -45,6 +45,28 @@ internal object TrainingBlockReminder {
             .put("minute",x.minute).put("repeat",x.repeatDay)) }
         return prefs(c).edit().putString("items",a.toString()).commit()
     }
+    @Synchronized fun privateBackup(c:Context):JSONArray = JSONArray(prefs(c).getString("items","[]"))
+    @Synchronized fun restorePrivate(c:Context,a:JSONArray):Boolean {
+        if(a.length()>MAX) return false
+        val items=runCatching {
+            (0 until a.length()).map { i ->
+                val j=a.getJSONObject(i)
+                val id=j.getString("id")
+                require(UUID.fromString(id).toString()==id)
+                val title=j.getString("title")
+                require(title.length in 1..240)
+                val due=j.getLong("due"); val minute=j.getInt("minute"); val repeat=j.getInt("repeat")
+                require(due>0L && minute in 0..1439 && repeat in 0..8)
+                Item(id,title,due,minute,repeat)
+            }.also { list -> require(list.map { it.id }.distinct().size==list.size) }
+        }.getOrNull() ?: return false
+        val old=read(c)
+        val now=System.currentTimeMillis()
+        if(!write(c,items.filter { it.repeatDay!=0 || it.due>now })) return false
+        old.forEach { alarms(c).cancel(pending(c,it.id)); manager(c).cancel(it.id,0) }
+        rearm(c)
+        return true
+    }
     fun count(c:Context):Int = runCatching { read(c).size }.getOrDefault(0)
     fun next(now:ZonedDateTime,minute:Int,repeatDay:Int=8):ZonedDateTime {
         require(minute in 0..1439 && repeatDay in 1..8)
@@ -128,7 +150,7 @@ internal object TrainingBlockReminder {
         val item=matches.singleOrNull() ?: return "Pilih satu reminder melalui nama atau ID dari list reminder."
         val now=ZonedDateTime.now()
         val v=a.replacement
-        val repeat=if(v.relativeMinutes!=null || v.date!=null) 0 else v.repeatDay
+        val repeat=if(a.keepRecurrence) item.repeatDay else if(v.relativeMinutes!=null || v.date!=null) 0 else v.repeatDay
         val due=when {
             v.relativeMinutes!=null -> now.plusMinutes(v.relativeMinutes).toInstant().toEpochMilli()
             repeat!=0 -> next(now,v.minute,repeat).toInstant().toEpochMilli()

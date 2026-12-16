@@ -48,10 +48,15 @@ internal object SleepHypopneaData {
         context: Context,
         activeStrapId: String,
         wakeTs: Long,
+        expectedStart:Long?=null,
     ): SleepHypopneaRiskEngine.Assessment? {
         if (wakeTs <= 0L) return null
         val saved = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(resultKey(activeStrapId, wakeTs), null) ?: return null
+        if(expectedStart!=null) {
+            val fields=saved.split('|')
+            if(fields.getOrNull(1)?.toLongOrNull()!=expectedStart || fields.getOrNull(2)?.toLongOrNull()!=wakeTs) return null
+        }
         val risk = runCatching { SleepHypopneaRiskEngine.Risk.valueOf(saved.substringBefore('|')) }.getOrNull()
             ?: return null
         return if (risk == SleepHypopneaRiskEngine.Risk.LOW ||
@@ -76,9 +81,9 @@ internal object SleepHypopneaData {
         if (!assessment.isReady) return
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val key = resultKey(activeStrapId, wakeTs)
-        // Never revise a completed wake-day during an unrelated sync. Only the
-        // following morning (a different key) can produce a new classification.
-        if (prefs.contains(key)) return
+        // Same canonical bounds remain pinned; a corrected canonical window may replace
+        // the previous result only once an eligible assessment is actually available.
+        if (cached(context,activeStrapId,wakeTs,startTs)!=null) return
         val saved = listOf(assessment.risk.name, startTs, wakeTs, assessment.cvhrPatternsPerHour ?: "",
             assessment.validMinutes, assessment.usedRr, assessment.source.orEmpty(),
             assessment.spo2Samples, assessment.respiratorySamples, assessment.partialCoverage,
@@ -175,7 +180,7 @@ internal object SleepHypopneaData {
             )
         }
         // Pinned classifications take priority over ongoing daytime BLE offload.
-        cached(context, activeStrapId, endTs)?.let { return@withContext it }
+        cached(context, activeStrapId, endTs,startTs)?.let { return@withContext it }
 
         if (syncInProgress) return@withContext SleepHypopneaRiskEngine.Assessment(
             SleepHypopneaRiskEngine.Risk.WAITING,
@@ -275,7 +280,7 @@ internal object SleepHypopneaData {
         if (!canPin()) return@withContext SleepHypopneaRiskEngine.Assessment(SleepHypopneaRiskEngine.Risk.WAITING)
         if (!persistResult) return@withContext result
         pinCompleted(context, activeStrapId, endTs, result, startTs)
-        cached(context, activeStrapId, endTs) ?: result
+        cached(context, activeStrapId, endTs,startTs) ?: result
     }
 }
 

@@ -10,7 +10,7 @@ internal object TrainingReminderCommand {
         data class Create(val title: String, val minute: Int, val date: LocalDate?, val repeatDay: Int = 0,
                           val relativeMinutes: Long? = null) : Action
         data class Stop(val title: String?) : Action
-        data class Reschedule(val target:String,val replacement:Create):Action
+        data class Reschedule(val target:String,val replacement:Create,val keepRecurrence:Boolean=false):Action
         data object ListAll : Action
         data class NeedTime(val message: String) : Action
     }
@@ -31,7 +31,7 @@ internal object TrainingReminderCommand {
         if(move!=null) {
             val target=move.groupValues[1].trim()
             val replacement=parse("remind "+target+" "+move.groupValues[2],now)
-            return if(replacement is Action.Create) Action.Reschedule(target,replacement) else replacement ?: need()
+            return if(replacement is Action.Create) Action.Reschedule(target,replacement,!dates.containsMatchIn(move.groupValues[2]) && !daily.containsMatchIn(move.groupValues[2]) && !weekly.containsMatchIn(move.groupValues[2]) && replacement.relativeMinutes==null) else replacement ?: need()
         }
         cancel.find(q)?.let {
             val target = q.substring(it.range.last+1).trim().trimEnd('?','!','.')

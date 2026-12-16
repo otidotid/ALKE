@@ -276,7 +276,7 @@ object DataBackup {
      * Throws on failure so the caller can surface the message in a toast/snackbar.
      */
     @Throws(IOException::class)
-    fun exportTo(context: Context, uri: Uri): ExportOutcome {
+    fun exportTo(context: Context, uri: Uri, includePrivateCoach:Boolean=false): ExportOutcome {
         val appContext = context.applicationContext
 
         // Fold the WAL back into the main file so the snapshot is complete.
@@ -316,7 +316,7 @@ object DataBackup {
         sqliteQuickCheckFailure(foodFile)?.let { complaint ->
             throw IOException("Food history database failed validation: ${readableComplaint(complaint)}")
         }
-        val settingsJson = BackupSettingsBridge.snapshotJson(appContext)
+        val settingsJson = BackupSettingsBridge.snapshotJson(appContext,includePrivateCoach)
         // #1410: build provenance for this export — which build wrote the file.
         val manifestJson = BackupManifest.json(
             appVersion = com.otidotid.alke.BuildConfig.VERSION_NAME,
@@ -422,7 +422,7 @@ object DataBackup {
      * On any error the current database is left exactly as it was. On success the caller
      * MUST instruct the user to fully restart the app.
      */
-    fun importFrom(context: Context, uri: Uri, allowOversize: Boolean = false): ImportResult {
+    fun importFrom(context: Context, uri: Uri, allowOversize: Boolean = false, restorePrivateCoach:Boolean=false): ImportResult {
         val appContext = context.applicationContext
         val resolver = appContext.contentResolver
 
@@ -675,7 +675,7 @@ object DataBackup {
         //    "fewer keys applied" inside the codec and can never fail the restore.
         if (tempSettings.exists()) {
             runCatching {
-                BackupSettingsBridge.apply(appContext, tempSettings.readText(Charsets.UTF_8))
+                BackupSettingsBridge.apply(appContext, tempSettings.readText(Charsets.UTF_8),restorePrivateCoach)
             }
             tempSettings.delete()
         }

@@ -283,7 +283,7 @@ object BackupSettingsBridge {
     private const val JOURNAL_LEGACY_HIDDEN_PREF = "alke.journalHiddenQuestions"
 
     /** The whitelisted, user-SET settings of this device as the `settings.json` string, or null. */
-    fun snapshotJson(context: Context): String? {
+    fun snapshotJson(context: Context, includePrivateCoach:Boolean=false): String? {
         val values = LinkedHashMap<String, Any>()
         val profile = ProfileStore.from(context)
         values.putAll(profile.backupSnapshot())
@@ -354,7 +354,14 @@ object BackupSettingsBridge {
             }.getOrDefault(emptyList())
             if (names.isNotEmpty()) values["journal.customBehaviors"] = names.joinToString("\n")
         }
-        return BackupSettingsCodec.encode(values)
+        val ordinary=BackupSettingsCodec.encode(values)
+        if(!includePrivateCoach) return ordinary
+        val json=JSONObject(ordinary ?: "{}")
+        json.put("alke.privateCoach.v1",JSONObject()
+            .put("memory",com.otidotid.alke.ai.PersonalCoachMemory.privateBackup(context))
+            .put("plan",com.otidotid.alke.ai.PersonalCoachPlan.privateBackup(context))
+            .put("reminders",com.otidotid.alke.ai.TrainingBlockReminder.privateBackup(context)))
+        return json.toString()
     }
 
     /**
@@ -363,7 +370,14 @@ object BackupSettingsBridge {
      * from the payload leave the device's current values alone; the profile setters clamp to their
      * normal ranges, so a hand-edited payload can't write absurd values.
      */
-    fun apply(context: Context, json: String) {
+    fun apply(context: Context, json: String, restorePrivateCoach:Boolean=false) {
+        if(restorePrivateCoach) {
+            JSONObject(json).optJSONObject("alke.privateCoach.v1")?.let { payload ->
+                payload.optJSONObject("memory")?.let { check(com.otidotid.alke.ai.PersonalCoachMemory.restorePrivate(context,it)) }
+                payload.optJSONObject("plan")?.let { check(com.otidotid.alke.ai.PersonalCoachPlan.restorePrivate(context,it)) }
+                payload.optJSONArray("reminders")?.let { check(com.otidotid.alke.ai.TrainingBlockReminder.restorePrivate(context,it)) }
+            }
+        }
         val values = BackupSettingsCodec.decode(json)
         if (values.isEmpty()) return
 

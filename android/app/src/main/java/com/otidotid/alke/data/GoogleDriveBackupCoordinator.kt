@@ -36,7 +36,7 @@ internal class GoogleDriveBackupCoordinator(
                 "${appContext.packageName}.fileprovider",
                 backupFile,
             )
-            DataBackup.exportTo(appContext, uri)
+            DataBackup.exportTo(appContext, uri, includePrivateCoach=passphrase!=null)
             check(backupFile.isFile && backupFile.length() > 0L) {
                 "ALKE created an empty local backup."
             }
@@ -170,7 +170,7 @@ internal class GoogleDriveBackupCoordinator(
                 restoreFile,
             )
             RestoreOutcome(
-                result = DataBackup.importFrom(appContext, restoreUri),
+                result = DataBackup.importFrom(appContext, restoreUri, restorePrivateCoach=backup.encrypted),
                 safetySnapshot = safetySnapshot,
             )
         } catch (failure: Throwable) {

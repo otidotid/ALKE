@@ -26,6 +26,17 @@ object PersonalCoachPlan {
             .commit()) { "Could not save training plan." }
         changed()
     }
+    internal fun privateBackup(ctx:Context)=org.json.JSONObject().put("plan",read(ctx)).put("updated_at",updatedAt(ctx))
+    @Synchronized internal fun restorePrivate(ctx:Context,j:org.json.JSONObject):Boolean {
+        val text=j.opt("plan") as? String ?: return false
+        val at=j.opt("updated_at") as? String ?: return false
+        if(text.length>MAX_PLAN_CHARS||at.length>100) return false
+        val ok=prefs(ctx).edit().putString("plan",text).putString("updated_at",at)
+            .putBoolean("monitoring",false).remove("review").remove("review_at").remove("review_context")
+            .remove("last_attempt").remove("weekly_at").commit()
+        if(ok) changed()
+        return ok
+    }
     fun context(ctx: Context): String = read(ctx).takeIf { it.isNotBlank() }?.let {
         "User-approved training plan (saved " + updatedAt(ctx) + "):\n" + it
     }.orEmpty()

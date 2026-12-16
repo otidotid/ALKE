@@ -987,18 +987,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // so a disconnect cannot blend the last WHOOP samples into a new Helio reading.
         viewModelScope.launch {
             var previousProvider: com.otidotid.alke.helio.HelioWearablePolicy.Provider? = null
-            combine(whoopLive, helioLive, _activeWorkout.map { it != null }.distinctUntilChanged(), activeStrapIdFlow) { whoop, helio, workout, activeId ->
+            var previousArrival=0L
+            val clock=kotlinx.coroutines.flow.flow {
+                while(true) { emit(android.os.SystemClock.elapsedRealtime()); delay(2000L) }
+            }
+            combine(whoopLive, helioLive, _activeWorkout.map { it != null }.distinctUntilChanged(), activeStrapIdFlow, clock) { whoop, helio, workout, activeId, tick ->
+                val now=maxOf(tick,android.os.SystemClock.elapsedRealtime())
                 val useHelio = com.otidotid.alke.helio.HelioLab.enabled &&
                     (activeId == com.otidotid.alke.helio.HelioLab.ID || activeIsWhoop.value)
-                if (useHelio) com.otidotid.alke.helio.HelioWearablePolicy.selectHr(whoop, helio, workout)
-                else whoop.heartRate?.let { com.otidotid.alke.helio.HelioWearablePolicy.SelectedHr(
-                    com.otidotid.alke.helio.HelioWearablePolicy.Provider.WHOOP, it) }
+                if (useHelio) com.otidotid.alke.helio.HelioWearablePolicy.selectHr(whoop, helio, workout,now)
+                else com.otidotid.alke.helio.HelioWearablePolicy.freshBpm(whoop,now)?.let { com.otidotid.alke.helio.HelioWearablePolicy.SelectedHr(
+                    com.otidotid.alke.helio.HelioWearablePolicy.Provider.WHOOP, it,whoop.heartRateAtElapsedMs) }
             }.collect { selected ->
-                if (selected?.provider != previousProvider) resetSmoothing()
-                previousProvider = selected?.provider
-                if (selected == null) resetSmoothing()
-                else ingestHr(selected.bpm)
-                coachZone(whoopLive.value)
+                val providerChanged=selected?.provider!=previousProvider
+                if(providerChanged) { resetSmoothing(); previousArrival=0L }
+                previousProvider=selected?.provider
+                if(selected==null) { resetSmoothing(); previousArrival=0L }
+                else if(selected.arrivalMs!=previousArrival || providerChanged) {
+                    previousArrival=selected.arrivalMs
+                    ingestHr(selected.bpm)
+                    coachZone(whoopLive.value)
+                }
             }
         }
         // Multi-WHOOP identity adoption: feed the connected strap's BLE address into the coordinator so the

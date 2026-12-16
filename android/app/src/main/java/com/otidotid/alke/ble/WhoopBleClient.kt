@@ -314,6 +314,8 @@ data class LiveState(
     val sustainedEmptyOffload: Boolean = false,
     /** ALKE automatic off-wrist power overlay; not a firmware power-mode assertion. */
     val autoWearPowerSaving: Boolean = false,
+    // Monotonic arrival of an actual live sample, never a history/offload timestamp.
+    val heartRateAtElapsedMs: Long = 0L,
 ) {
     /** Set the fresh-packet [rr] AND append the valid intervals onto the bounded [rrRecent] rolling
      *  buffer (oldest fall off first). Non-positive sentinels are dropped from the rolling buffer.
@@ -329,7 +331,7 @@ data class LiveState(
     /** Blank all live biometric readouts (HR + R-R + the rolling buffer) so a stale heart rate or R-R
      *  strip can't outlive the link. Applied on disconnect alongside the charging/bond clears. Twin of
      *  macOS LiveState.clearBiometrics (PR#191). */
-    fun clearedBiometrics(): LiveState = copy(heartRate = null, rr = emptyList(), rrRecent = emptyList(),
+    fun clearedBiometrics(): LiveState = copy(heartRate = null, heartRateAtElapsedMs = 0L, rr = emptyList(), rrRecent = emptyList(),
                                               streamingLiveHR = false)   // #56: a dropped link is no longer streaming
 }
 
@@ -2314,10 +2316,7 @@ class WhoopBleClient(
             // fires whenever ANY of the three isn't at its target, so the connected/streamingLiveHR
             // transitions are never missed (matches the WHOOP live-HR paths).
             liveWidgetSample(hr)
-            val s = _state.value
-            if (s.heartRate != hr || !s.connected || !s.streamingLiveHR) {
-                _state.update { it.copy(heartRate = hr, connected = true, streamingLiveHR = true) }
-            }
+            _state.update { it.copy(heartRate = hr, heartRateAtElapsedMs = android.os.SystemClock.elapsedRealtime(), connected = true, streamingLiveHR = true) }
         }
     }
 
@@ -8719,7 +8718,7 @@ class WhoopBleClient(
                     if (hr in 30..220 && !replayedOffload) {
                         noteLiveHr()
                         liveWidgetSample(hr)
-                        if (_state.value.heartRate != hr) _state.update { it.copy(heartRate = hr) }
+                        _state.update { it.copy(heartRate = hr, heartRateAtElapsedMs = android.os.SystemClock.elapsedRealtime()) }
                     }
                 }
                 // The realtime stream usually reports rr_count=0; only update R-R when this frame
@@ -9260,7 +9259,7 @@ class WhoopBleClient(
             // transition below stays UNCONDITIONAL: it must still fire once even while HR sits steady.
             noteLiveHr()
             liveWidgetSample(hr)
-            if (_state.value.heartRate != hr) _state.update { it.copy(heartRate = hr) }
+            _state.update { it.copy(heartRate = hr, heartRateAtElapsedMs = android.os.SystemClock.elapsedRealtime()) }
             // EXPERIMENTAL WHOOP 5.0/MG: there is no confirmed-write bond for a 5/MG strap, so once
             // live HR actually streams over the standard profile we treat the link as established —
             // otherwise the UI sits on "Connecting…" forever even though data is flowing (issue #8).

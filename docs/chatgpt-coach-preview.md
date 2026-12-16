@@ -47,3 +47,10 @@ https://openai.com/policies/sign-in-with-chatgpt-terms/
 - v719 restores ChatGPT food logging using the existing Nutrition Review and Calories Intake save path. No automatic database write or Groq duplicate call. Casual Indonesian food-log commands tested. Today-only draft; other dates use existing Food Log. Chat display shows only Thinking, model/stage stays internal until error diagnosis.
 
 - Removed duplicate Coach/provider header and stage text from Thinking indicator. Nutrition follow-up uses recent user food messages rather than latest turn alone. Voice: Android recognition service visibility, Indonesian speech locale, current draft preserved, terminal callbacks reset recording state, system speech fallback explicitly consented (may process audio online). Device speech service still required; physical validation pending.
+
+## v720 stability audit work
+- Typed local action routing and explicit user-reported condition recovery; fixed-id food save and captured consumption time, reminder re-arm and reschedule.
+- Live HR monotonic arrival timestamp for WHOOP, external streams and Helio; expired values excluded from selection and repeated sample arrivals not fabricated by ticker.
+- Sleep breathing verdict may be replaced after canonical bounds correction; same window still pinned. Clinical screening algorithms unchanged.
+- Passphrase-encrypted Google Drive backup includes allowlisted private coach memory, plan and reminder entries; legacy/default plain backup does not export private coach preferences. Login/session credentials and automatic monitoring consent not restored. Private restore requires end-to-end verification.
+- Full Personal unit suite requested, research and resource-backed visual gate separate. Device and upgrade verification pending. Storage retention unchanged.

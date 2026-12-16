@@ -45,8 +45,8 @@ android {
         minSdk = 26
         targetSdk = 34
         // ALKE Alpha 1: user-test build; no production signing or data migration changes.
-        versionCode = 719
-        versionName = "1.0.0-alpha.23.29-coach-block-actions"
+        versionCode = 720
+        versionName = "1.0.0-alpha.23.30-stability-intelligence"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "CLOUD_COACH_BASE_URL", "\"${cloudCoachBaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
@@ -269,6 +269,9 @@ val syncRoomSchemaSnapshot = tasks.register<Sync>("syncRoomSchemaSnapshot") {
 }
 
 tasks.withType<Test>().configureEach {
+    if(project.hasProperty("alkeFullFunctional")) {
+        filter.excludeTestsMatching("com.otidotid.alke.analytics.AfibReferenceBenchmarkTest")
+    }
     // Resource-backed rendering is executed explicitly by the separate visual CI gate.
     // Preserve the original resource-free environment for existing regression tests.
     if (!project.hasProperty("visualUpscaleRender")) {

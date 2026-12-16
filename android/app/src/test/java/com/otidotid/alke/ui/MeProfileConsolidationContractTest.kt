@@ -53,8 +53,13 @@ class MeProfileConsolidationContractTest {
         assertTrue(premium.contains("Icon(icon, contentDescription=null"))
         assertTrue(premium.contains("PremiumLink(\"Wearable devices\",status,onClick, icon = Icons.Filled.Sensors)"))
         val sleep = source("SleepHypopneaCard.kt")
-        val missing = sleep.substringAfter("if (!compact && !assessment.isReady) {").substringBefore("Icon(")
-        assertTrue(missing.contains("R.string.sleep_hypopnea_risk_title"))
-        assertFalse(missing.contains("riskLabel(risk)"))
+        val card = sleep.substringAfter("fun SleepHypopneaCard(").substringBefore("fun SleepBreathingExpandableCard(")
+        assertTrue(card.contains("Hypopnea Risk"))
+        assertTrue(card.contains("Sleep Apnea Risk"))
+        assertTrue(card.contains("SleepBreathingInsight.hypopneaLabel()"))
+        assertTrue(card.contains("SleepBreathingInsight.apneaLabel(assessment)"))
+        val interpretation=source("SleepBreathingInsight.kt")
+        assertTrue(interpretation.contains("fun hypopneaLabel(): String = \"Not assessed\""))
+        assertTrue(interpretation.contains("if (a.isReady) a.risk.name else \"—\""))
     }
 }

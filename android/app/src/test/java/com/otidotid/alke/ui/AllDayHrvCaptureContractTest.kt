@@ -20,7 +20,13 @@ class AllDayHrvCaptureContractTest {
         val vm=source("ui/AppViewModel.kt")
         val ble=source("ble/WhoopBleClient.kt")
         assertTrue(vm.contains("private fun continuousHrvEffective(): Boolean =\n        AlkePrefs.backgroundConnection(appContext)"))
-        assertTrue(ble.contains("private fun continuousCaptureWantsNow(): Boolean = keepStreamForData"))
+        assertTrue(ble.contains("WhoopAutoWearPower.backgroundCapture(keepStreamForData, _state.value.autoWearPowerSaving)"))
+        // User-approved automatic off-wrist overlay; neither clock nor battery level can narrow capture.
+        val power=source("ble/WhoopAutoWearPower.kt")
+        assertTrue(power.contains("requested && !autoSaving"))
+        val capture=ble.substringAfter("private fun continuousCaptureWantsNow(): Boolean =").substringBefore("/**")
+        assertFalse(capture.contains("batteryPct"))
+        assertFalse(capture.contains("LocalTime"))
         assertFalse(vm.contains("AlkePrefs.pauseHrvOnPowerSave(appContext)"))
         assertFalse(vm.contains("AlkePrefs.continuousHrv(appContext)"))
     }

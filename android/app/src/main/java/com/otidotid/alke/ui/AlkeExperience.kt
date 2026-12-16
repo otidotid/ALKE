@@ -756,11 +756,15 @@ private fun AlkeHeartRatePreview(vm: AppViewModel, onOpen: () -> Unit) {
         }
     }
     // A connected off-wrist WHOOP must not mask a valid Helio stream.
+    val hrClock by produceState(android.os.SystemClock.elapsedRealtime()) {
+        while (true) { delay(2_000L); value = android.os.SystemClock.elapsedRealtime() }
+    }
+    val nowElapsed = maxOf(hrClock, android.os.SystemClock.elapsedRealtime())
     val currentBpm = if (allowHelio && activeId == helioId)
         TodayHrReadout.liveBpm(helio, whoop.takeIf { activeIsWhoop },
-            alternateOffWrist = whoop.autoWearPowerSaving)
+            alternateOffWrist = whoop.autoWearPowerSaving, nowElapsed = nowElapsed)
     else TodayHrReadout.liveBpm(whoop, helio.takeIf { allowHelio },
-        primaryOffWrist = whoop.autoWearPowerSaving)
+        primaryOffWrist = whoop.autoWearPowerSaving, nowElapsed = nowElapsed)
     val shownBpm = currentBpm ?: stored?.bpm
     val label = when {
         currentBpm != null -> "LIVE · WEARABLE CONNECTED"

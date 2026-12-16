@@ -2391,13 +2391,7 @@ object IntelligenceEngine {
         }
         // Independent candidate projection. Keep legacy estimate/scoring intact and never
         // turn a missing wear history or a projection failure into an analytics failure.
-        try {
-            WearAwareStepsProjection.refresh(repo, importedDeviceId, stepsCal, System.currentTimeMillis()/1000L)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            diag("Wear-aware steps projection unavailable: " + e.javaClass.simpleName)
-        }
+        refreshOptionalWearProjection(repo, importedDeviceId, stepsCal, diag)
         // Steps test mode: emit the WHOOP-4 motion-volume calibration trace (per-day points + the fitted /
         // manual / withheld calibration state) and a per-day estimate line, tagged .steps. Only when the mode
         // is on (the sink is non-null), so the default path emits zero .steps lines here. The trace reuses
@@ -2420,6 +2414,20 @@ object IntelligenceEngine {
         }
         postLoop.mark("steps")
         diag(AnalysisPhaseTally.logLine("persistSteps", postLoop.phases))
+    }
+
+    /** Optional projection failure cannot interrupt legacy scoring; cancellation must propagate. */
+    private suspend fun refreshOptionalWearProjection(
+        repo: WhoopRepository, importedDeviceId: String,
+        stepsCal: StepsEstimateEngine.Calibration?, diag: (String) -> Unit,
+    ) {
+        try {
+            WearAwareStepsProjection.refresh(repo, importedDeviceId, stepsCal, System.currentTimeMillis()/1000L)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            diag("Wear-aware steps projection unavailable: " + e.javaClass.simpleName)
+        }
     }
 
     /**

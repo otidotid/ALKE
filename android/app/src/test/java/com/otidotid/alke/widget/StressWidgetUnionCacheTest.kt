@@ -38,6 +38,11 @@ class StressWidgetUnionCacheTest {
             ) { _, method, args ->
                 when (method.name) {
                     "pairedDevices" -> registered.map(::device)
+                    "eventsByKind" -> {
+                        assertEquals(com.otidotid.alke.helio.HelioLab.ID, args[0])
+                        assertTrue(args[1] in setOf("helio_minute_steps","helio_minute_wear","helio_activity_detail"))
+                        emptyList<com.otidotid.alke.data.EventRow>()
+                    }
                     "countHrInWindow", "maxHrTsInWindow", "hrSamples" -> {
                         val id = args[0] as String
                         val from = args[1] as Long

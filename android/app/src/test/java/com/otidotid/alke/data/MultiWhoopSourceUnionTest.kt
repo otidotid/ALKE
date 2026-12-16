@@ -57,6 +57,7 @@ class MultiWhoopSourceUnionTest {
     ) { _, method, args ->
         val id = args?.getOrNull(0) as? String
         when (method.name) {
+            "pairedDevices" -> emptyList<PairedDeviceRow>()
             "latestHrSampleTs" -> latestHrById[id]
             else -> throw UnsupportedOperationException(method.name)
         }

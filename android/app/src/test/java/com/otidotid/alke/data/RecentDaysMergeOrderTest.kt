@@ -89,7 +89,8 @@ class RecentDaysMergeOrderTest {
         val dashboard = repository.recentDaysMergedFlow("my-whoop").first()
         assertEquals(90, dashboard.size)
         assertEquals(history.takeLast(90), dashboard)
-        assertEquals(listOf(90, 90, 90), requestedCaps)
+        // Imported, computed, activity-file, and Helio each have an independently bounded read.
+        assertEquals(listOf(90, 90, 90, 90), requestedCaps)
         assertEquals(history, repository.daysMerged("my-whoop"))
         assertEquals(730, history.size)
     }

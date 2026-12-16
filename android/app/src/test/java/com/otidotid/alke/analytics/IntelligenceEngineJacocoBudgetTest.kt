@@ -103,6 +103,7 @@ class IntelligenceEngineJacocoBudgetTest {
             "calibration" to Regex("""\bStepsFusionProduction\s*\.\s*calibrate\s*\("""),
             "step upsert" to Regex("""\brepo\s*\.\s*publishLocalSteps\s*\(\s*computedId\s*,\s*estRows\s*\)"""),
             "calibration persistence" to Regex("""\bpersistStepsCalibration\s*\("""),
+            "independent wear projection" to Regex("""\brefreshOptionalWearProjection\s*\("""),
             "calibration trace" to Regex("""\bStepsEstimateEngineTrace\s*\.\s*calibrationTrace\s*\("""),
         )
         var previous = -1
@@ -169,6 +170,13 @@ class IntelligenceEngineJacocoBudgetTest {
         assertTrue("the phase line must be emitted after every phase it times",
             phaseLine > stepsEstimateTraces.single())
 
+        val optionalDecl = requireExactlyOne(code, Regex("""private\s+suspend\s+fun\s+refreshOptionalWearProjection\s*\("""))
+        val optionalOpen = code.indexOf('{', optionalDecl)
+        val optionalBody = code.substring(optionalOpen, matchingBrace(code, optionalOpen) + 1)
+        requireExactlyOne(optionalBody, Regex("""\bWearAwareStepsProjection\s*\.\s*refresh\s*\("""))
+        assertTrue("Optional projection must propagate cancellation", Regex("""catch\s*\(\s*e\s*:\s*kotlinx\.coroutines\.CancellationException\s*\)\s*\{\s*throw\s+e""").containsMatchIn(optionalBody))
+        assertEquals("Optional projection only catches cancellation and ordinary exceptions", 2,
+            Regex("""\bcatch\s*\(""").findAll(optionalBody).count())
         val forbidden = listOf("withContext", "async", "launch", "coroutineScope", "supervisorScope")
         for (name in forbidden) {
             assertTrue(
@@ -215,8 +223,10 @@ class IntelligenceEngineJacocoBudgetTest {
         assertEquals("the motion readout belongs between the reads and the fit",
             "diag", events[calibration - 1])
         assertEquals("diag", events.last())
-        assertTrue("calibration trace must follow persistence callback",
-            events.subList(calibration + 1, events.size - 1).all { it == "trace" })
+        assertEquals("optional wear projection follows the legacy calibration callback",
+            "registry", events[calibration + 1])
+        assertTrue("calibration trace must follow persistence callback and optional projection",
+            events.subList(calibration + 2, events.size - 1).all { it == "trace" })
         assertTrue("manual calibration must emit a trace", events.size > calibration + 2)
 
         val sentinel = IllegalStateException("apple read failed")
@@ -337,6 +347,10 @@ class IntelligenceEngineJacocoBudgetTest {
                     if (appleFailure != null) throw appleFailure
                     emptyList<Any>()
                 }
+                "pairedDevices" -> {
+                    events.add("registry")
+                    emptyList<com.otidotid.alke.data.PairedDeviceRow>()
+                }
                 "gravitySamples" -> {
                     events.add("gravity")
                     emptyList<Any>()
@@ -368,6 +382,7 @@ class IntelligenceEngineJacocoBudgetTest {
         // Omitting the computed reads would no longer guard the history used by the backfill.
         listOf("strap", "my-whoop", "strap-alke", "my-whoop-alke", "activity-file").forEach { add("days:$it") }
         listOf("strap-alke", "my-whoop-alke").forEach { add("edits:$it") }
+        add("days:amazfit-helio-lab")
         add("diag")
     }
 

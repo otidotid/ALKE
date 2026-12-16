@@ -24,9 +24,13 @@ class AlkeAlpha5ExperienceContractTest {
     @Test fun todayShowsRecordedOrConnectedHeartRateNotAnInvented24HourSubtitle() {
         val ui = source("src/main/java/com/otidotid/alke/ui/AlkeExperience.kt")
         assertTrue(ui.contains("private fun AlkeHeartRatePreview("))
-        assertTrue(ui.contains("vm.repo.latestHr(activeId)"))
-        assertTrue(ui.contains("live.heartRate?.takeIf"))
-        assertTrue(ui.contains("if (live.connected)"))
+        val preview = ui.substringAfter("private fun AlkeHeartRatePreview(").substringBefore("@Composable")
+        assertTrue(preview.contains("vm.repo.latestValidTodayHr(activeId,"))
+        assertTrue(preview.contains("TodayHrReadout.liveBpm("))
+        assertTrue(preview.contains("nowElapsed = nowElapsed"))
+        assertTrue(preview.contains("primaryOffWrist = whoop.autoWearPowerSaving"))
+        assertTrue(preview.contains("val shownBpm = currentBpm ?: stored?.bpm"))
+        assertTrue(preview.contains("currentBpm != null -> \"LIVE · WEARABLE CONNECTED\""))
         assertTrue(ui.contains("LAST RECORDED"))
         assertTrue(ui.contains("AWAITING HEART-RATE DATA"))
         assertTrue(ui.contains("AlkeHeartRatePreview(vm, onHeartRateTimeline)"))
@@ -177,8 +181,9 @@ class AlkeAlpha5ExperienceContractTest {
         val detail = health.substring(health.indexOf("private fun FitnessAgeDetailExperience("),
             health.indexOf("private fun FitnessAgeDetailFactor("))
         assertTrue(detail.contains("SectionHeader(\"Trend View\""))
+        assertTrue(detail.contains("MetricHistoryLink(\"Fitness Age\", ordered"))
         assertTrue(detail.indexOf("SectionHeader(\"Trend View\"") <
-            detail.indexOf("SectionHeader(\"History\""))
+            detail.indexOf("MetricHistoryLink(\"Fitness Age\", ordered"))
         assertFalse(detail.contains("FitnessAgeDetailFactor("))
         assertFalse(detail.contains("SectionHeader(\"Fitness Factors\""))
         // Original downstream module data and HR/Today remain reachable.

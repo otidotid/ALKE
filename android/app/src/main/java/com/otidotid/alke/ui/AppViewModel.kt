@@ -1,5 +1,6 @@
 ﻿package com.otidotid.alke.ui
 
+import com.otidotid.alke.helio.StrapHaptics
 import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
@@ -554,6 +555,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _activeWorkout = MutableStateFlow<ActiveWorkout?>(null)
     val whoopLive: StateFlow<LiveState> = ble.state
     val helioLive: StateFlow<LiveState> = com.otidotid.alke.helio.HelioLab.liveState
+    internal val hapticTarget = combine(
+        whoopLive, helioLive, StrapHaptics.ready, _activeWorkout,
+        kotlinx.coroutines.flow.flow { while (true) { emit(Unit); delay(1000L) } }
+    ) { whoop, _, _, workout, _ -> StrapHaptics.target(whoop, workout != null) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     val live: StateFlow<LiveState> = combine(whoopLive, helioLive, activeStrapIdFlow) { whoop, helio, activeId ->
         if (activeId == com.otidotid.alke.helio.HelioLab.ID) helio
         else whoop.copy(
@@ -3191,9 +3198,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         ble.armStrapAlarm(epochSec)
     }
 
-    /** Fire a haptic buzz on the strap (requires a bonded connection). Scheduled cues only; for a
+    /** Fire a haptic buzz on the worn strap. Scheduled cues only; for a
      *  user-facing "buzz the strap now" action use [buzzStrapOnce] instead (#921). */
-    fun buzz(loops: Int = 2) = ble.buzz(loops)
+    fun buzz(loops: Int = 2) = StrapHaptics.buzz(ble, loops, _activeWorkout.value != null)
 
     /** #haptics (#1115 offshoot): an IN-SESSION cue buzz, GATED by its per-event [HapticPrefs] toggle
      *  (default-off / opt-in, migrated-on for existing installs). Each in-session cue site passes its
@@ -3202,12 +3209,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *  [buzzStrapOnce] remain for ambient cues (which carry their own existing gates) and explicit user
      *  buzzes (the Live-screen button, settings test), which are deliberately NOT default-off. */
     fun buzz(loops: Int, gate: String) {
-        if (HapticPrefs.enabled(appContext, gate)) ble.buzz(loops)
+        if (HapticPrefs.enabled(appContext, gate)) {
+            StrapHaptics.buzz(ble, loops, _activeWorkout.value != null ||
+                gate == HapticPrefs.WORKOUT || gate == HapticPrefs.INTERVALS || gate == HapticPrefs.LIVE_SESSION)
+        }
     }
 
     /** One-shot user buzz (#921): the confirmed pattern + RUN_ALARM sequence, written acknowledged
      *  (RUN_ALARM only where the family gate allows it). Drives the Live-screen Buzz button. */
-    fun buzzStrapOnce() = ble.buzzStrapOnce()
+    fun buzzStrapOnce() = StrapHaptics.buzz(ble, 3, _activeWorkout.value != null, manual = true)
 
     /** Tell the strap to stop an in-progress haptic pattern (#769). Best-effort; no-op when not connected
      *  or on a 5/MG (cmd 122 isn't confirmed on its 0x13 path). Used by the Breathe session teardown. */
@@ -3425,7 +3435,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *  Fires once per zone change; mirrors macOS AppModel.coachZone. The buzz decision is the pure
      *  [zoneCoachBuzzLoops] so it can be unit-tested without a strap. */
     private fun coachZone(state: LiveState) {
-        if (!_zoneCoaching.value || !state.bonded || !state.worn) return
+        if (!_zoneCoaching.value || StrapHaptics.target(state, _activeWorkout.value != null) == null) return
         val hr = _bpm.value ?: return
         if (hr < 30) return
         val maxHR = profileStore.hrMax.toDouble()
@@ -3438,7 +3448,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val previous = lastZone
         lastZone = zone
         val loops = zoneCoachBuzzLoops(previous, zone, _zoneCoachRecovery.value)
-        if (loops > 0) ble.buzz(loops)
+        if (loops > 0) buzz(loops)
     }
 
     override fun onCleared() {

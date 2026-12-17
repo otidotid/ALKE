@@ -1,5 +1,6 @@
 package com.otidotid.alke.notif
 
+import com.otidotid.alke.helio.StrapHaptics
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -83,7 +84,7 @@ internal object CallAlertController {
         }
 
         val ble = (context.applicationContext as? AlkeApplication)?.ble ?: return
-        ble.buzz(NotifPrefs.callLoops(context))
+        StrapHaptics.buzz(ble, NotifPrefs.callLoops(context))
         buzzCount += 1
         lastBuzzAtMs = now
         scheduleNext()
@@ -128,7 +129,7 @@ internal object CallAlertController {
         if (!NotifPrefs.getBool(context, NotifPrefs.CALLS_MASTER, false)) return false
         if (NotifPrefs.inQuietHours(context)) return false
         val ble = (context.applicationContext as? AlkeApplication)?.ble ?: return false
-        if (NotifPrefs.getBool(context, NotifPrefs.WORN, true) && !ble.state.value.worn) return false
+        if (NotifPrefs.getBool(context, NotifPrefs.WORN, true) && StrapHaptics.target(ble.state.value) == null) return false
         return true
     }
 }

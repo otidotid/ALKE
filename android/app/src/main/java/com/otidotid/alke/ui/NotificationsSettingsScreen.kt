@@ -227,6 +227,7 @@ internal object NotifPrefs {
 fun NotificationsSettingsScreen(vm: AppViewModel) {
     val context = LocalContext.current
     val live by vm.live.collectAsStateWithLifecycle()
+    val hapticTarget by vm.hapticTarget.collectAsStateWithLifecycle()
 
     // Header settings, seeded from prefs once and written through on change.
     var masterEnabled by remember { mutableStateOf(NotifPrefs.getBool(context, NotifPrefs.MASTER, false)) }
@@ -306,7 +307,7 @@ fun NotificationsSettingsScreen(vm: AppViewModel) {
                 PillButton(
                     label = uiString(R.string.l10n_notifications_settings_screen_test_buzz_deeab5ae),
                     icon = Icons.Filled.GraphicEq,
-                    enabled = live.bonded,
+                    enabled = hapticTarget != null,
                     onClick = { vm.buzz(loops = 2) },
                 )
             }
@@ -320,7 +321,7 @@ fun NotificationsSettingsScreen(vm: AppViewModel) {
             phoneCallsEnabled = phoneCallsEnabled,
             voipCallsEnabled = voipCallsEnabled,
             pattern = callsPattern,
-            bonded = live.bonded,
+            bonded = hapticTarget != null,
             permissionDenied = phonePermissionDenied,
             onCallsEnabled = {
                 callsEnabled = it
@@ -393,7 +394,7 @@ fun NotificationsSettingsScreen(vm: AppViewModel) {
                 category = cat,
                 apps = appsIn(cat),
                 masterEnabled = masterEnabled,
-                bonded = live.bonded,
+                bonded = hapticTarget != null,
                 enabledState = enabledState,
                 patternState = patternState,
                 onToggle = { app, value ->

@@ -96,6 +96,7 @@ private val LIVE_HERO_RADIUS: Dp = 26.dp
 @Composable
 fun LiveScreen(viewModel: AppViewModel, onManageDevices: () -> Unit = {}, embedded: Boolean = false) {
     val live by viewModel.live.collectAsStateWithLifecycle()
+    val hapticTarget by viewModel.hapticTarget.collectAsStateWithLifecycle()
     // #628: the Oura ring's live wear/charge state (null for WHOOP / before evidence). Preferred by the
     // "Worn" stat below, so removing the ring or putting it on the charger flips it instead of lingering.
     val ouraWear by viewModel.ouraWearState.collectAsStateWithLifecycle()
@@ -623,7 +624,7 @@ fun LiveScreen(viewModel: AppViewModel, onManageDevices: () -> Unit = {}, embedd
                 // allows it, acked). A bare pattern write here matched the iOS silent no-buzz path.
                 onClick = { viewModel.buzzStrapOnce() },
                 modifier = Modifier.weight(1f),
-                enabled = live.bonded,
+                enabled = hapticTarget != null,
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Palette.accent),
             ) {
@@ -667,6 +668,12 @@ fun LiveScreen(viewModel: AppViewModel, onManageDevices: () -> Unit = {}, embedd
             }
         }
         }
+        } else if (activeIsHelio) {
+            item {
+                OutlinedButton(onClick = { viewModel.buzzStrapOnce() }, enabled = hapticTarget != null) {
+                    Text("Test buzz")
+                }
+            }
         } else if (activeIsOura) {
         item {
         RingControls(phase = ringPhase, streaming = live.connected && live.streamingLiveHR,

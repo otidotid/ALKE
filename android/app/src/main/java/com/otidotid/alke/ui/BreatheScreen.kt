@@ -220,6 +220,8 @@ private fun breatheModeLabel(mode: BreatheMode): String = when (mode) {
 @Composable
 fun BreatheScreen(viewModel: AppViewModel, onOpenStress: () -> Unit = {}, embedded: Boolean = false) {
     val live by viewModel.live.collectAsStateWithLifecycle()
+    val strapTarget by viewModel.hapticTarget.collectAsStateWithLifecycle()
+    val canBuzz = strapTarget != null
     val bpm by viewModel.bpm.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
@@ -446,10 +448,7 @@ fun BreatheScreen(viewModel: AppViewModel, onOpenStress: () -> Unit = {}, embedd
         }
     }
 
-    // #769: if the strap drops WHILE a session is live, end the session AND fire the stop-haptics clear.
-    LaunchedEffect(live.bonded) {
-        if (!live.bonded && running) stopSession()
-    }
+    // Keep the visual pacer running during handover. Each cue rechecks wear independently.
 
     if (showEdu) {
         ProtocolEduDialog(
@@ -523,8 +522,8 @@ fun BreatheScreen(viewModel: AppViewModel, onOpenStress: () -> Unit = {}, embedd
                 pulsing = running,
             )
             Spacer(Modifier.width(8.dp))
-            if (live.bonded) {
-                StatePill("Haptics on", tone = StrandTone.Positive)
+            if (canBuzz) {
+                StatePill(if (strapTarget == com.otidotid.alke.helio.StrapHaptics.Target.HELIO) "Helio haptics" else "WHOOP haptics", tone = StrandTone.Positive)
             } else {
                 StatePill("Visual only", tone = StrandTone.Warning)
             }
@@ -693,7 +692,7 @@ fun BreatheScreen(viewModel: AppViewModel, onOpenStress: () -> Unit = {}, embedd
 
             OutlinedButton(
                 onClick = { viewModel.buzz(loops = 1) },
-                enabled = live.bonded,
+                enabled = canBuzz,
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Palette.accent),
             ) {
                 Icon(Icons.Filled.GraphicEq, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
@@ -779,7 +778,7 @@ fun BreatheScreen(viewModel: AppViewModel, onOpenStress: () -> Unit = {}, embedd
         // Coherence estimate.
         CoherenceCard(rmssd)
 
-        if (!live.bonded) HapticHint()
+        if (!canBuzz) HapticHint()
 
         Spacer(Modifier.height(8.dp))
         SectionHeader("Physiological Stress", overline = "Stress & Breathe", trailing = "Timeline")
@@ -1113,6 +1112,8 @@ private fun ResonanceMode(
     lockedBpm: Double?,
     onLocked: () -> Unit,
 ) {
+    val strapTarget by viewModel.hapticTarget.collectAsStateWithLifecycle()
+    val canBuzz = strapTarget != null
     val context = LocalContext.current
     var sweeping by remember { mutableStateOf(false) }
     var quick by remember { mutableStateOf(false) }
@@ -1140,7 +1141,7 @@ private fun ResonanceMode(
                 // Read the LATEST live state off the flow (the captured `live` param is a snapshot that
                 // only refreshes on recomposition; the standard profile is the reliable R-R source).
                 val liveNow = viewModel.live.value
-                if (liveNow.encryptedBond) viewModel.buzz(loops = cue.loops, gate = HapticPrefs.BREATHING)
+                viewModel.buzz(loops = cue.loops, gate = HapticPrefs.BREATHING)
                 val now = (System.currentTimeMillis() / 1000).toInt()
                 for (ms in liveNow.rr) if (ms in 301..1999) bucket.add(ResonanceEngine.RrBeat(now, ms))
             }
@@ -1167,8 +1168,8 @@ private fun ResonanceMode(
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Overline("Find your resonance pace")
                     Spacer(Modifier.weight(1f))
-                    StatePill(if (live.bonded) "Haptics on" else "Visual only",
-                        tone = if (live.bonded) StrandTone.Positive else StrandTone.Warning)
+                    StatePill(if (canBuzz) if (strapTarget == com.otidotid.alke.helio.StrapHaptics.Target.HELIO) "Helio haptics" else "WHOOP haptics" else "Visual only",
+                        tone = if (canBuzz) StrandTone.Positive else StrandTone.Warning)
                 }
                 Text(
                     uiString(R.string.l10n_breathe_screen_everyone_has_a_breathing_pace_usually_ad6ea0b4),
@@ -1237,7 +1238,7 @@ private fun ResonanceMode(
             LockedPaceCard(lockedBpm, context)
         }
 
-        if (!live.bonded) HapticHint()
+        if (!canBuzz) HapticHint()
     }
 }
 
@@ -1353,7 +1354,8 @@ private fun CalmMode(viewModel: AppViewModel, live: com.otidotid.alke.ble.LiveSt
     var outcome by remember { mutableStateOf<String?>(null) }
     var didNotFall by remember { mutableStateOf(false) }
 
-    val canBuzz = live.bonded && live.encryptedBond
+    val strapTarget by viewModel.hapticTarget.collectAsStateWithLifecycle()
+    val canBuzz = strapTarget != null
     val canRun = canBuzz && (bpm?.let { it in 55..120 } ?: false)
 
     // The metronome coroutine: ask HrDownPacer.next each step, fire a light pulse, schedule the next.
@@ -1374,7 +1376,7 @@ private fun CalmMode(viewModel: AppViewModel, live: com.otidotid.alke.ble.LiveSt
                 break
             }
             targetBpm = step.targetBpm
-            if (canBuzz) viewModel.buzz(loops = 1, gate = HapticPrefs.BREATHING)
+            viewModel.buzz(loops = 1, gate = HapticPrefs.BREATHING)
             val interval = step.intervalMs ?: 1000
             delay(interval.toLong())
             elapsed += interval / 1000

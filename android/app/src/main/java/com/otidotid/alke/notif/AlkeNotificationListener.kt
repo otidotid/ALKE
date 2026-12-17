@@ -1,5 +1,6 @@
 package com.otidotid.alke.notif
 
+import com.otidotid.alke.helio.StrapHaptics
 import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -64,9 +65,9 @@ class AlkeNotificationListener : NotificationListenerService() {
             // when we actually buzz (deliverable) — a re-posting/updating notification can't storm, and a
             // genuine re-ring gets a fresh key (cleared in onNotificationRemoved) so it buzzes again.
             if (ble != null && !NotifPrefs.inQuietHours(ctx) &&
-                (!NotifPrefs.getBool(ctx, NotifPrefs.WORN, true) || ble.state.value.worn) &&
+                (!NotifPrefs.getBool(ctx, NotifPrefs.WORN, true) || StrapHaptics.target(ble.state.value) != null) &&
                 buzzedAlarmKeys.add(sbn.key)) {
-                ble.buzz(3)   // a strong triple cue; send() no-ops if the strap isn't connected
+                StrapHaptics.buzz(ble, 3)   // a strong triple cue; send() no-ops if the strap isn't connected
             }
             return
         }
@@ -87,10 +88,10 @@ class AlkeNotificationListener : NotificationListenerService() {
 
         val ble = (application as? AlkeApplication)?.ble ?: return
         // Only-when-worn (default on): don't buzz an empty strap on the desk.
-        if (NotifPrefs.getBool(ctx, NotifPrefs.WORN, true) && !ble.state.value.worn) return
+        if (NotifPrefs.getBool(ctx, NotifPrefs.WORN, true) && StrapHaptics.target(ble.state.value) == null) return
 
         // Buzz with the app's chosen pattern. send() is a safe no-op if the strap isn't connected.
-        ble.buzz(NotifPrefs.appLoops(ctx, sbn.packageName))
+        StrapHaptics.buzz(ble, NotifPrefs.appLoops(ctx, sbn.packageName))
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {

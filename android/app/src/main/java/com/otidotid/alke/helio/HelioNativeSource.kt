@@ -156,6 +156,7 @@ class HelioNativeSource(
             }
             say("Connecting using original Unstrap GATT · " + addr.takeLast(5))
             gatt.connect()
+            StrapHaptics.contact(false)
             connecting=false
             HelioLab.linkFailure.value="None"
             say("BLE connected · services discovered")
@@ -174,8 +175,12 @@ class HelioNativeSource(
             // The broadcast route that worked in Phase 1 stays available without a vendor key.
             jobs += launch(start=CoroutineStart.UNDISPATCHED) {
                 gatt.notifications.filter { it.characteristic==StrapUuids.HR_MEASUREMENT }.collect { n ->
-                    if(LiveHeartRate.measurementOffBody(n.value)) return@collect
+                    if (LiveHeartRate.measurementOffBody(n.value)) {
+                        StrapHaptics.contact(true)
+                        return@collect
+                    }
                     val hr=StandardHeartRate.parse(n.value) ?: return@collect
+                    StrapHaptics.contact(false)
                     acceptHr(hr.hr,hr.rr.filter { it in 250..2000 })
                 }
             }
@@ -288,6 +293,7 @@ class HelioNativeSource(
             if(s.services.has(DeviceFeatures.ENDPOINT)) {
                 s.features=runCatching { DeviceFeatures.parseMessage(s.request(DeviceFeatures.ENDPOINT,DeviceFeatures.request,5000) { it.isNotEmpty() && it.u8(0)==DeviceFeatures.REPLY }) }.getOrNull()
             }
+            StrapHaptics.attach(s, this)
             while(isActive && gatt.connected.value) {
                 try {
                     HelioLab.historyStatus.value="Syncing"
@@ -302,6 +308,7 @@ class HelioNativeSource(
                 withTimeoutOrNull(300_000L) { request.receive() }
             }
         } finally {
+            StrapHaptics.detach(session)
             jobs.forEach { it.cancel() }
             session?.stop()
             withContext(NonCancellable + Dispatchers.Main.immediate) { gatt.close() }

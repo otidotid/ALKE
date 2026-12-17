@@ -76,7 +76,7 @@ private enum class IntervalPhase(val label: String) {
  */
 @Composable
 fun IntervalsScreen(vm: AppViewModel) {
-    val live by vm.live.collectAsStateWithLifecycle()
+    val target by vm.hapticTarget.collectAsStateWithLifecycle()
 
     // Config (persisted only in-view), mirroring the macOS defaults.
     var workSeconds by remember { mutableIntStateOf(30) }
@@ -92,9 +92,9 @@ fun IntervalsScreen(vm: AppViewModel) {
 
     val isFinished = phase == IntervalPhase.Done
 
-    // Buzz only when bonded — keep it a pure visual tool otherwise.
+    // Check wear on each transition — keep it a pure visual tool otherwise.
     fun buzz(loops: Int) {
-        if (live.bonded) vm.buzz(loops, HapticPrefs.INTERVALS)
+        vm.buzz(loops, HapticPrefs.INTERVALS)
     }
 
     fun resetToStart() {
@@ -211,7 +211,7 @@ fun IntervalsScreen(vm: AppViewModel) {
         // --- Status row ---
         item {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (live.bonded) {
+            if (target != null) {
                 StatePill("Buzz cues on", tone = StrandTone.Positive)
             } else {
                 StatePill("Connect strap for buzz cues", tone = StrandTone.Warning)
@@ -310,7 +310,7 @@ fun IntervalsScreen(vm: AppViewModel) {
                         }
                     }
 
-                    if (!live.bonded) {
+                    if (target == null) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.Center,

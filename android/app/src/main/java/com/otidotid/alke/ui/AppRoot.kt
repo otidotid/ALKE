@@ -681,7 +681,8 @@ fun AppRoot(
     // A separate request id handles a second tap while the activity remains in the task stack.
     LaunchedEffect(widgetEntryRequest) {
         when (widgetEntryRequest.first) {
-            Destination.AlkeHeartRateTimeline.route, Destination.Hydration.route -> {
+            Destination.AlkeHeartRateTimeline.route, Destination.Hydration.route,
+            Destination.Stress.route, Destination.Coach.route -> {
                 val route = requireNotNull(widgetEntryRequest.first)
                 if (nav.currentDestination?.route != route) nav.navigate(route) { launchSingleTop = true }
             }

@@ -13,6 +13,8 @@ import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -129,7 +131,14 @@ private fun StressWidgetContent(snap: WidgetSnapshot, dark: Boolean) {
             .background(stressSurface(dark))
             .cornerRadius(16.dp)
             .padding(14.dp)
-            .clickable(actionStartActivity<MainActivity>()),
+            .clickable(
+                actionStartActivity<MainActivity>(
+                    parameters = actionParametersOf(
+                        ActionParameters.Key<String>(WidgetNavigation.EXTRA_WIDGET_ACTION) to
+                            WidgetNavigation.ACTION_STRESS,
+                    ),
+                ),
+            ),
     ) {
         Text(
             text = uiString(R.string.l10n_stress_screen_stress_bad33342),

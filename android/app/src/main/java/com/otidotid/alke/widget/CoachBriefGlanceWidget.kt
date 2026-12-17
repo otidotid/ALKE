@@ -8,6 +8,8 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.LocalContext
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -64,7 +66,14 @@ private fun CoachBriefWidgetContent(briefText: String?, briefDateMs: Long, dark:
             .fillMaxSize()
             .background(surface)
             .cornerRadius(16.dp)
-            .clickable(actionStartActivity<MainActivity>())
+            .clickable(
+                actionStartActivity<MainActivity>(
+                    parameters = actionParametersOf(
+                        ActionParameters.Key<String>(WidgetNavigation.EXTRA_WIDGET_ACTION) to
+                            WidgetNavigation.ACTION_COACH_CHAT,
+                    ),
+                ),
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.Start,
         verticalAlignment = Alignment.Top,

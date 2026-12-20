@@ -3003,28 +3003,28 @@ object IntelligenceEngine {
         profile: UserProfile,
         importedDeviceId: String,
         saturdayKey: String,
-    ): Pair<List<MetricSeriesRow>, Boolean> {
-        val original = rows.firstOrNull { it.key == "vo2max_est" } ?: return rows to false
+    ): Pair<List<MetricSeriesRow>, WorkoutPaceVo2Engine.Estimate?> {
+        val original = rows.firstOrNull { it.key == "vo2max_est" } ?: return rows to null
         val rhrs = gateDays.mapNotNull { it.restingHr?.toDouble() }
         if (rhrs.size < FitnessAgeEngine.minCoverageDays || !profile.age.isFinite() || profile.age <= 0.0) {
-            return rows to false
+            return rows to null
         }
         val dayEnd = runCatching {
             java.time.LocalDate.parse(saturdayKey).plusDays(1)
                 .atStartOfDay(java.time.ZoneId.systemDefault()).toEpochSecond()
-        }.getOrNull() ?: return rows to false
+        }.getOrNull() ?: return rows to null
         val historyFrom = dayEnd - WorkoutPaceVo2Engine.LOOKBACK_DAYS * 86400L
         // Source-agnostic: native ALKE GPS, Health Connect (including Zepp), Apple
         // and other registered importers all share the workout table.
-        val sessions = repo.workoutsForPaceCalibration(historyFrom, dayEnd)
+        val sessions = repo.workoutsForPaceCalibration(historyFrom, dayEnd, limit = 1000)
         val estimate = WorkoutPaceVo2Engine.estimate(
             workouts = sessions,
             baseline = original.value,
             restingHr = medianOfDoubles(rhrs),
             hrMax = profile.effectiveMaxHr ?: StrainScorer.tanakaHRmax(profile.age),
             asOfEpochSeconds = dayEnd,
-        ) ?: return rows to false
-        return rows.map { if (it.key == "vo2max_est") it.copy(value = estimate.value) else it } to true
+        ) ?: return rows to null
+        return rows.map { if (it.key == "vo2max_est") it.copy(value = estimate.value) else it } to estimate
     }
 
     internal fun fitnessAgeRows(
@@ -3217,7 +3217,7 @@ object IntelligenceEngine {
         computedId: String,
         gateDays: List<DailyMetric>,
         profile: UserProfile,
-        paceApplied: Boolean = false,
+        paceApplied: WorkoutPaceVo2Engine.Estimate? = null,
     ): List<ScoreInputProvenanceRow> {
         if (rows.isEmpty()) return emptyList()
         val waistSource = labs.body["waist"]
@@ -3287,10 +3287,14 @@ object IntelligenceEngine {
         return rows.mapNotNull { row ->
             val (version, source, summary) = when (row.key) {
                 "vo2max_est" -> Triple(
-                    if (paceApplied) WorkoutPaceVo2Engine.ALGORITHM_VERSION
+                    if (paceApplied != null) WorkoutPaceVo2Engine.ALGORITHM_VERSION
                     else if (hasNes) FitnessAgeEngine.ALGORITHM_VERSION else "vo2max-uth-hr-ratio-v1",
-                    if (paceApplied) "pace" else if (hasNes) "nes" else "uth",
-                    if (paceApplied) weeklyInputs + "; Estimator: GPS running HRR correction, bounded to +/-0.5 ml/kg/min over original baseline"
+                    if (paceApplied != null) "pace" else if (hasNes) "nes" else "uth",
+                    if (paceApplied != null) weeklyInputs +
+                        "; Running HRR v2, baseline=" + paceApplied.baseline +
+                        ", runs=" + paceApplied.runsUsed + ", GPS-derived distances=" + paceApplied.gpsDistances +
+                        ", HRmax=" + paceApplied.hrMax + ", median=" + paceApplied.medianRunVo2max +
+                        ", weight before cap=" + paceApplied.weight + ", correction=" + (paceApplied.value - paceApplied.baseline)
                     else weeklyInputs + if (hasNes) "; Estimator: Nes waist variant" else
                         "; Estimator: Uth HRmax/RHR, HRmax ${profile.effectiveMaxHrSource ?: "tanaka"}"
                 )

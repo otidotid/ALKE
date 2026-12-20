@@ -59,6 +59,7 @@ class FitnessAgeV2WeeklyCandidateTest {
             trace("uth", "vo2max-uth-hr-ratio-v1")))
         assertTrue(FitnessAgeV2WeeklyCandidate.hasKnownEstimator(row,
             trace("pace", WorkoutPaceVo2Engine.ALGORITHM_VERSION)))
+        assertTrue(FitnessAgeV2WeeklyCandidate.hasKnownEstimator(row, trace("pace", WorkoutPaceVo2Engine.LEGACY_VERSION)))
         assertFalse(FitnessAgeV2WeeklyCandidate.hasKnownEstimator(row, null))
         assertFalse(FitnessAgeV2WeeklyCandidate.hasKnownEstimator(row, nes.copy(day = "2026-11-14")))
         assertFalse(FitnessAgeV2WeeklyCandidate.hasKnownEstimator(row, nes.copy(deviceId = "other")))

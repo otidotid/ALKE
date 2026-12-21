@@ -1,0 +1,58 @@
+name: Publish ALKE Personal v723 F34C
+on:
+  push:
+    branches: [alke/publish-v723-f34c]
+    paths: [.github/workflows/alke-v723-publish.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency: publish-alke-v723
+jobs:
+  publish:
+    if: github.repository == 'otidotid/ALKE'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SOURCE: ce4bb2560a24ed79f1878b2a987e6c5fb0a8530f
+      TAG: v1.0.0-alpha.23.33-running-vo2.723
+      APK: ALKE-v723-F34C.apk
+      RUN: '50586098105'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: release-assets
+      - name: Verify source, artifact and F34C signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success"'
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n ALKE-v723-integration-candidate -D candidate
+          base=candidate/ALKE-v723-integration-candidate-staging.apk
+          echo "fa10d48702801d88ff8b5209e108fa53cc456ecbf9292ae58238a265723932a0  $base" | sha256sum -c -
+          echo '58623662a4ec09da18566b9416c538e65eb19c340dd6e2f01e9caffb3afdc8ce  release-assets/v723.zstpatch' | sha256sum -c -
+          zstd -d --patch-from="$base" release-assets/v723.zstpatch -o "$APK"
+          echo "86cc092d725c339b5307534ff62aadb589b7d05784cc8ae189d60166b411be79  $APK" > "$APK.sha256"
+          sha256sum -c "$APK.sha256"
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --verbose --print-certs "$APK" > signature.txt
+          grep -F 'f34c6210ef774d588a426a784a09bb452f01b6c5f18bec64b03e209a0420e877' signature.txt
+      - name: Publish signed Personal prerelease at validated source
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          ALKE Personal v723 updates weekly VO₂max estimates for runners.
+
+          - When a Health Connect run has no distance record, ALKE can calculate distance from a sufficiently detailed GPS track without changing the original workout.
+          - Calibration uses up to eight independent running days over 42 days. It considers heart rate, pace, recency and consistency. With insufficient evidence, the baseline remains unchanged.
+          - The weekly calculation records the inputs and adjustment for review. Prior estimator versions remain readable.
+
+          VO₂max is an estimate. The updated calculation has not been validated against laboratory measurements.
+
+          [Functional tests](https://github.com/otidotid/ALKE/actions/runs/50586098105) — 7,407 passed, 27 skipped, zero failures.
+
+          Install over the existing F34C Personal app. The APK and SHA-256 checksum are attached.
+          EOF
+          gh release create "$TAG" "$APK" "$APK.sha256" -R "$GITHUB_REPOSITORY" --target "$SOURCE" --prerelease --title "ALKE Personal v723 — Running VO₂max calibration" --notes-file notes.md

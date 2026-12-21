@@ -52,6 +52,7 @@ object HealthConnectWorkoutReconciler {
         val effort = runCatching {
             StrainScorer.strain(
                 hr = window,
+                training = PersonalEffort.intervals(listOf(row),row.startTs,row.endTs),
                 maxHR = maxHr,
                 restingHR = restingHr ?: StrainScorer.defaultRestingHR,
                 method = effortMethod,

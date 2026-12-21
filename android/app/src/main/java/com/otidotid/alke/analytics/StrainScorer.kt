@@ -644,6 +644,7 @@ object StrainScorer {
         // days. Callers hand this in for the day worth explaining, not for all of them.
         diag: ((String) -> Unit)? = null,
         day: String = "",
+        training: List<LongRange> = emptyList(),
     ): Double? {
         val resolvedDenominator = denominator ?: logMapDenominator(method, sex)
         val effMax = maxHR ?: defaultMaxHR().toDouble()
@@ -679,7 +680,8 @@ object StrainScorer {
                     floorRatePerMinute = banisterBaselineRatePerMinute(b))
             }
             Method.EDWARDS -> {
-                edwardsTRIMP(hr, restingHR, hrReserve, durations)
+                if (training.isEmpty()) edwardsTRIMP(hr, restingHR, hrReserve, durations)
+                else PersonalEffort.integrate(hr,durations,restingHR,effMax,training)
             }
         }
         val scored = trimpToStrain(trimp, resolvedDenominator)

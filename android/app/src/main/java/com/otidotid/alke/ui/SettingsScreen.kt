@@ -370,8 +370,9 @@ class ProfileStore(private val prefs: SharedPreferences) {
                 fields[3].toIntOrNull()?.takeIf { it in 25..120 }, fields[4] == "true"
             )
         }
+    internal val trainingReviewed: Boolean get() = prefs.getBoolean("training_review_724", false)
     internal fun savePhysiologicalCalibration(c: com.otidotid.alke.analytics.AdaptivePhysiologicalHr.Calibration) {
-        prefs.edit().putString("adaptive_hr_v679",
+        prefs.edit().putBoolean("training_review_724", true).putString("adaptive_hr_v679",
             listOf(dateOfBirthMillis, c.reviewedAt, c.maxHr, c.restingHr, c.confirmed).joinToString("|")).apply()
     }
     internal val physiologicalHrModel: com.otidotid.alke.analytics.AdaptivePhysiologicalHr.Model
@@ -379,9 +380,9 @@ class ProfileStore(private val prefs: SharedPreferences) {
             hrMaxAuto, hrMaxOverride, hrZoneThresholds, physiologicalCalibration, System.currentTimeMillis()/1000L
         )
     internal val physiologicalHrScoredMax: Int
-        get() = prefs.getInt("adaptive_hr_scored_max", 0)
+        get() = prefs.getInt("adaptive_hr_scored_max_724", 0)
     internal fun markPhysiologicalHrScored(maxHr: Int) {
-        prefs.edit().putInt("adaptive_hr_scored_max", maxHr).apply()
+        prefs.edit().putInt("adaptive_hr_scored_max_724", maxHr).apply()
     }
 
     /**

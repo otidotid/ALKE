@@ -1349,6 +1349,8 @@ object IntelligenceEngine {
             // top trusts) and, for a 4.0, the window-wide skin anchor (a 5/MG banks centidegrees directly,
             // no anchor). Pass-global inputs (profile/baselines1/toggles) already dropped the whole cache
             // above on change. A miss falls straight through to the identical full path.
+            val trainingStart = midnightLocal(dayStart,tzOffsetSeconds)
+            val trainingSpans = repo.trainingSpans(trainingStart,minOf(trainingStart+SECONDS_PER_DAY-1,nowSeconds))
             var dayCacheKey: String? = null
             // UN-coalesced registered WHOOP family (null for a ring/import/unknown → never cached; a ring's
             // providedSleep could change a day without an HR move), memoised per owner. WHOOP4 and WHOOP5 are
@@ -1378,7 +1380,7 @@ object IntelligenceEngine {
                     // midnight and invalidate yesterday, charging EVERY user an extra day's re-score to
                     // protect lines they never see. Gating it keeps the default path exactly as it was and
                     // makes the cost what this change claims: paid only while a trace is on.
-                    hrvWindowDetail = hrvTraceSink != null && dayStart == nowLocalMidnight)
+                    hrvWindowDetail = hrvTraceSink != null && dayStart == nowLocalMidnight) + trainingSpans.toString()
                 dayCacheKey = key
                 val cached = reusableDayScan(day, key)
                 if (cached != null) {
@@ -1533,6 +1535,7 @@ object IntelligenceEngine {
             val providedSleep = resolveProvidedSleep(repo, owner, from, to, day, tzOffsetSeconds,
                 cloudDay, priorSleep, grav, hr, rr, resp, steps, useExperimentalSleepV2, useMotionAwareWake)
             val res = AnalyticsEngine.analyzeDay(
+                trainingIntervals = trainingSpans,
                 day = day,
                 // #1770 follow-up: route the Effort funnel through the SAME per-day recorder as the
                 // `workout detect` and `sleep-detect` lines, so a report explains all three the same way.
@@ -2498,7 +2501,7 @@ object IntelligenceEngine {
             val samples = runCatching { repo.hrSamplesForDevice(deviceId, row.startTs, row.endTs, 20_000) }
                 .getOrNull() ?: continue
             val s = ManualWorkoutRescore.scored(
-                samples, profile, hrMax, restingHR, effortMethod) ?: continue
+                samples, profile, hrMax, restingHR, effortMethod, PersonalEffort.intervals(listOf(row),row.startTs,row.endTs)) ?: continue
             if (!ManualWorkoutRescore.improves(s, row.energyKcal, row.strain, allowStrainOnlyFill = true)) continue
             // Never lower a summed kcal: only take the recomputed kcal when it genuinely beats the stored
             // value; a strain-only fill (merged row) keeps the existing summed energyKcal.

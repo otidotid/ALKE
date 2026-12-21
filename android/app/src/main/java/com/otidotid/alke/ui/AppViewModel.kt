@@ -1618,6 +1618,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A manual workout in progress. [samples] accumulate from the smoothed live bpm; [liveStrain] is
      *  recomputed as the window grows so the active card shows strain building in real time. */
+    private fun liveTraining(w: ActiveWorkout,end: Long) = com.otidotid.alke.analytics.PersonalEffort.intervals(
+        listOf(WorkoutRow(deviceId,w.startMs/1000,end,w.sport.name,"manual")),w.startMs/1000,end)
+
     data class ActiveWorkout(
         val startMs: Long,
         val sport: Sport,
@@ -1870,7 +1873,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val strain = if (samples.size >= 2)
             StrainScorer.strain(samples, maxHR = profileStore.hrMax.toDouble(),
                 restingHR = restingHR, method = AlkePrefs.effortMethod(appContext),
-                sex = profileStore.sex) else null
+                sex = profileStore.sex, training = liveTraining(w,endMs/1000)) else null
         // Estimate calories from the captured HR window (same Keytel/Harris–Benedict model the
         // auto-detector uses) so a manual session shows energy too, not just duration/strain. (#117)
         val energyKcal = if (samples.size >= 2)
@@ -1945,7 +1948,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val s = w.samples + HrSample(deviceId = deviceId, ts = ts, bpm = bpm)
         val strain = StrainScorer.strain(
-            s, maxHR = profileStore.hrMax.toDouble(),
+            s, maxHR = profileStore.hrMax.toDouble(), training = liveTraining(w,ts),
+            restingHR = _today.value?.restingHr?.toDouble() ?: StrainScorer.defaultRestingHR,
             method = AlkePrefs.effortMethod(appContext), sex = profileStore.sex) ?: 0.0
         val updated = w.copy(
             // Grown by comparison, not recomputed from `s`, so a peak folded in from a repeated second is kept.

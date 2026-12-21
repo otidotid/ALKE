@@ -420,6 +420,7 @@ object AnalyticsEngine {
         // Threaded rather than read from a global so this stays a pure function, and defaulted so every
         // existing caller and test is byte-identical.
         effortMethod: StrainScorer.Method = StrainScorer.Method.EDWARDS,
+        trainingIntervals: List<LongRange> = emptyList(),
         cloudOwnsStart: ((Long) -> Boolean)? = null,
         skipLocalSleepDetection: Boolean = false,
     ): DayResult {
@@ -854,6 +855,7 @@ object AnalyticsEngine {
             // The Effort ring's own funnel. Null sink = no line built, so a caller that does not want
             // diagnostics pays nothing; IntelligenceEngine passes its per-day recorder, the same one the
             // `workout detect` and `sleep-detect` lines beside it already use.
+            training = trainingIntervals,
             diag = strainDiag,
             day = day,
         )

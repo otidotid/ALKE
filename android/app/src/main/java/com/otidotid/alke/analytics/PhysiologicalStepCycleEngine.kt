@@ -218,20 +218,21 @@ internal object PhysiologicalStepCycleEngine {
             // DAO ranges are inclusive. Keep adjacent physiological cycles disjoint.
             val restingHr = scoredNights.firstOrNull { it.daily.day == wakeDay }?.daily?.restingHr?.toDouble()
                 ?: StrainScorer.defaultRestingHR
-            val effectiveMaxHr = maxHROverride
+            val effectiveMaxHr = maxHROverride ?: profile.effectiveMaxHr
                 ?: profile.age.takeIf { it > 0 }?.let { StrainScorer.tanakaHRmax(it.toDouble()) }
+            val training = repo.trainingSpans(window.onset,minOf(nowSeconds,window.endExclusive-1))
             val loadKey = loadCacheKey(
                 window.onset, window.endExclusive,
                 repo.hrUnionFingerprint(fallbackOwner, window.onset, window.endExclusive - 1L),
                 restingHr, effectiveMaxHr, effortMethod, profile,
-            )
+            ) + training.toString()
             val load = loadCache[window.sleepId]?.takeIf { it.key == loadKey } ?: run {
                 val cycleHr = repo.hrSamplesUnion(
                     fallbackOwner, window.onset, window.endExclusive - 1L, 200_000,
                 )
                 CachedLoad(
                     key = loadKey,
-                    strain = StrainScorer.strain(cycleHr, effectiveMaxHr, restingHr, effortMethod, profile.sex),
+                    strain = StrainScorer.strain(cycleHr, effectiveMaxHr, restingHr, effortMethod, profile.sex, training = training),
                     calories = if (cycleHr.isNotEmpty()) {
                         Calories.estimateDayCalories(cycleHr, profile, effectiveMaxHr, restingHr)
                     } else null,

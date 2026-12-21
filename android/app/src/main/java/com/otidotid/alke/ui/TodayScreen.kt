@@ -1146,6 +1146,7 @@ fun TodayScreen(
             val restingHr = displayMetric?.restingHr?.toDouble() ?: StrainScorer.defaultRestingHR
             StrainScorer.strain(
                 hr = todayHr,
+                training = viewModel.repo.trainingSpans(start,now),
                 maxHR = effMaxHR,
                 restingHR = restingHr,
                 method = AlkePrefs.effortMethod(context),
@@ -1823,6 +1824,9 @@ fun TodayScreen(
                             // #1001: the shared resolution, not a fourth hand-rolled copy of it. Stays null
                             // for a navigated past day so the caption is a TODAY-only explanation.
                             val todayEffort = if (selectedDayOffset == 0) effortForDay else null
+                            if (selectedDayOffset == 0) PersonalEffortLine(viewModel.repo,viewModel.activeStrapId,selectedDay,todayEffort,days,
+                                activeDayCycleStart(mode=dayCycleMode,confirmedOrSyntheticOnset=activeDayCycle?.onsetTs,
+                                    calendarStart=selectedDay.atStartOfDay(ZoneId.systemDefault()).toEpochSecond()))
                             if (todayEffort != null && todayEffort < 1.0) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 2.dp),

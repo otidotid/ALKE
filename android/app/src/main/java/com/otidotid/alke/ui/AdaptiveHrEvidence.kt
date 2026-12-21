@@ -1,6 +1,7 @@
 package com.otidotid.alke.ui
 
 import android.content.Context
+import com.otidotid.alke.analytics.TrainingEvidence
 import com.otidotid.alke.AlkeApplication
 import com.otidotid.alke.analytics.AdaptivePhysiologicalHr as Engine
 import com.otidotid.alke.data.WhoopRepository
@@ -28,8 +29,8 @@ internal object AdaptiveHrEvidence {
     suspend fun refresh(repo: WhoopRepository, profile: ProfileStore, device: String) = mutex.withLock {
         val now = System.currentTimeMillis()/1000L
         val old = profile.physiologicalCalibration
-        val cadence = if (old?.restingHr == null || old.maxHr == null) Engine.DAY else Engine.WEEK
-        if (old != null && now >= old.reviewedAt && now - old.reviewedAt < cadence) return@withLock
+        val cadence = if (old?.maxHr == null) Engine.DAY else Engine.WEEK
+        if (profile.trainingReviewed && old != null && now >= old.reviewedAt && now - old.reviewedAt < cadence) return@withLock
         val dob = profile.dateOfBirthMillis
         val prior = profile.hrMaxAuto
         val zone = ZoneId.systemDefault()
@@ -37,16 +38,15 @@ internal object AdaptiveHrEvidence {
         val next = withContext(Dispatchers.IO) {
             val rest = repo.daysMerged(device).filter { it.day >= today.minusDays(14).toString() && it.day < today.toString() }
                 .distinctBy { it.day }.mapNotNull { it.restingHr?.toInt() }
-            val rows = workouts(repo,device,now-Engine.LOOKBACK,now,Engine.MAX_SESSIONS)
-            // Deduplicate overlapping activity records before accepting independent days.
-            val spans = Engine.union(rows.filter { it.endTs-it.startTs in 120L..28800L }
-                .map { Engine.Span(it.startTs,it.endTs) })
-            val peaks = spans.mapNotNull { span ->
-                val data = repo.hrSamplesUnion(device,span.start,span.end)
-                val peak = Engine.sustainedPeak(data) ?: return@mapNotNull null
-                Engine.DayPeak(Instant.ofEpochSecond(span.start).atZone(zone).toLocalDate().toString(),peak)
+            val initial = old?.maxHr ?: prior
+            val rows = repo.trainingRows(now-Engine.LOOKBACK,now)
+            val readings = rows.distinctBy { Triple(it.startTs,it.endTs,it.sport) }.mapNotNull { row ->
+                val day = Instant.ofEpochSecond(row.startTs).atZone(zone).toLocalDate()
+                TrainingEvidence.screen(row,day,repo.rawTrainingStreams(device,row.startTs,row.endTs),initial)
             }
-            Engine.calibrate(now,prior,old,rest,peaks)
+            val maximum = TrainingEvidence.review(today,prior,old?.maxHr,readings)
+            val supported = maximum != null && readings.filter { it.peak >= maximum-3 }.map { it.day }.distinct().size >= 2
+            Engine.calibrate(now,prior,null,rest,emptyList()).copy(maxHr=maximum,confirmed=supported)
         }
         if (profile.dateOfBirthMillis == dob) profile.savePhysiologicalCalibration(next)
     }

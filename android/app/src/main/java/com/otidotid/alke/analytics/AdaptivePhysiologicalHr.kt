@@ -9,7 +9,7 @@ object AdaptivePhysiologicalHr {
     const val LOOKBACK = 90L * 86400L
     const val WEEK = 7L * 86400L
     const val DAY = 86400L
-    const val MAX_SESSIONS = 250
+    const val MAX_SESSIONS = Int.MAX_VALUE
     data class DayPeak(val day: String, val bpm: Int)
     data class Calibration(val reviewedAt: Long, val maxHr: Int?, val restingHr: Int?, val confirmed: Boolean)
     data class Model(
@@ -54,7 +54,7 @@ object AdaptivePhysiologicalHr {
     }
 
     fun model(tanaka: Int, manual: Int, custom: List<Int>?, c: Calibration?, now: Long): Model {
-        val max = if (manual > 0) manual else maxOf(tanaka, c?.maxHr ?: 0)
+        val max = if (manual > 0) manual else (c?.maxHr ?: tanaka)
         val fresh = c != null && now >= c.reviewedAt && now - c.reviewedAt <= 21 * DAY
         val r = c?.restingHr?.takeIf { fresh && max - it >= 30 }
         val validCustom = custom?.takeIf { it.size == 5 && it.all { x -> x in 30..250 } &&
@@ -62,7 +62,7 @@ object AdaptivePhysiologicalHr {
         val method = if (validCustom != null) "CUSTOM" else if (r != null) "HRR" else "MAX_HR"
         val start = if (method == "HRR") r!! else 0
         val lower = validCustom ?: (5..9).map { ceil(start + (max-start) * (it/10.0) - 1e-9).toInt() }
-        val source = if (manual > 0) "MANUAL" else if (c?.maxHr != null && c.maxHr >= tanaka) "ADAPTIVE" else "TANAKA"
+        val source = if (manual > 0) "MANUAL" else if (c?.maxHr != null) "ADAPTIVE" else "TANAKA"
         val confidence = if (fresh && (validCustom != null || source == "MANUAL" && r != null ||
             source == "ADAPTIVE" && c?.confirmed == true && r != null)) "MODERATE" else "LOW"
         return Model(max,r,lower,method,source,if (r != null) "MEDIAN_14D" else "UNAVAILABLE",confidence,c?.reviewedAt ?: 0L)

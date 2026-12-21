@@ -759,7 +759,7 @@ class WhoopRepository(
 
     /** Complete cross-device scoring-input change detector. Unlike [hrFingerprint], this also moves when
      * a trailing sleep-critical stream (especially gravity) lands after HR in the same history sync. */
-    suspend fun analysisFingerprint(): String = dao.analysisFingerprint() + ":" + SleepDataRevision.revision.value + ":scoring-input-v696"
+    suspend fun analysisFingerprint(): String = dao.analysisFingerprint() + ":" + SleepDataRevision.revision.value + ":scoring-input-v724:" + dao.trainingWitness()
 
     /** #1005 — per-day (device + window) HR fingerprint as (count, newestTs) for analyzeRecent's per-day
      *  reuse cache. Cheap COUNT/MAX aggregate, never a row fetch; mirrors Swift
@@ -1692,7 +1692,8 @@ class WhoopRepository(
             val filledStrain = if (needsStrainFill && strainMaxHR != null) {
                 val samples = dao.hrSamples(hrIds[0], row.startTs, row.endTs, 8000)
                 com.otidotid.alke.analytics.StrainScorer.strain(
-                    samples, maxHR = strainMaxHR, method = effortMethod, sex = strainSex)
+                    samples, maxHR = strainMaxHR, method = effortMethod, sex = strainSex,
+                    training = com.otidotid.alke.analytics.PersonalEffort.intervals(listOf(row),row.startTs,row.endTs))
             } else null
             if (strapNative) {
                 // True mean / peak of the very samples the graph + zones + effort use; FILL a null Effort
@@ -2199,6 +2200,20 @@ class WhoopRepository(
         dao.workouts(deviceId, OnlineFirstWindow.clampSecond(from), to, limit)
 
     /** Existing workout records irrespective of import provider; bounded read, no mutations. */
+    internal suspend fun trainingRows(from: Long, to: Long): List<WorkoutRow> =
+        applySessionCorrections(dao.trainingIntervals(from,to)).filter {
+            it.startTs >= from && it.endTs <= to && com.otidotid.alke.analytics.TrainingEvidence.eligible(it)
+        }
+
+    internal suspend fun trainingSpans(from: Long, to: Long): List<LongRange> =
+        com.otidotid.alke.analytics.PersonalEffort.intervals(trainingRows(from-28800L,to),from,to)
+
+    internal suspend fun rawTrainingStreams(device: String, from: Long, to: Long): List<List<HrSample>> =
+        wearableReadIds(device).map { dao.rawHrSamples(it,from,to,DEFAULT_LIMIT) }
+
+    internal suspend fun completedLifts(from: Long, to: Long) = dao.completedLifts(from,to)
+    internal suspend fun completedLiftSets(id: String) = dao.completedLiftSets(id)
+
     suspend fun workoutsForPaceCalibration(from: Long, to: Long, limit: Int = 250): List<WorkoutRow> =
         dao.workoutsAllSources(from, to, limit)
 

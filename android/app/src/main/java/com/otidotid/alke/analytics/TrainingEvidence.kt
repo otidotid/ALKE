@@ -56,7 +56,7 @@ internal object TrainingEvidence {
         if (repeated >= anchor) return repeated
         if (days.any { it.peak >= anchor }) return previous
         val hard = days.filter { it.hard && !it.day.isBefore(today.minusDays(42)) }
-        if (hard.size < 3 || hard.maxOf { it.day.toEpochDay() }-hard.minOf { it.day.toEpochDay() } < 14 ||
+        if (hard.none { it.day.isAfter(today.minusDays(7)) } || hard.size < 3 || hard.maxOf { it.day.toEpochDay() }-hard.minOf { it.day.toEpochDay() } < 14 ||
             hard.maxOf { it.peak }-hard.minOf { it.peak } > 5) return previous
         val recent = days.filter { !it.day.isBefore(today.minusDays(42)) }.maxOf { it.peak }
         if (recent > anchor-3) return previous

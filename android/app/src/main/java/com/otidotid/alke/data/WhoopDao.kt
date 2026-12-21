@@ -252,6 +252,9 @@ interface WhoopDao : DeviceRegistryDao {
     @Query("SELECT COUNT(*) || '/' || COALESCE(SUM(startTs),0) || '/' || COALESCE(SUM(endTs),0) FROM workout WHERE source NOT IN ('cloud-ai-alke','auto-detected')")
     suspend fun trainingWitness(): String
 
+    @Query("SELECT COUNT(*) || '/' || COALESCE(SUM(startTs),0) || '/' || COALESCE(SUM(endTs),0) || '/' || COALESCE(MAX(rowid),0) FROM workout WHERE source NOT IN ('cloud-ai-alke','auto-detected')")
+    fun trainingUpdates(): Flow<String>
+
     // Exclude large GPS/notes blobs. All intervals, no blind truncation of the 90-day window.
     @Query("SELECT deviceId,startTs,endTs,sport,source,durationS,energyKcal,avgHr,maxHr,strain,distanceM,zonesJSON,NULL AS notes,NULL AS routePolyline,steps FROM workout WHERE startTs BETWEEN :from AND :to ORDER BY startTs DESC")
     suspend fun trainingIntervals(from: Long, to: Long): List<WorkoutRow>

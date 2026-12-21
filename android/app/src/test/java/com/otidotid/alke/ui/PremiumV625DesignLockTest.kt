@@ -22,7 +22,7 @@ class PremiumV625DesignLockTest {
         digest.update(bytes)
         return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
     }
-    @Test fun shippedV719SurfacesRemainByteIdentical() {
+    @Test fun reviewedV724EffortAndUnchangedSurfacesRemainByteIdentical() {
         // v679 owner-approved adaptive HR-zone data wiring only: re-bin measured Train HR,
         // label original imports, and use the shared profile Max HR in Today's existing Effort calculation.
         // Reviewed PR #43 diff: no changes to navigation, cards' geometry, actions, or other visual surfaces.
@@ -30,14 +30,17 @@ class PremiumV625DesignLockTest {
         // No composable layout, style, navigation, geometry, or user-action changes. Keep the exact blob lock.
         // These two blobs were verified identical in the signed v719 source and v720 parent.
         // Preserve the shipped baseline, not pre-Helio design hashes.
-        val expected=mapOf("WorkoutsScreen.kt" to "a057ef1839780075376b422b58cd30bc2c026b36",
-            "TodayScreen.kt" to "f600208ff56fb22c64e28fcf70af74de014e8299",
+        // v724 adds a single effort detail entry and refreshes HR on workout changes.
+        // Lock the new detail separately. Train, HR visuals and the Worker retain their previous pins.
+        val expected=mapOf("PersonalEffortLine.kt" to "d9795fe49283b401c823a64fdf1dbb56b57f0f54",
+            "WorkoutsScreen.kt" to "a057ef1839780075376b422b58cd30bc2c026b36",
+            "TodayScreen.kt" to "32c63a17dc481440469fe8013b6ecbbf74389ba0",
             "HrEventVisuals.kt" to "d0ded42f01dddf9ad342384e7a6b25f908d8ad26")
         expected.forEach { (name,sha) ->
             assertEquals(name,sha,gitBlob(File(root(),"android/app/src/main/java/com/otidotid/alke/ui/$name")))
         }
         // v627: user approved only the daily Rest resolver change in Today and new Sleep Worker route.
-        // HrEventVisuals and WorkoutsScreen remain unchanged; TodayScreen is pinned to the reviewed v688 cycle-only revision.
+        // HrEventVisuals and WorkoutsScreen remain unchanged; TodayScreen now includes v724 effort details.
         // v629: owner-approved post-sync cloud activity evidence and classification update.
         // Pin the reviewed Worker blob independently of approved UI revisions.
         // v686 owner-approved Coach-only time/evidence transport; other pinned surfaces unchanged.

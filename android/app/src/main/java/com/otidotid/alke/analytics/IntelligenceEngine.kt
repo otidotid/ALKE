@@ -1484,14 +1484,7 @@ object IntelligenceEngine {
             // TODAY (dayEnd past the 18 h cap) and a limit-truncated night read DECLINE (null) → direct
             // read, so the shortcut only ever skips work, never changes data. Twin of Swift's #997.
             val dayHr = scoringDayHr(repo, importedDeviceId, owner, candidatePriorities, hr, from, to, dayMidnight, dayEnd)
-            val daySteps = AnalyticsEngine.daySliceFromNight(steps, from, to, dayMidnight, dayEnd) { it.ts }
-                ?: repo.stepSamples(owner, dayMidnight, dayEnd, STREAM_LIMIT)
-            // Full calendar-day gravity for WORKOUT detection. For a PAST day the night window runs to the
-            // next local midnight so the afternoon/evening is already in `grav`; only TODAY (18 h cap) reads
-            // directly, which the slice's `dayHi > nightHi` guard handles — a 5 pm run still shows up the
-            // same day.
-            val dayGrav = AnalyticsEngine.daySliceFromNight(grav, from, to, dayMidnight, dayEnd) { it.ts }
-                ?: repo.gravitySamplesForDevice(owner, dayMidnight, dayEnd, STREAM_LIMIT)
+            val (daySteps,dayGrav) = dayMotionInputs(repo,owner,steps,grav,from,to,dayMidnight,dayEnd)
 
             // CONSUME (#531 / #175): the strap's OWN band sleep_state for the night window as (ts, state)
             // samples, so the H7 morning-stillness guard can confirm a borderline re-onset against the strap's
@@ -1502,10 +1495,7 @@ object IntelligenceEngine {
             // or an unbanded window → the guard falls back to the HR bar and no per-session state is persisted.
             // Fall back to the prior pass's persisted per-session state when the raw stream is absent (an older
             // DB banded before the v15 stream landed), so a legacy install keeps the H7 confirm. Mirrors Swift.
-            var bandSleepState = repo.sleepStateSamples(owner, from, to).map { it.ts to it.state }
-            if (bandSleepState.isEmpty()) {
-                bandSleepState = bandSleepStateSamples(repo, computedId, from, to)
-            }
+            val bandSleepState = resolvedBandStates(repo,owner,computedId,from,to)
 
             // #804 Fix A: when this day's owner sends NO usable gravity vector — so the motion detector can't
             // stage the night and it scored blank — AND it persisted its OWN hypnogram under its device
@@ -3448,6 +3438,27 @@ object IntelligenceEngine {
         val preferred = resolveDayOwner(repo, ownerSource, candidates, day, from, to, importedDeviceId)
         return WearableScoringInput.nightOwner(repo, preferred, candidates, dayStart, from, to,
             ownerSource?.lockedOwner(day) != null)
+    }
+
+    private suspend fun resolvedBandStates(repo: WhoopRepository, owner: String, computedId: String,
+        from: Long, to: Long): List<Pair<Long,Int>> =
+        repo.sleepStateSamples(owner,from,to).map { it.ts to it.state }
+            .ifEmpty { bandSleepStateSamples(repo,computedId,from,to) }
+
+    private suspend fun dayMotionInputs(repo: WhoopRepository, owner: String,
+        steps: List<com.otidotid.alke.data.StepSample>, grav: List<com.otidotid.alke.data.GravitySample>,
+        from: Long, to: Long, dayMidnight: Long, dayEnd: Long
+    ): Pair<List<com.otidotid.alke.data.StepSample>,List<com.otidotid.alke.data.GravitySample>> {
+            val daySteps = AnalyticsEngine.daySliceFromNight(steps, from, to, dayMidnight, dayEnd) { it.ts }
+                ?: repo.stepSamples(owner, dayMidnight, dayEnd, STREAM_LIMIT)
+            // Full calendar-day gravity for WORKOUT detection. For a PAST day the night window runs to the
+            // next local midnight so the afternoon/evening is already in `grav`; only TODAY (18 h cap) reads
+            // directly, which the slice's `dayHi > nightHi` guard handles — a 5 pm run still shows up the
+            // same day.
+            val dayGrav = AnalyticsEngine.daySliceFromNight(grav, from, to, dayMidnight, dayEnd) { it.ts }
+                ?: repo.gravitySamplesForDevice(owner, dayMidnight, dayEnd, STREAM_LIMIT)
+
+            return daySteps to dayGrav
     }
 
     private suspend fun scoringDayHr(

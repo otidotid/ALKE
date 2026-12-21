@@ -2200,6 +2200,8 @@ class WhoopRepository(
         dao.workouts(deviceId, OnlineFirstWindow.clampSecond(from), to, limit)
 
     /** Existing workout records irrespective of import provider; bounded read, no mutations. */
+    internal fun trainingUpdates() = dao.trainingUpdates()
+
     internal suspend fun trainingRows(from: Long, to: Long): List<WorkoutRow> =
         applySessionCorrections(dao.trainingIntervals(from,to)).filter {
             it.startTs >= from && it.endTs <= to && com.otidotid.alke.analytics.TrainingEvidence.eligible(it)

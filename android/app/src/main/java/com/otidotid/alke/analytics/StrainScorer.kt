@@ -45,7 +45,7 @@ import kotlin.math.roundToLong
  */
 object StrainScorer {
     /** Stable name for the currently deployed deterministic formula; never assigned by AI. */
-    const val ALGORITHM_VERSION = "strain-hrr-zone-v1"
+    const val ALGORITHM_VERSION = "effort-session-hrr-v724"
 
     // ---- Constants (strain.py) ----
 

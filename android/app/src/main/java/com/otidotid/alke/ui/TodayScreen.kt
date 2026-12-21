@@ -1126,7 +1126,9 @@ fun TodayScreen(
     // fabricated number. Any past day → null (the gauge uses the stored strain). Keyed on the same inputs
     // as the day-scoped loads so it reloads as the selector moves and as a sync/import grows the HR window.
     var liveTodayStrain by remember { mutableStateOf<Double?>(null) }
-    LaunchedEffect(days, selectedDayKey, selectedDayOffset, activeDayCycle, dayCycleMode) {
+    val trainingRevision by remember(viewModel.repo) { viewModel.repo.trainingUpdates() }
+        .collectAsStateWithLifecycle(initialValue = "")
+    LaunchedEffect(days, selectedDayKey, selectedDayOffset, activeDayCycle, dayCycleMode, trainingRevision) {
         liveTodayStrain = if (selectedDayOffset == 0) {
             val zone = ZoneId.systemDefault()
             val now = System.currentTimeMillis() / 1000
@@ -1824,7 +1826,7 @@ fun TodayScreen(
                             // #1001: the shared resolution, not a fourth hand-rolled copy of it. Stays null
                             // for a navigated past day so the caption is a TODAY-only explanation.
                             val todayEffort = if (selectedDayOffset == 0) effortForDay else null
-                            if (selectedDayOffset == 0) PersonalEffortLine(viewModel.repo,viewModel.activeStrapId,selectedDay,todayEffort,days,
+                            if (selectedDayOffset == 0) PersonalEffortLine(viewModel.repo,viewModel.activeStrapId,selectedDay,todayEffort,Pair(days,trainingRevision),
                                 activeDayCycleStart(mode=dayCycleMode,confirmedOrSyntheticOnset=activeDayCycle?.onsetTs,
                                     calendarStart=selectedDay.atStartOfDay(ZoneId.systemDefault()).toEpochSecond()))
                             if (todayEffort != null && todayEffort < 1.0) {

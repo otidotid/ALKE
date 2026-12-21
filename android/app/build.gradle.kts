@@ -45,8 +45,8 @@ android {
         minSdk = 26
         targetSdk = 34
         // ALKE Alpha 1: user-test build; no production signing or data migration changes.
-        versionCode = 723
-        versionName = "1.0.0-alpha.23.33-running-vo2"
+        versionCode = 725
+        versionName = "1.0.0-alpha.23.35-effort-hrr"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "CLOUD_COACH_BASE_URL", "\"${cloudCoachBaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
@@ -83,6 +83,9 @@ android {
             versionNameSuffix = "-debug"
         }
         release {
+            if (providers.gradleProperty("alkeUpdateExistingPersonalDebug").orNull == "true") {
+                applicationIdSuffix = ".debug"
+            }
             // Shipped UNMINIFIED for reliability. R8 minification crashes this app at runtime: full-mode
             // over-strips reflective paths, and even with full-mode OFF + broad keeps (com.otidotid.alke.** +
             // Tink/Worker/ViewModel) a minified build STILL died right after the terms gate on a real

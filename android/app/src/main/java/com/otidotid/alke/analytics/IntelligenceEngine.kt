@@ -1,4 +1,4 @@
-﻿package com.otidotid.alke.analytics
+package com.otidotid.alke.analytics
 
 import java.util.Locale
 import com.otidotid.alke.data.DailyMetric
@@ -17,6 +17,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+
+
+/** One-shot, non-inline cache signature builder keeps the instrumented analysis method bounded. */
+private fun v725BuildCacheSignature(builder: () -> String): String = builder()
+/** v725: use only stored Health Connect workout intervals; never infer workout boundaries. */
+private suspend fun v725ConfirmedWorkoutWindows(repo: WhoopRepository, from: Long, to: Long): List<LongRange> =
+    runCatching {
+        repo.workouts("health-connect", from, to)
+            .filter { it.endTs >= it.startTs }
+            .map { it.startTs..it.endTs }
+    }.getOrDefault(emptyList())
 /*
  * IntelligenceEngine.kt , on-device "intelligence": computes recovery / day-strain /
  * sleep from the raw strap streams using the same model shape WHOOP uses (HRV vs
@@ -42,6 +53,14 @@ import kotlinx.coroutines.withContext
  * caller (AppViewModel) lets the flow refresh the UI. All `ts` are unix SECONDS (Long).
  */
 object IntelligenceEngine {
+
+    /** Preserve both original pruning gates and their order; only move bytecode out of the hot method. */
+    private fun v725PruneDayScanCache(maxDays: Int, nowLocalMidnight: Long, tzOffsetSeconds: Long) {
+        val dayCacheWindow = (0 until maxDays)
+            .map { AnalyticsEngine.dayString(nowLocalMidnight - it * SECONDS_PER_DAY, tzOffsetSeconds) }.toHashSet()
+        dayScanCache.keys.retainAll(dayCacheWindow)
+        dayScanCache.keys.retainAll(AnalyticsCachePolicy.retainedDays(dayScanCache.keys))
+    }
 
     /** Normal morning analysis window. Full-history repair remains explicit at 4,000 days. */
     const val NORMAL_ANALYSIS_DAYS: Int = 7
@@ -1264,7 +1283,7 @@ object IntelligenceEngine {
         // value list and costs the bytecode ratchet nothing. Add or reorder here and add or reorder there:
         // [changedConfigField] refuses to name anything when the counts disagree, but it cannot see a
         // REORDER, which would quietly label the wrong field.
-        val dayCacheConfigSig = listOf(
+        val dayCacheConfigSig = v725BuildCacheSignature { listOf(
             baselines1.hrv.toString(), baselines1.restingHR.toString(),
             profile.age.toString(), profile.sex.toString(), profile.stepTicksPerStep.toString(),
             maxHROverride?.toString() ?: "nil",
@@ -1277,7 +1296,7 @@ object IntelligenceEngine {
             // window of days scored by a recipe the user just turned off, with nothing to explain it.
             effortMethod.toString(),
             dayCycleMode.persistedValue,
-        ).joinToString("|")
+        ).joinToString("|") }
         // Drop the whole cache on a config change. Under [analyzeGate] (this whole pass runs holding the
         // lock), so mutating the object-level cache here is race-free.
         var dayCacheReused = 0
@@ -1532,8 +1551,13 @@ object IntelligenceEngine {
             dayPrepNanos += tScore0 - tPrep0
             val providedSleep = resolveProvidedSleep(repo, owner, from, to, day, tzOffsetSeconds,
                 cloudDay, priorSleep, grav, hr, rr, resp, steps, useExperimentalSleepV2, useMotionAwareWake)
+            // v725: use ONLY already-confirmed imported workout windows for low-HRR.
+            // Separate from daily HR calculation, which still sees every sample once.
+            // A missing/unavailable workout list adds nothing; do not infer sessions.
+            val v725WorkoutWindows = v725ConfirmedWorkoutWindows(repo, from, to)
             val res = AnalyticsEngine.analyzeDay(
                 day = day,
+                verifiedWorkoutWindows = v725WorkoutWindows,
                 // #1770 follow-up: route the Effort funnel through the SAME per-day recorder as the
                 // `workout detect` and `sleep-detect` lines, so a report explains all three the same way.
                 strainDiag = ::dayDiag,
@@ -1721,13 +1745,7 @@ object IntelligenceEngine {
         }
         // #1005: prune the reuse cache to the current window (the oldest day ages out at midnight) and log a
         // one-line reuse count on the same diag channel as the per-day lines.
-        val dayCacheWindow = (0 until maxDays)
-            .map { AnalyticsEngine.dayString(nowLocalMidnight - it * SECONDS_PER_DAY, tzOffsetSeconds) }.toHashSet()
-        dayScanCache.keys.retainAll(dayCacheWindow)
-        // A full-history repair may request thousands of days. Keep only compact scored results for the
-        // newest bounded slice so the process cache cannot become another source of memory pressure.
-        // Normal analyzeRecent remains unchanged because its default 21-day window is below the ceiling.
-        dayScanCache.keys.retainAll(AnalyticsCachePolicy.retainedDays(dayScanCache.keys))
+        v725PruneDayScanCache(maxDays, nowLocalMidnight, tzOffsetSeconds)
         skippedSleepDays.emit(MIN_HR_SAMPLES, diag)
         // #1538: the denominator is the number of CACHEABLE days this pass (reused + freshly cached), not
         // [maxDays]. A day that never reaches the cache — an import/ring owner, an active trace, an

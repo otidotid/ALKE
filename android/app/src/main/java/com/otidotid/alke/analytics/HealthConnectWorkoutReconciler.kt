@@ -56,6 +56,8 @@ object HealthConnectWorkoutReconciler {
                 restingHR = restingHr ?: StrainScorer.defaultRestingHR,
                 method = effortMethod,
                 sex = sex,
+                // This reconciler is already bounded to the authoritative workout row.
+                verifiedWorkoutWindows = listOf(row.startTs..row.endTs),
             )
         }.getOrNull()
 

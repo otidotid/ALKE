@@ -9,7 +9,7 @@ class PremiumV625DesignLockTest {
     private fun root():File {
         var f=File(System.getProperty("user.dir")?:".").canonicalFile
         repeat(7) {
-            if(File(f,"android/app/src/main/java/com/otidotid/alke/ui/AppRoot.kt").exists()) return f
+            if(File(f,"settings.gradle.kts").isFile && File(f,"app/src/main/java/com/otidotid/alke/ui/AppRoot.kt").isFile) return f
             f=f.parentFile?:f
         }
         error("Repository root not found")

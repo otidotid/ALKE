@@ -35,7 +35,7 @@ class ReleaseContractTest {
     }
 
     @Test fun personalBuildDoesNotHardcodeOldReleaseVersion() {
-        val workflowDir = File(root().parentFile, ".github/workflows")
+        val workflowDir = File(root(), ".github/workflows")
         val current = File(root(), "app/build.gradle.kts").readText()
         val currentCode = Regex("versionCode\\s*=\\s*(\\d+)").find(current)!!.groupValues[1]
         val canonical = File(workflowDir, "alke-personal-quality-gate.yml").readText()

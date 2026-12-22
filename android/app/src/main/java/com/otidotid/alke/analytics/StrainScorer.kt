@@ -313,6 +313,41 @@ object StrainScorer {
         return out
     }
 
+    /** v725 opt-in low-HRR correction for VALIDATED workout samples only.
+     * Continues to use v723 Edwards above 50% HRR and D=7201.
+     * Low-band weights derived by normalizing Banister's continuous relative
+     * intensity response at 50% HRR. This is a model-based proxy, not a
+     * clinically validated Edwards coefficient. The workoutMask must be
+     * authoritative and must never treat missing workout provenance as true.
+     * Applied only to verified intervals. The continuous curve deliberately avoids a jump at 40% HRR.
+     */
+    fun edwardsWorkoutAwareTRIMP(
+        hr: List<HrSample>, restingHR: Double, hrReserve: Double,
+        durations: List<Double>, workoutMask: List<Boolean>,
+        b: Double = banisterBMen,
+        endExclusive: LongArray? = null,
+    ): Double {
+        require(endExclusive == null || endExclusive.size == hr.size)
+        require(hr.size == durations.size && hr.size == workoutMask.size)
+        require(hrReserve.isFinite() && hrReserve > 0.0)
+        val anchor = 0.5 * exp(b * 0.5)
+        var sum = 0.0
+        for (i in hr.indices) {
+            val x = pctHRR(hr[i].bpm.toDouble(), restingHR, hrReserve) / 100.0
+            val existing = zoneWeight(hr[i].bpm.toDouble(), restingHR, hrReserve).toDouble()
+            val low = if (workoutMask[i] && x.isFinite() && x >= 0.3 && x < 0.5) {
+                (x * exp(b * x) / anchor).coerceIn(0.0, 1.0)
+            } else 0.0
+            val dt = durations[i].coerceIn(0.0, maxSampleGapMin)
+            // A sparse sample may carry up to two minutes of HR. Do not extend the
+            // added workout load into a subsequent rest or beyond the end of a cycle.
+            val credited = if (low > 0.0 && endExclusive != null)
+                minOf(dt, (endExclusive[i] - hr[i].ts).coerceAtLeast(0L) / 60.0) else dt
+            sum += existing * dt + low * credited
+        }
+        return sum
+    }
+
     fun edwardsTRIMP(
         hr: List<HrSample>,
         restingHR: Double,
@@ -644,6 +679,8 @@ object StrainScorer {
         // days. Callers hand this in for the day worth explaining, not for all of them.
         diag: ((String) -> Unit)? = null,
         day: String = "",
+        // Opt-in only: authoritative workout intervals in the same epoch as HrSample.ts.
+        verifiedWorkoutWindows: List<LongRange> = emptyList(),
     ): Double? {
         val resolvedDenominator = denominator ?: logMapDenominator(method, sex)
         val effMax = maxHR ?: defaultMaxHR().toDouble()
@@ -679,7 +716,18 @@ object StrainScorer {
                     floorRatePerMinute = banisterBaselineRatePerMinute(b))
             }
             Method.EDWARDS -> {
-                edwardsTRIMP(hr, restingHR, hrReserve, durations)
+                if (verifiedWorkoutWindows.isEmpty()) edwardsTRIMP(hr, restingHR, hrReserve, durations)
+                else {
+                    val ends = LongArray(hr.size)
+                    val mask = hr.mapIndexed { i, sample ->
+                        var last: Long? = null
+                        for (span in verifiedWorkoutWindows) if (sample.ts in span && (last == null || span.last > last)) last = span.last
+                        if (last != null) ends[i] = if (last == Long.MAX_VALUE) last else last + 1
+                        last != null
+                    }
+                    val b = if (sex.lowercase().startsWith("f")) banisterBWomen else banisterBMen
+                    edwardsWorkoutAwareTRIMP(hr, restingHR, hrReserve, durations, mask, b, ends)
+                }
             }
         }
         val scored = trimpToStrain(trimp, resolvedDenominator)

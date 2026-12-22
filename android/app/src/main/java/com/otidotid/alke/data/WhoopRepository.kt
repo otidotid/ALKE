@@ -759,7 +759,13 @@ class WhoopRepository(
 
     /** Complete cross-device scoring-input change detector. Unlike [hrFingerprint], this also moves when
      * a trailing sleep-critical stream (especially gravity) lands after HR in the same history sync. */
-    suspend fun analysisFingerprint(): String = dao.analysisFingerprint() + ":" + SleepDataRevision.revision.value + ":scoring-input-v696"
+    suspend fun analysisFingerprint(): String = dao.analysisFingerprint() + ":" + SleepDataRevision.revision.value +
+        ":scoring-input-v726:" + effortDigest(dao.effortInputKey())
+
+    private fun effortDigest(key: String): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(key.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    internal fun effortChanges() = dao.observeEffortInputKey()
 
     /** #1005 — per-day (device + window) HR fingerprint as (count, newestTs) for analyzeRecent's per-day
      *  reuse cache. Cheap COUNT/MAX aggregate, never a row fetch; mirrors Swift
@@ -1319,6 +1325,18 @@ class WhoopRepository(
     }
 
     /** Cloud activity data is namespaced away from raw wearable events and training totals. */
+    internal suspend fun effortWindows(activeId: String, from: Long, endExclusive: Long): List<LongRange> {
+        if (endExclusive <= from) return emptyList()
+        val edits = sessionCorrections()
+        val padding = if (edits.isEmpty()) 0L else 86400L
+        val rows = dao.workoutsOverlapping(from - padding, endExclusive + padding)
+        val markers = if (rows.any { it.source == "cloud-ai-alke" || it.source == "auto-detected" }) dismissedDetectedUnion(activeId) else emptyList()
+        val saved = rows.filterNot { row -> (row.source == "cloud-ai-alke" || row.source == "auto-detected") &&
+            markers.any { it.startTs < row.endTs && row.startTs < it.endTs } }
+            .map { edits[SessionCorrectionKey.of(it)]?.applyTo(it) ?: it }
+        return com.otidotid.alke.analytics.EffortWindows.run { slice(this.from(saved), from, endExclusive) }
+    }
+
     internal suspend fun cloudActivityExclusions(activeId: String, from: Long, to: Long): List<Pair<Long, Long>> {
         val p = com.otidotid.alke.ai.CloudActivityProtocol
         val workoutRows = dao.workoutsOverlapping(from,to)
@@ -1662,6 +1680,7 @@ class WhoopRepository(
         // because this class holds no Context; the two UI callers pass the user's choice. EDWARDS by
         // default so a caller that does not care stays byte-identical.
         effortMethod: com.otidotid.alke.analytics.StrainScorer.Method = com.otidotid.alke.analytics.StrainScorer.Method.EDWARDS,
+            strainRestingHr: Double? = null,
     ): List<WorkoutRow> {
         var budget = cap
         return rows.map { row ->
@@ -1692,7 +1711,9 @@ class WhoopRepository(
             val filledStrain = if (needsStrainFill && strainMaxHR != null) {
                 val samples = dao.hrSamples(hrIds[0], row.startTs, row.endTs, 8000)
                 com.otidotid.alke.analytics.StrainScorer.strain(
-                    samples, maxHR = strainMaxHR, method = effortMethod, sex = strainSex)
+                    samples, maxHR = strainMaxHR, method = effortMethod, sex = strainSex,
+                    restingHR = strainRestingHr ?: com.otidotid.alke.analytics.StrainScorer.defaultRestingHR,
+                    verifiedWorkoutWindows = com.otidotid.alke.analytics.EffortWindows.from(listOf(row)))
             } else null
             if (strapNative) {
                 // True mean / peak of the very samples the graph + zones + effort use; FILL a null Effort

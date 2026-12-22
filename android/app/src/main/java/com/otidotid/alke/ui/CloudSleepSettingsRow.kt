@@ -37,7 +37,7 @@ internal fun CloudSleepSettingsRow() {
     AlertDialog(onDismissRequest = { if (!busy) editing = false },
         title = { Text("Sleep Intelligence") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("ALKE sends five-minute heart rate, movement and available HRV summaries to your Cloudflare Worker and Groq. Completed main sleep, day sleep and naps are estimated automatically. You can edit them in Sleep.")
+            Text("ALKE sends five-minute heart rate, movement and available HRV summaries to your Cloudflare Worker and Groq, or Workers AI if you enable the personal backup. Completed main sleep, day sleep and naps are estimated automatically. You can edit them in Sleep.")
             if (enabled) Text(CloudSleepSettings.status(app))
             else if (activityToken == null) OutlinedTextField(value = token, onValueChange = { token = it },
                 singleLine = true, label = { Text("Worker access token") }, visualTransformation = PasswordVisualTransformation())

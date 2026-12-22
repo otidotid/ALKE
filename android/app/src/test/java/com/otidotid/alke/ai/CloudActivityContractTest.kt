@@ -64,11 +64,43 @@ class CloudActivityContractTest {
         assertNull(CloudActivityProtocol.gaitEvidence(900L,classed.map { it.copy(activityClass=null) }))
     }
     @Test fun publicStatusDoesNotExposeTechnicalDetails() {
-        assertEquals("AI Detection Active",ActivityRetryPolicy.displayStatus(true,true,"Cloud analysis complete · 0 new activities"))
-        assertEquals("AI Detection Offline",ActivityRetryPolicy.displayStatus(true,false,"Cloud analysis complete · 0 new activities"))
-        assertEquals("AI Detection Off",ActivityRetryPolicy.displayStatus(false,true,"Cloud analysis complete"))
+        assertEquals("AI Detection Available",ActivityRetryPolicy.displayStatus(true,true,"Cloud analysis complete · 0 new activities"))
+        assertEquals("AI Detection Unavailable",ActivityRetryPolicy.displayStatus(true,false,"Cloud analysis complete · 0 new activities"))
+        assertEquals("AI Detection Unavailable",ActivityRetryPolicy.displayStatus(false,true,"Cloud analysis complete"))
         assertEquals("AI Detection Unavailable",ActivityRetryPolicy.displayStatus(true,true,"Cloud response unavailable"))
-        assertEquals("AI Detection Waiting",ActivityRetryPolicy.displayStatus(true,true,"Waiting for wearable data"))
+        assertEquals("AI Detection Available",ActivityRetryPolicy.displayStatus(true,true,"Waiting for wearable data"))
+    }
+    @Test fun statusHasOnlyThreeLabelsAndPreservesQuotaFailureDistinction() {
+        val limits = listOf("Daily request limit", "Daily token limit", "Provider rate limit", "Request limited", "Cooldown")
+        for (reason in limits) {
+            assertEquals("AI Detection on Limit", ActivityRetryPolicy.displayStatus(true, true, "Activity hold · $reason · 06:59"))
+        }
+        assertEquals("AI Detection on Limit", ActivityRetryPolicy.displayStatus(true, true, "Cloud quota reached"))
+        for (reason in listOf("Connection failed", "Check access token", "Local processing error", "Service interrupted", "Invalid AI response")) {
+            assertEquals("AI Detection Unavailable", ActivityRetryPolicy.displayStatus(true, true, "Activity hold · $reason · 07:01"))
+        }
+        for (raw in listOf("Waiting for cloud analysis","Waiting for wearable data","Insufficient sensor data",
+            "Manual recording in progress · cloud analysis paused", "Helio walking detected · 1 new activities")) {
+            assertEquals("AI Detection Available", ActivityRetryPolicy.displayStatus(true, true, raw))
+        }
+        assertEquals("AI Detection Unavailable", ActivityRetryPolicy.displayStatus(false, true, "Cloud detection off"))
+        assertEquals("AI Detection Unavailable", ActivityRetryPolicy.displayStatus(true, false, "Cloud quota reached"))
+    }
+    @Test fun routeMigrationRechecksOnlyLegacyQuotaHoldOnce() {
+        val now = 1000L
+        for (reason in listOf("Daily request limit", "Daily token limit", "Provider rate limit", "Request limited")) {
+            val raw = "Activity hold · $reason · 07:00"
+            assertTrue(ActivityRetryPolicy.shouldRecheckProviderRoute(false,raw,2000L,now))
+            assertFalse(ActivityRetryPolicy.shouldRecheckProviderRoute(true,raw,2000L,now))
+            assertFalse(ActivityRetryPolicy.shouldRecheckProviderRoute(false,raw,now,now))
+            // A migration never claims a provider is available before a new result.
+            assertEquals("AI Detection on Limit",ActivityRetryPolicy.displayStatus(true,true,raw))
+        }
+        assertTrue(ActivityRetryPolicy.shouldRecheckProviderRoute(false,"Cloud quota reached",2000L,now))
+        for (reason in listOf("Cooldown","Check access token","Connection failed","Invalid AI response","Service interrupted")) {
+            assertFalse(ActivityRetryPolicy.shouldRecheckProviderRoute(false,"Activity hold · $reason · 07:00",2000L,now))
+        }
+        assertFalse(ActivityRetryPolicy.shouldRecheckProviderRoute(false,"Cloud analysis complete",2000L,now))
     }
     @Test fun sensitivityChangesOnlyDurationPolicy() {
         val modes = ActivitySensitivity.entries
@@ -135,5 +167,51 @@ class CloudActivityContractTest {
         assertTrue(history.contains("Calories burned"))
         assertTrue(history.contains("Last analysis · No new activities"))
         assertFalse(File(ui,"AlkeExperience.kt").readText().contains("CloudActivityIntelligencePanel(vm)"))
+    }
+
+    @Test fun quotaHoldsRecheckWorkerEveryFifteenMinutesWithoutChangingCooldown() {
+        assertEquals(900L,ActivityRetryPolicy.pause(429,"provider_rate",1415,0).seconds)
+        assertEquals(9L,ActivityRetryPolicy.pause(429,"cooldown",9,4).seconds)
+        assertEquals(900L,ActivityRetryPolicy.pause(429,"daily_tokens",50000,0).seconds)
+        assertEquals("Daily request limit",ActivityRetryPolicy.pause(429,"daily_requests",999,0).label)
+        assertEquals("Request limited",ActivityRetryPolicy.pause(429,"",null,0).label)
+        assertEquals(900L,ActivityRetryPolicy.pause(429,"",10,22).seconds)
+        assertEquals(900L,ActivityRetryPolicy.pause(429,"daily_requests",Long.MAX_VALUE,1).seconds)
+    }
+    @Test fun staleQuotaStatusDoesNotClaimAvailability() {
+        val raw = "Activity hold · Daily token limit · 07:00"
+        assertEquals("AI Detection on Limit",ActivityRetryPolicy.displayStatus(true,true,raw,true))
+        assertEquals("AI Detection Unavailable",ActivityRetryPolicy.displayStatus(true,true,raw,false))
+        assertEquals("AI Detection Unavailable",ActivityRetryPolicy.displayStatus(true,true,"Checking cloud availability",false))
+        assertEquals("AI Detection Available",ActivityRetryPolicy.displayStatus(true,true,"Cloud analysis complete",false))
+        assertEquals(900L,ActivityRetryPolicy.pause(429,"provider_rate",1,0).seconds)
+        assertEquals(900L,ActivityRetryPolicy.pause(429,"daily_tokens",null,0).seconds)
+    }
+    @Test fun transportAndAuthAreSeparate() {
+        assertEquals("Connection failed",ActivityRetryPolicy.pause(0,"",null,0).label)
+        assertEquals("Check access token",ActivityRetryPolicy.pause(403,"",null,0).label)
+        assertEquals("Service interrupted",ActivityRetryPolicy.pause(503,"",null,0).label)
+        assertEquals("AI Detection on Limit",ActivityRetryPolicy.displayStatus(true,true,"Activity hold · Daily token limit · 07:00"))
+        assertEquals("AI Detection Unavailable",ActivityRetryPolicy.displayStatus(true,false,"Activity hold · Cooldown · 07:01"))
+    }
+
+    @Test fun automaticAiRequestLimitsAndUtcReset() {
+        val b=AutomaticAiBudget
+        val now=java.time.Instant.parse("2026-12-22T00:00:00Z").epochSecond
+        val m=AutomaticAiBudget.Module.FOCUS
+        val first=b.claim(AutomaticAiBudget.Counter("",0,0),m,now)!!
+        assertEquals(1,first.count)
+        assertNull(b.claim(first,m,now+60))
+        assertNotNull(b.claim(first,m,now+m.spacing))
+        val full=AutomaticAiBudget.Counter(b.utcDay(now),m.max,now)
+        assertNull(b.claim(full,m,now+36000))
+        assertEquals(1,b.claim(full,m,now+86400)!!.count)
+        assertNotNull(b.claim(full,m,now+60,manual=true))
+    }
+    @Test fun evidenceHashDoesNotReuseChangedSnapshot() {
+        val a=AutomaticAiBudget.fingerprint("day=22: sleep=480")
+        assertEquals(a,AutomaticAiBudget.fingerprint("day=22: sleep=480"))
+        assertNotEquals(a,AutomaticAiBudget.fingerprint("day=22: sleep=490"))
+        assertEquals(64,a.length)
     }
 }

@@ -50,6 +50,7 @@ internal suspend fun readPresentedWorkoutHistory(
         strapDeviceId = deviceId,
         strainMaxHR = profileStore.hrMax.toDouble(),
         strainSex = profileStore.sex,
+        strainRestingHr = restingHr,
         effortMethod = AlkePrefs.effortMethod(appContext),
     )
     // Retain consented Health Connect workout HR if there is no strap HR window.

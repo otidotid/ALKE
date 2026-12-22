@@ -266,6 +266,7 @@ object CoachBriefScheduler {
             if (!settings.enabled) return Result.success()
             if (settings.lastRunDayKey == dayKey()) return Result.success() // already ran today
 
+            if (!com.otidotid.alke.ai.AutomaticAiBudget.reserve(ctx,com.otidotid.alke.ai.AutomaticAiBudget.Module.BRIEF)) return Result.success()
             val text = generateNow(ctx)
             if (text == null) {
                 postUnavailable(ctx)

@@ -53,23 +53,24 @@ private val cloudMuted = Color(0xFF9BB9C5)
         val registered = runCatching { cm.registerDefaultNetworkCallback(callback) }.isSuccess
         onDispose { if (registered) runCatching { cm.unregisterNetworkCallback(callback) } }
     }
-    val label = ActivityRetryPolicy.displayStatus(enabled,connected,raw)
-    val color = when(label) {
-        "AI Detection Active" -> Color(0xFF38D996)
-        "AI Detection Unavailable", "AI Detection Offline" -> Color(0xFFF0B86B)
-        else -> cloudMuted
+    val heldUntil = CloudActivitySettings.nextCloud(context)
+    var now by remember(raw,heldUntil) { mutableLongStateOf(System.currentTimeMillis()/1000L) }
+    LaunchedEffect(enabled,raw,heldUntil) {
+        while (enabled && ActivityRetryPolicy.isQuotaHold(raw) && heldUntil>now) {
+            kotlinx.coroutines.delay(minOf(60_000L,(heldUntil-now)*1000L+100L))
+            now=System.currentTimeMillis()/1000L
+        }
     }
-    Column {
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Box(Modifier.size(7.dp).background(color,RoundedCornerShape(50)))
-            Spacer(Modifier.width(6.dp))
-            Text(label,color=color,fontSize=12.sp)
-        }
-        if (enabled && connected && label == "AI Detection Waiting") {
-            val detail = if (raw == "Waiting for cloud analysis") "Cloud analysis pending"
-                else "Waiting for usable wearable samples"
-            Text(detail,color=cloudMuted,fontSize=10.sp)
-        }
+    val label = ActivityRetryPolicy.displayStatus(enabled,connected,raw,quotaHoldActive=heldUntil>now)
+    val color = when(label) {
+        "AI Detection Available" -> Palette.statusPositive
+        "AI Detection on Limit" -> Palette.statusWarning
+        else -> Palette.textTertiary
+    }
+    Row(verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(7.dp).background(color, RoundedCornerShape(50)))
+        Text(label, color = color, style = AlkeType.caption)
     }
 }
 
@@ -101,7 +102,7 @@ private val cloudMuted = Color(0xFF9BB9C5)
     AlertDialog(onDismissRequest={ if(!busy) onDismiss() },title={Text("Activity Intelligence")},
         text={
             Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                Text("ALKE sends compact heart-rate and motion summaries, estimated steps when available, and known activity time ranges to your Cloudflare Worker and Groq. No AI model runs on this phone. Results are logged automatically; no approval per activity.")
+                Text("ALKE sends compact heart-rate and motion summaries, estimated steps when available, and known activity time ranges to your Cloudflare Worker and Groq, or Workers AI if you enable the personal backup. No AI model runs on this phone. Results are logged automatically; no approval per activity.")
                 Text("Detection Sensitivity",fontWeight=FontWeight.SemiBold)
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
                     ActivitySensitivity.entries.forEach { mode ->

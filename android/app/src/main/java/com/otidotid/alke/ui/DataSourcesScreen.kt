@@ -475,6 +475,11 @@ fun DataSourcesScreen(vm: AppViewModel) {
         }
         }
 
+        item {
+            SourceCard(title = "Runna", icon = Icons.Filled.MonitorHeart,
+                subtitle = "Training plan · Read-only calendar, reminders and AI Coach") { RunnaSetup() }
+        }
+
         // --- Health Connect (native Android health data) ---
         item {
         SourceCard(

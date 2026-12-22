@@ -30,10 +30,10 @@ class AlkeAlpha5ExperienceContractTest {
         assertTrue(preview.contains("nowElapsed = nowElapsed"))
         assertTrue(preview.contains("primaryOffWrist = whoop.autoWearPowerSaving"))
         assertTrue(preview.contains("val shownBpm = currentBpm ?: stored?.bpm"))
-        assertTrue(preview.contains("currentBpm != null -> \"LIVE · WEARABLE CONNECTED\""))
-        assertTrue(ui.contains("LAST RECORDED"))
-        assertTrue(ui.contains("AWAITING HEART-RATE DATA"))
-        assertTrue(ui.contains("AlkeHeartRatePreview(vm, onHeartRateTimeline)"))
+        assertTrue(preview.contains("currentBpm != null -> \"Live · wearable connected\""))
+        assertTrue(ui.contains("Last recorded"))
+        assertTrue(ui.contains("Awaiting heart-rate data"))
+        assertTrue(ui.contains("AlkeHeartRatePreview(vm, onHeartRateTimeline, compactModifier = Modifier.weight(1f))"))
         assertFalse(ui.contains("24-hour HR chart with workout markers and sleep periods"))
     }
 
@@ -58,7 +58,7 @@ class AlkeAlpha5ExperienceContractTest {
         assertTrue(train.contains("MOST ACTIVE SPORTS"))
         assertTrue(train.contains("Text(\"Add Workout\""))
         assertTrue(train.contains("Text(\"Start Workout\""))
-        assertTrue(train.contains("AlkeTrainWorkoutActions(vm, onAdd = { showAddDialog = true }, onIntervals = onIntervals)"))
+        assertTrue(train.contains("AlkeTrainWorkoutActions(vm, onAdd = { showAddDialog = true })"))
         val calendar = train.indexOf("AlkeActiveCaloriesCalendar(vm, days)")
         val sections = train.indexOf("AlkeTrainHistorySections(vm)")
         assertTrue("Activity Breakdown and All Sessions must be placed below Active Calories",
@@ -100,9 +100,10 @@ class AlkeAlpha5ExperienceContractTest {
         assertTrue(today.contains("RestScorer.restFromDaily(it)"))
         assertTrue(today.contains("onMetric(\"recovery\")"))
         assertTrue(today.contains("onMetric(\"strain\")"))
-        assertTrue(today.contains("AlkeSectionTitle(\"Today's Activity\")"))
+        assertFalse(today.contains("AlkeSectionTitle(\"Today's Activity\")"))
+        assertTrue(today.contains("AlkeSectionTitle(\"Key signals\")"))
         val stepsPos = today.indexOf("AlkeMetricTile(\"Steps\"")
-        val timePos = today.indexOf("AlkeMetricTile(\"Active Time\"")
+        val timePos = today.indexOf("AlkeMetricTile(\"Active time\"")
         assertTrue("Activity counts stay in Today", stepsPos >= 0 && timePos > stepsPos)
         assertFalse("No repeated Charge tile", today.contains("AlkeMetricTile(\"Recovery\""))
         assertFalse("No repeated Effort tile", today.contains("AlkeMetricTile(\"Day Strain\""))
@@ -221,10 +222,10 @@ class AlkeAlpha5ExperienceContractTest {
         assertFalse(module.contains("l10n_health_screen_weight_height_and_waist_add_a_fd2699f5"))
         assertTrue(module.contains("currentFitnessAgeMetabolicFactor("))
         assertTrue(module.contains("FitnessAgeDetailExperience("))
-        // Today UI and its existing live-preview card remain untouched.
+        // v733 moves the same live-preview into Key signals; the resolver stays intact.
         val today = ui.substring(ui.indexOf("fun AlkeTodayExperience("),
             ui.indexOf("fun AlkeTrainingExperience("))
-        assertTrue(today.contains("AlkeHeartRatePreview(vm, onHeartRateTimeline)"))
+        assertTrue(today.contains("AlkeHeartRatePreview(vm, onHeartRateTimeline, compactModifier = Modifier.weight(1f))"))
         // The duplicate live HR card is hidden only within the Fitness Age module.
         val healthPage = module.substring(module.indexOf("fun HealthScreen("),
             module.indexOf("fun FitnessAgeSection("))
@@ -255,7 +256,8 @@ class AlkeAlpha5ExperienceContractTest {
         val nav = source("src/main/java/com/otidotid/alke/ui/AppRoot.kt")
         assertTrue(nav.contains("composable(Destination.Intelligence.route) { InsightsScreen(viewModel,"))
         val consolidated = source("src/main/java/com/otidotid/alke/ui/InsightsScreen.kt")
-        assertTrue(consolidated.contains("Skin Temperature"))
+        assertTrue(consolidated.contains("skinAbsoluteC = absoluteSkin, skinDeviationC = deviationSkin"))
+        assertFalse(consolidated.contains("ConsolidatedInsightSignals("))
         val health = source("src/main/java/com/otidotid/alke/ui/HealthScreen.kt")
         assertTrue(health.contains("SkinTempSuiteSection("))
     }
@@ -267,7 +269,7 @@ class AlkeAlpha5ExperienceContractTest {
         assertFalse(nav.contains("Destination.Intelligence, Destination.Insights"))
         val ui = source("src/main/java/com/otidotid/alke/ui/InsightsScreen.kt")
         val sections = listOf(
-            """item\s*\{\s*ConsolidatedInsightSignals\s*\(""",
+            """item\s*\{\s*InsightSkinTemperatureDetails\s*\(""",
             """Text\("Daily Journal"""",
             """PremiumJournalTile\("Journal"""",
             """PremiumJournalTile\("Mood"""",
@@ -282,7 +284,7 @@ class AlkeAlpha5ExperienceContractTest {
             positions.zipWithNext().all { (a, b) -> a >= 0 && b > a })
         assertFalse(ui.contains("InsightsHubEmbeddedSection(hubState)"))
         // v680 owner-approved: hide the old analytics surfaces, not their evidence.
-        val screen = ui.substringAfter("fun InsightsScreen(").substringBefore("private fun ConsolidatedInsightSignals(")
+        val screen = ui.substringAfter("fun InsightsScreen(").substringBefore("internal fun insightSummaryDisplaySections(")
         assertFalse(screen.contains("Text(\"Personal Analytics\""))
         assertFalse(screen.contains("PremiumLink(\"Metric Relationships\""))
         assertFalse(screen.contains("PremiumLink(\"Personal Experiment\""))

@@ -212,6 +212,8 @@ internal object PhysiologicalStepCycleEngine {
         val allDetectedSleep = sleepContext.distinctBy { it.start to it.end }
         cache.keys.retainAll(windows.mapTo(HashSet()) { it.sleepId })
         loadCache.keys.retainAll(windows.mapTo(HashSet()) { it.sleepId })
+        val effortSpans = if (windows.isEmpty()) emptyList() else repo.effortWindows(
+            candidatePriorities.firstOrNull()?.first ?: resolvedScoreOwnerByDay.values.firstOrNull().orEmpty(), windows.minOf { it.onset }, windows.maxOf { it.endExclusive })
         for (window in windows) {
             val wakeDay = dayBySleepId[window.sleepId] ?: continue
             val fallbackOwner = ownerBySleepId[window.sleepId] ?: continue
@@ -220,18 +222,20 @@ internal object PhysiologicalStepCycleEngine {
                 ?: StrainScorer.defaultRestingHR
             val effectiveMaxHr = maxHROverride
                 ?: profile.age.takeIf { it > 0 }?.let { StrainScorer.tanakaHRmax(it.toDouble()) }
+            val verified = EffortWindows.slice(effortSpans, window.onset, window.endExclusive)
             val loadKey = loadCacheKey(
                 window.onset, window.endExclusive,
                 repo.hrUnionFingerprint(fallbackOwner, window.onset, window.endExclusive - 1L),
                 restingHr, effectiveMaxHr, effortMethod, profile,
-            )
+            ) + EffortWindows.key(verified)
             val load = loadCache[window.sleepId]?.takeIf { it.key == loadKey } ?: run {
                 val cycleHr = repo.hrSamplesUnion(
                     fallbackOwner, window.onset, window.endExclusive - 1L, 200_000,
                 )
                 CachedLoad(
                     key = loadKey,
-                    strain = StrainScorer.strain(cycleHr, effectiveMaxHr, restingHr, effortMethod, profile.sex),
+                    strain = StrainScorer.strain(cycleHr, effectiveMaxHr, restingHr, effortMethod, profile.sex,
+                        verifiedWorkoutWindows = verified),
                     calories = if (cycleHr.isNotEmpty()) {
                         Calories.estimateDayCalories(cycleHr, profile, effectiveMaxHr, restingHr)
                     } else null,

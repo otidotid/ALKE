@@ -1126,7 +1126,9 @@ fun TodayScreen(
     // fabricated number. Any past day → null (the gauge uses the stored strain). Keyed on the same inputs
     // as the day-scoped loads so it reloads as the selector moves and as a sync/import grows the HR window.
     var liveTodayStrain by remember { mutableStateOf<Double?>(null) }
-    LaunchedEffect(days, selectedDayKey, selectedDayOffset, activeDayCycle, dayCycleMode) {
+    val effortSessions by viewModel.workouts.collectAsStateWithLifecycle()
+    val effortRevision by com.otidotid.alke.ai.CloudActivitySettings.dataRevision.collectAsStateWithLifecycle()
+    LaunchedEffect(days, selectedDayKey, selectedDayOffset, activeDayCycle, dayCycleMode, effortSessions, effortRevision) {
         liveTodayStrain = if (selectedDayOffset == 0) {
             val zone = ZoneId.systemDefault()
             val now = System.currentTimeMillis() / 1000
@@ -1146,6 +1148,7 @@ fun TodayScreen(
             val restingHr = displayMetric?.restingHr?.toDouble() ?: StrainScorer.defaultRestingHR
             StrainScorer.strain(
                 hr = todayHr,
+                verifiedWorkoutWindows = viewModel.repo.effortWindows(viewModel.activeStrapId, start, now + 1),
                 maxHR = effMaxHR,
                 restingHR = restingHr,
                 method = AlkePrefs.effortMethod(context),

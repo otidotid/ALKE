@@ -178,16 +178,17 @@ class AiCoach(
         val learn = learnFromTurn && PersonalCoachMemory.enabled(ctx)
         val optionalSignals = AlkePrefs.coachSignals(ctx)
         val planVersion = PersonalCoachPlan.updatedAt(ctx)
+        var calendarShared = false
         val source = activeStrapId()
         val scope = source + "|" + ChatGptCoachClient.sessionScope(ctx) + "|" + optionalSignals
         val normalized = question.trim().trimEnd('!', '.', '?', ' ').lowercase(java.util.Locale.ROOT)
         val initial = normalized in setOf("read my data", "read all my data", "baca data saya", "baca semua data saya", "pelajari data saya")
-        val detailed = initial || Regex("""(?i)\b(training plan|training block|periodization|program latihan|rencana latihan|evaluasi|review|recap|rekap|weekly|monthly|minggu lalu|bulan lalu|last week|last month|trend|historical|history|riwayat|detail|analisa|analysis)\b""").containsMatchIn(question)
+        val detailed = initial || RunnaCalendar.trainingQuestion(question) || Regex("""(?i)\b(training plan|training block|periodization|program latihan|rencana latihan|evaluasi|review|recap|rekap|weekly|monthly|minggu lalu|bulan lalu|last week|last month|trend|historical|history|riwayat|detail|analisa|analysis)\b""").containsMatchIn(question)
         val targeted = !initial && Regex("""(?i)\b(hrv|heart rate|detak jantung|stress|stres|spo2|apnea|hypopnea|vo2|fitness age|journal|jurnal|mood|caffeine|kafein|nutrition|kalori|yesterday|kemarin|last week|minggu lalu|last month|bulan lalu|pace|sleep stages)\b|\d{4}-\d{2}-\d{2}""").containsMatchIn(question)
         fun snapshotAllowed() = allowed() && ChatGptCoachClient.selected(ctx) &&
             source == activeStrapId() && PersonalCoachMemory.version(ctx) == memoryVersion &&
             PersonalCoachPlan.updatedAt(ctx) == planVersion &&
-            (!optionalSignals || AlkePrefs.coachSignals(ctx))
+            (!optionalSignals || (AlkePrefs.coachSignals(ctx) && (!calendarShared || RunnaSync.sharing(ctx))))
         onStage(if (initial) "Learning ALKE history" else "Reading offline Coach snapshot")
         val snapshot = CoachSnapshotMatrix.read(ctx,scope,now,force=initial,deep=detailed,
             fingerprints={ repo.coachDailyInputFingerprints(source) },
@@ -219,7 +220,10 @@ class AiCoach(
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { "" }
         } else ""
-        val context = listOf("Current local time: $now", PersonalCoachMemory.context(ctx).take(9000),
+        val runna = RunnaSync.context(ctx, optionalSignals)
+        calendarShared = runna.isNotBlank()
+        val context = listOf("Current local time: $now", runna.ifBlank { RunnaCalendar.NO_FEED },
+            "ALKE memory and saved plan (background, never a Runna source):", PersonalCoachMemory.context(ctx).take(9000),
             PersonalCoachPlan.context(ctx).take(12000), snapshot.text, fitness, targetedEvidence)
             .filter { it.isNotBlank() }.joinToString("\n\n")
         // Do not inherit the old report-oriented default.
@@ -294,6 +298,8 @@ class AiCoach(
             val signals = if (includeSignals) runCatching { buildSignalsContext() }.getOrNull() else null
             val workouts = runCatching { recentWorkoutsBlock(ctx) }.getOrNull()
             buildString {
+                val calendar = RunnaSync.context(ctx,includeSignals)
+                append(calendar.ifBlank { RunnaCalendar.NO_FEED }).append("\n\n")
                 append(buildContext(days))
                 if (!workouts.isNullOrBlank()) append("\n\n").append(workouts)
                 if (!stress.isNullOrBlank()) append("\n\n").append(stress)
@@ -384,6 +390,8 @@ class AiCoach(
             // failing the send. Matches where Swift appends it in `buildFullContext`.
             val workouts = runCatching { recentWorkoutsBlock(ctx) }.getOrNull()
             val full = buildString {
+                val calendar = RunnaSync.context(ctx,includeSignals)
+                append(calendar.ifBlank { RunnaCalendar.NO_FEED }).append("\n\n")
                 append(buildContext(days))
                 if (!workouts.isNullOrBlank()) append("\n\n").append(workouts)
                 if (!stress.isNullOrBlank()) append("\n\n").append(stress)
@@ -466,6 +474,8 @@ class AiCoach(
             // failing the send. Matches where Swift appends it in `buildFullContext`.
             val workouts = runCatching { recentWorkoutsBlock(ctx) }.getOrNull()
             val full = buildString {
+                val calendar = RunnaSync.context(ctx,includeSignals)
+                append(calendar.ifBlank { RunnaCalendar.NO_FEED }).append("\n\n")
                 append(buildContext(days))
                 if (!workouts.isNullOrBlank()) append("\n\n").append(workouts)
                 if (!stress.isNullOrBlank()) append("\n\n").append(stress)

@@ -1,6 +1,7 @@
 package com.otidotid.alke.ai
 
 import android.content.Context
+import android.util.Log
 import androidx.work.*
 import com.otidotid.alke.AlkeApplication
 import com.otidotid.alke.data.PersonalBackupBootstrap
@@ -47,7 +48,7 @@ internal object CloudActivitySettings {
         require(token.trim().length >= 32 && token.trim().none { it.isWhitespace() })
         check(secure(c).edit().putString("token",token.trim()).putBoolean("consent",true).commit())
         val now = System.currentTimeMillis()/1000L
-        check(state(c).edit().putLong("cursor",now/900L*900L-900L).remove(RETRIES).remove("last_deferred").remove("offload_revision").remove("applied_offload").putString("status","Waiting for cloud analysis").commit())
+        check(state(c).edit().remove("nextCloud").remove("cloudFailures").putLong("cursor",now/900L*900L-900L).remove(RETRIES).remove("last_deferred").remove("offload_revision").remove("applied_offload").putString("status","Waiting for cloud analysis").commit())
         configChanged()
         CloudActivityScheduler.ensure(c)
         CloudActivityScheduler.request(c)
@@ -107,6 +108,36 @@ internal object CloudActivitySettings {
         configChanged()
         CloudActivityScheduler.request(c)
     }
+    fun nextCloud(c:Context) = state(c).getLong("nextCloud",0L)
+    private const val ROUTE_MIGRATION = "provider_route_retry_migrated_735"
+    fun needsProviderRouteRecheck(c: Context, now: Long): Boolean =
+        ActivityRetryPolicy.shouldRecheckProviderRoute(state(c).getBoolean(ROUTE_MIGRATION,false),status(c),nextCloud(c),now)
+    // Called only inside the serialized worker. No cursor, retries, evidence,
+    // consent, tokens or previously accepted results are altered.
+    fun migrateProviderRoute(c: Context, now: Long) {
+        val prefs=state(c)
+        if (prefs.getBoolean(ROUTE_MIGRATION,false)) return
+        val release=needsProviderRouteRecheck(c,now)
+        val edit=prefs.edit().putBoolean(ROUTE_MIGRATION,true)
+        if (release) edit.remove("nextCloud").remove("cloudFailures")
+        check(edit.commit())
+        if (release) configChanged()
+    }
+    fun accepted(c:Context,now:Long) {
+        state(c).edit().remove("cloudFailures").putLong("nextCloud",now+11L).apply()
+    }
+    fun hold(c:Context,result:CloudActivityClient.Outcome,now:Long) {
+        val count=state(c).getInt("cloudFailures",0)
+        val pause=ActivityRetryPolicy.pause(result.code,result.reason,result.after,count)
+        val until=now+pause.seconds
+        val clock=Instant.ofEpochSecond(until).atZone(ZoneId.systemDefault())
+            .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        val detail="Activity hold · "+pause.label+" · "+clock
+        state(c).edit().putInt("cloudFailures",if(result.reason=="cooldown") count else minOf(5,count+1))
+            .putLong("nextCloud",until).putString("status",detail).apply()
+        configChanged()
+        CloudActivityScheduler.wake(c,until)
+    }
     fun status(c: Context) = state(c).getString("status","Cloud detection off") ?: "Cloud detection off"
     fun status(c: Context, value: String) {
         if (status(c) != value) { state(c).edit().putString("status",value).apply(); configChanged() }
@@ -122,6 +153,12 @@ internal object CloudActivityScheduler {
         WorkManager.getInstance(c).enqueueUniquePeriodicWork(PERIODIC,ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<CloudActivityWorker>(15,TimeUnit.MINUTES)
                 .setConstraints(online).addTag(TAG).build())
+        // A pending old midnight wake must not delay the one-time verification
+        // of the newly deployed provider routing. The Worker gate serializes it.
+        if (CloudActivitySettings.needsProviderRouteRecheck(c,System.currentTimeMillis()/1000L)) {
+            WorkManager.getInstance(c).enqueueUniqueWork("alke-activity-provider-route-735",ExistingWorkPolicy.KEEP,
+                OneTimeWorkRequestBuilder<CloudActivityWorker>().setConstraints(online).addTag(TAG).build())
+        }
     }
     fun request(c: Context, delay: Long = 0) {
         if (!CloudActivitySettings.enabled(c)) return
@@ -143,28 +180,61 @@ internal object CloudActivityScheduler {
             OneTimeWorkRequestBuilder<CloudActivityWorker>().setInitialDelay(65,TimeUnit.SECONDS)
                 .setConstraints(online).addTag(TAG).build())
     }
+    fun wake(c:Context,until:Long) {
+        if(!CloudActivitySettings.enabled(c)) return
+        val delay=(until-System.currentTimeMillis()/1000L).coerceAtLeast(1L)
+        WorkManager.getInstance(c).enqueueUniqueWork("alke-activity-wake-$until",ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<CloudActivityWorker>().setInitialDelay(delay,TimeUnit.SECONDS)
+                .setConstraints(online).addTag(TAG).build())
+    }
     fun cancel(c: Context) { WorkManager.getInstance(c).cancelAllWorkByTag(TAG) }
 }
 
 /** Only aggregates measured samples; classification is performed exclusively by Cloudflare/Groq. */
 class CloudActivityWorker(context: Context, params: WorkerParameters): CoroutineWorker(context,params) {
-    companion object { private val gate = Mutex() }
+    companion object { private val gate = Mutex(); private const val LOG_TAG = "CloudActivity" }
     override suspend fun doWork(): Result = gate.withLock {
         withContext(Dispatchers.IO) {
             val c = applicationContext
-            val token = CloudActivitySettings.token(c) ?: return@withContext Result.success()
-            if (PersonalBackupBootstrap.needsInitialRestore(c)) return@withContext Result.success()
+            val token = CloudActivitySettings.token(c) ?: run {
+                Log.i(LOG_TAG,"skip=no_activity_consent")
+                return@withContext Result.success()
+            }
+            if (PersonalBackupBootstrap.needsInitialRestore(c)) {
+                Log.i(LOG_TAG,"skip=initial_restore")
+                return@withContext Result.success()
+            }
             val app = c as? AlkeApplication ?: return@withContext Result.failure()
+            CloudActivitySettings.migrateProviderRoute(c,System.currentTimeMillis()/1000L)
+            val allowedAt=CloudActivitySettings.nextCloud(c)
+            val checkAt=System.currentTimeMillis()/1000L
+            if(allowedAt>checkAt) {
+                Log.i(LOG_TAG,"skip=cloud_hold remainingSeconds=${allowedAt-checkAt}")
+                CloudActivityScheduler.wake(c,allowedAt)
+                return@withContext Result.success()
+            }
+            // An expired quota hold no longer establishes either failure or availability.
+            // Keep the route unverified until the next eligible cloud response.
+            if (ActivityRetryPolicy.isQuotaHold(CloudActivitySettings.status(c)))
+                CloudActivitySettings.status(c,"Checking cloud availability")
+            fun readiness(value: String) {
+                if (CloudActivitySettings.status(c) != "Checking cloud availability")
+                    CloudActivitySettings.status(c,value)
+            }
             fun manualRecordingActive(): Boolean =
                 ActiveWorkoutStore.from(c).hasSnapshot() || GpsSession.state.value.active
             // Leave pending sensor windows untouched until the existing manual recorder finishes.
             if (manualRecordingActive()) {
-                CloudActivitySettings.status(c,"Manual recording in progress · cloud analysis paused")
+                Log.i(LOG_TAG,"skip=manual_recording")
+                readiness("Manual recording in progress · cloud analysis paused")
                 return@withContext Result.success()
             }
             val repo = app.repository
             val id = app.activeDeviceId
-            if (id.isBlank()) return@withContext Result.success()
+            if (id.isBlank()) {
+                Log.i(LOG_TAG,"skip=no_active_device")
+                return@withContext Result.success()
+            }
             val now = System.currentTimeMillis()/1000L
             val latestEnd = now/900L*900L
             fun forward() = maxOf(CloudActivitySettings.cursor(c),(now-ActivityRetryPolicy.RETENTION)/900L*900L)
@@ -182,7 +252,12 @@ class CloudActivityWorker(context: Context, params: WorkerParameters): Coroutine
                     val deferred = retry != null
                     val from = retry?.start ?: forward
                     val to = from+CloudActivityProtocol.WINDOW
-                    if (to > latestEnd) return@withContext Result.success()
+                    if (to > latestEnd) {
+                        Log.i(LOG_TAG,"skip=no_closed_window")
+                        if(CloudActivitySettings.status(c).startsWith("Activity hold · "))
+                            readiness("Waiting for wearable data")
+                        return@withContext Result.success()
+                    }
                     CloudActivitySettings.noteSelection(c,deferred)
                     val known = repo.cloudActivityExclusions(id,from,to)
                     val day = Instant.ofEpochSecond(from).atZone(ZoneId.systemDefault()).toLocalDate().toString()
@@ -226,44 +301,38 @@ class CloudActivityWorker(context: Context, params: WorkerParameters): Coroutine
                             val added=repo.saveCloudActivityEvents(com.otidotid.alke.helio.HelioLab.ID,vendorEvents)
                             if(added>0) {
                                 CloudActivitySettings.finishWindow(c,from,deferred,now)
-                                CloudActivitySettings.status(c,"Helio walking detected · $added new activities")
+                                readiness("Helio walking detected · $added new activities")
                                 continueIfPending()
                                 return@withContext Result.success()
                             }
                         }
                         if (ActivityRetryPolicy.awaitLateSensor(now,to)) {
                             CloudActivitySettings.deferSensorWindow(c,from,deferred,now,hash)
-                            CloudActivitySettings.status(c,"Waiting for wearable data")
+                            readiness("Waiting for wearable data")
                         } else {
                             CloudActivitySettings.finishWindow(c,from,deferred,now)
-                            CloudActivitySettings.status(c,"Insufficient sensor data")
+                            readiness("Insufficient sensor data")
                         }
                     } else {
                         val snapshot = CloudActivityProtocol.Snapshot(from,bins,resting,excluded,sensitivity,gait)
                         if (CloudActivitySettings.token(c) != token) return@withContext Result.success()
-                        CloudActivitySettings.status(c,"Waiting for cloud analysis")
+                        readiness("Waiting for cloud analysis")
                         val result = CloudActivityClient().detect(snapshot,token)
+                        Log.i(LOG_TAG,"outcome code=${result.code} validated=${result.response != null}")
                         if (CloudActivitySettings.token(c) != token) return@withContext Result.success()
                         val reply = result.response
                         if (reply == null) {
-                            val message = when(result.code) {
-                                400 -> if (gait != null || sensitivity != ActivitySensitivity.MEDIUM) "Activity detection requires updated cloud Worker" else "Cloud snapshot unavailable"
-                                401,403 -> "Check Activity access token"
-                                429 -> "Cloud quota reached · retry later"
-                                503 -> "Cloud unavailable or disabled"
-                                else -> "Cloud response unavailable"
-                            }
-                            CloudActivitySettings.status(c,message)
-                            if (ActivityRetryPolicy.isWindowFailure(result.code)) {
+                            CloudActivitySettings.hold(c,result,System.currentTimeMillis()/1000L)
+                            if (ActivityRetryPolicy.isWindowFailure(result.code) || result.reason=="invalid_snapshot") {
                                 if (CloudActivitySettings.token(c) != token || manualRecordingActive() ||
                                     CloudActivitySettings.sensitivity(c) != sensitivity) return@withContext Result.success()
                                 // Persist failed window and cursor in one commit; other windows can continue.
                                 CloudActivitySettings.deferWindow(c,from,deferred,now)
-                                continueIfPending()
                             }
                             // Global failures (auth, quota, provider outage) leave the cursor intact.
                             return@withContext Result.success()
                         }
+                        CloudActivitySettings.accepted(c,System.currentTimeMillis()/1000L)
                         if (reply.status == "INSUFFICIENT_DATA" && ActivityRetryPolicy.awaitLateSensor(now,to)) {
                             if (CloudActivitySettings.token(c) != token || CloudActivitySettings.sensitivity(c) != sensitivity || manualRecordingActive()) return@withContext Result.success()
                             CloudActivitySettings.deferSensorWindow(c,from,deferred,now,hash)
@@ -286,12 +355,16 @@ class CloudActivityWorker(context: Context, params: WorkerParameters): Coroutine
                         return@withContext Result.success()
                     }
                 }
+                if(forward()>=latestEnd && due()==null && CloudActivitySettings.status(c).startsWith("Activity hold · "))
+                    readiness("Waiting for wearable data")
+                Log.i(LOG_TAG,"skip=no_eligible_cloud_window")
                 // Keep the most recent explicit status; do not overwrite successful analysis.
                 continueIfPending()
                 Result.success()
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
-                CloudActivitySettings.status(c,"Cloud analysis unavailable · retry later")
+                Log.w(LOG_TAG,"skip=local_processing_error")
+                CloudActivitySettings.status(c,"Activity hold · Local processing error")
                 Result.success()
             }
         }

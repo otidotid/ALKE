@@ -6,6 +6,9 @@ internal data class ActivityRetryWindow(val start: Long, val failures: Int, val 
 internal object ActivityRetryPolicy {
     const val MAX_FAILURES = 6
     const val RETENTION = 86400L
+    // The Android client probes its own Worker, not either AI provider directly.
+    // The Worker retains its per-provider quota guards and reset times.
+    const val ROUTE_RECHECK_SECONDS = 900L
     fun decode(raw: String?, now: Long): List<ActivityRetryWindow> =
         raw.orEmpty().split(',').mapNotNull { item ->
             val p = item.split(':')
@@ -43,13 +46,49 @@ internal object ActivityRetryPolicy {
     fun retryParked(items: List<ActivityRetryWindow>, now: Long) =
         items.map { if (it.failures >= MAX_FAILURES) it.copy(failures=1,nextAt=now) else it }
     fun isWindowFailure(code: Int) = code == 502 || code in 200..299
-    fun displayStatus(enabled: Boolean, online: Boolean, raw: String): String = when {
-        !enabled -> "AI Detection Off"
-        !online -> "AI Detection Offline"
-        raw.startsWith("Helio walking detected") -> "Helio activity detected"
-        raw.startsWith("Cloud analysis complete") -> "AI Detection Active"
-        raw.startsWith("Manual recording") -> "AI Detection Paused"
-        raw.startsWith("Waiting for") || raw == "Insufficient sensor data" -> "AI Detection Waiting"
-        else -> "AI Detection Unavailable"
+    data class Pause(val label:String,val seconds:Long)
+    fun pause(code:Int,reason:String,after:Long?,failures:Int):Pause {
+        val delay=60L shl failures.coerceIn(0,4)
+        val server=after?.takeIf { it>0 }?.coerceAtMost(86400L)
+        return when {
+            code==429 && reason in setOf("daily_requests","daily_tokens") ->
+                Pause(if(reason=="daily_requests") "Daily request limit" else "Daily token limit",ROUTE_RECHECK_SECONDS)
+            code==429 && reason=="cooldown" -> Pause("Cooldown",server ?: 60L)
+            code==429 -> Pause(if(reason=="provider_rate") "Provider rate limit" else "Request limited",
+                ROUTE_RECHECK_SECONDS)
+            code==401 || code==403 -> Pause("Check access token",1800L)
+            reason=="invalid_snapshot" -> Pause("Invalid sensor window",65L)
+            code==400 || code==413 -> Pause("Request rejected",900L)
+            code==0 -> Pause("Connection failed",delay)
+            isWindowFailure(code) -> Pause("Invalid AI response",65L)
+            reason=="provider_config" -> Pause("Check provider setup",1800L)
+            reason=="quota_store" -> Pause("Quota service error",maxOf(300L,delay))
+            else -> Pause("Service interrupted",maxOf(120L,delay,server ?: 0L))
+        }
+    }
+    // A one-time provider-route migration can release a stale long quota hold.
+    // Preserve the actual last result until an eligible window is checked again.
+    // Short cooldowns and non-quota failures must keep their original schedule.
+    fun isQuotaHold(raw: String, includeCooldown: Boolean = true): Boolean {
+        val reason = raw.removePrefix("Activity hold · ").substringBefore(" · ")
+        return raw.startsWith("Cloud quota reached") ||
+            (raw.startsWith("Activity hold · ") && (reason in setOf(
+                "Daily request limit", "Daily token limit", "Provider rate limit", "Request limited",
+            ) || (includeCooldown && reason == "Cooldown")))
+    }
+    fun shouldRecheckProviderRoute(migrated: Boolean, raw: String, nextCloud: Long, now: Long): Boolean =
+        !migrated && nextCloud > now && isQuotaHold(raw, includeCooldown = false)
+
+    fun displayStatus(enabled: Boolean, online: Boolean, raw: String, quotaHoldActive: Boolean = true): String {
+        if (!enabled || !online) return "AI Detection Unavailable"
+        return when {
+            isQuotaHold(raw) -> if (quotaHoldActive) "AI Detection on Limit" else "AI Detection Unavailable"
+            raw.startsWith("Cloud analysis complete") ||
+                raw.startsWith("Helio walking detected") ||
+                raw.startsWith("Waiting for") ||
+                raw == "Insufficient sensor data" ||
+                raw.startsWith("Manual recording") -> "AI Detection Available"
+            else -> "AI Detection Unavailable"
+        }
     }
 }

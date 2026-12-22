@@ -34,9 +34,18 @@ internal object AlkeSynthesisAi {
             .replace(Regex("""\s+"""), " ")
             .trim()
 
+    // Never cut a word or discard a complete recommendation at a display character limit.
+    internal fun focusText(text: String): String {
+        val s = text.trim()
+        if (s.isEmpty()) return ""
+        val boundaries = Regex("""[.!?。！？]+["”’)]*(?=\s|$)""").findAll(s).toList()
+        val end = boundaries.lastOrNull()?.range?.last ?: return ""
+        return s.substring(0, end + 1)
+    }
+
     private const val KEY_NEXT_REQUEST_AT = "next_request_at_v677"
     private const val MIN_REQUEST_INTERVAL_MS = 60_000L
-    private const val MAX_ATTEMPTS = 3
+    private const val MAX_ATTEMPTS = 1
     private val requestMutex = Mutex()
 
     private fun integer(value: Double?): String =
@@ -46,7 +55,7 @@ internal object AlkeSynthesisAi {
         value?.takeIf(Double::isFinite)?.let { String.format(Locale.US, "%.1f", it) } ?: "unavailable"
 
     internal fun signature(strap: String, dayKey: String?, charge: Double?, effort: Double?, rest: Double?): String =
-        listOf("today-focus-v677", strap, dayKey ?: "-", integer(charge), decimal(effort), integer(rest)).joinToString("|")
+        listOf("today-focus-v726", strap, dayKey ?: "-", integer(charge), decimal(effort), integer(rest)).joinToString("|")
 
     private fun allowed(context: Context): Boolean =
         AiKeyStore.readConsent(context) && AlkePrefs.coachEnabled(context) && AlkePrefs.coachSignals(context)
@@ -58,12 +67,15 @@ internal object AlkeSynthesisAi {
         charge: Double?,
         effort: Double?,
         rest: Double?,
+        readiness: String = "",
     ): String? = requestMutex.withLock {
         val strap = vm.activeStrapId
         fun current() = allowed(context) && vm.activeStrapId == strap && dayKey == LocalDate.now().toString()
         if (!current() || listOf(charge, effort, rest).none { it?.isFinite() == true }) return@withLock null
 
-        val signature = signature(strap, dayKey, charge, effort, rest)
+        val plan = com.otidotid.alke.ai.RunnaSync.context(context)
+        val planContext = if (plan.isBlank()) "" else " Readiness=" + readiness + ". " + plan
+        val signature = signature(strap, dayKey, charge, effort, rest) + "|" + planContext.hashCode()
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getString(KEY_SIGNATURE, null) == signature) {
             prefs.getString(KEY_TEXT, null)?.takeIf { it.isNotBlank() }?.let { return@withLock it }
@@ -72,8 +84,8 @@ internal object AlkeSynthesisAi {
         val readings = "Charge=${integer(charge)}, Effort=${decimal(effort)}, Rest=${integer(rest)}"
         // Preserve the exact legacy router prefix, but send only this module's current data.
         val prompt = "Create a concise ALKE Today's Focus insight from the latest Synthesis health recap. " +
-            readings + ". Use the current health context available with this request. " +
-            "Give one evidence-grounded focus and one practical action in 2 to 4 sentences. " +
+            readings + "." + " Use the current health context available with this request, including the available Runna plan. " +
+            "Write two complete short sentences, under 45 words total. Give one observation and one practical action. Avoid unsupported physiological explanations. " +
             "Do not diagnose, invent readings, add headings, bullets, or Markdown."
         val cloud = CloudCoachClient()
         if (!cloud.configured) return@withLock null
@@ -81,23 +93,25 @@ internal object AlkeSynthesisAi {
         for (attempt in 0 until MAX_ATTEMPTS) {
             // Persist cooldown across navigation, changed inputs and process restarts.
             val waitMs = (prefs.getLong(KEY_NEXT_REQUEST_AT, 0L) - System.currentTimeMillis()).coerceAtLeast(0L)
-            if (waitMs > 0) delay(waitMs)
+            if (waitMs > 0) return@withLock null
             currentCoroutineContext().ensureActive()
             if (!current()) return@withLock null
+            if (!com.otidotid.alke.ai.AutomaticAiBudget.reserve(context,com.otidotid.alke.ai.AutomaticAiBudget.Module.FOCUS)) return@withLock null
             prefs.edit().putLong(KEY_NEXT_REQUEST_AT, System.currentTimeMillis() + MIN_REQUEST_INTERVAL_MS).apply()
             try {
+                if (plan.isNotEmpty() && com.otidotid.alke.ai.RunnaSync.context(context) != plan) return@withLock null
                 val answer = cloud.ask(
                     context = context,
                     conversationId = null,
                     question = prompt,
                     recentMessages = emptyList(),
-                    healthContext = readings,
+                    healthContext = readings + planContext,
                     systemPrompt = "ALKE Today's Focus: use only the explicit current readings; do not repeat displayed metrics or invent values. Give concise plain-text interpretation and one practical action.",
                     isolatedContext = true,
                 ).answer
                 currentCoroutineContext().ensureActive()
                 if (!current()) return@withLock null
-                val cleaned = clean(answer).takeIf { it.isNotBlank() } ?: return@withLock null
+                val cleaned = focusText(clean(answer)).takeIf { it.isNotBlank() } ?: return@withLock null
                 // Old/out-of-date results never overwrite a fresh snapshot after cancellation.
                 prefs.edit().putString(KEY_SIGNATURE, signature).putString(KEY_TEXT, cleaned).apply()
                 return@withLock cleaned

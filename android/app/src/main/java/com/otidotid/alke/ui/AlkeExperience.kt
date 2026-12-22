@@ -733,7 +733,7 @@ private fun readinessText(score: Double?): String = when {
  * is deliberately unchanged, including workout/sleep overlays and gestures.
  */
 @Composable
-private fun AlkeHeartRatePreview(vm: AppViewModel, onOpen: () -> Unit) {
+private fun AlkeHeartRatePreview(vm: AppViewModel, onOpen: () -> Unit, compactModifier: Modifier? = null) {
     val whoop by vm.whoopLive.collectAsStateWithLifecycle()
     val helio by vm.helioLive.collectAsStateWithLifecycle()
     val activeIdState by vm.activeStrapIdFlow.collectAsStateWithLifecycle()
@@ -766,6 +766,24 @@ private fun AlkeHeartRatePreview(vm: AppViewModel, onOpen: () -> Unit) {
     else TodayHrReadout.liveBpm(whoop, helio.takeIf { allowHelio },
         primaryOffWrist = whoop.autoWearPowerSaving, nowElapsed = nowElapsed)
     val shownBpm = currentBpm ?: stored?.bpm
+    if (compactModifier != null) {
+        // Same live validity / stored-sample resolver as v732. The title never
+        // describes a historical BPM as live; the tap opens the existing timeline.
+        val title = if (currentBpm == null && stored != null) "Last HR" else "Live HR"
+        val detail = when {
+            currentBpm != null -> "Live · wearable connected"
+            stored != null -> "Last recorded · " +
+                Instant.ofEpochSecond(stored!!.ts).atZone(ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("d MMM, HH:mm", Locale.getDefault()))
+            else -> "Awaiting heart-rate data"
+        }
+        AlkeMetricTile(
+            title, shownBpm?.let { "$it bpm" } ?: "—", Icons.Filled.Favorite,
+            compactModifier.semantics { stateDescription = detail }, A.cyan, onOpen,
+        )
+        return
+    }
+    // The original detailed Timeline hero is unchanged.
     val label = when {
         currentBpm != null -> "LIVE · WEARABLE CONNECTED"
         stored != null -> "LAST RECORDED · " +
@@ -812,7 +830,13 @@ fun AlkeTodayExperience(
     onHeartRateTimeline: () -> Unit,
     onHypopneaDetail: () -> Unit = {},
 ) {
-    val day by vm.today.collectAsStateWithLifecycle()
+    val storedDay by vm.today.collectAsStateWithLifecycle()
+    val effortCycle by vm.activeDayCycle.collectAsStateWithLifecycle()
+    val effortContext = androidx.compose.ui.platform.LocalContext.current
+    val activeLoad = effortCycle?.takeIf { it.ownerDay == storedDay?.day &&
+        AlkePrefs.dayCycleMode(effortContext) ==
+            com.otidotid.alke.analytics.DayCycleMode.SLEEP_ONSET }?.strain
+    val day = if (activeLoad != null) storedDay?.copy(strain = activeLoad) else storedDay
     val recentDays by vm.recentDays.collectAsStateWithLifecycle()
     // Hypopnea is a FIXED card between Heart Rate and Explore Your Trends.
     // The morning verdict remains stable within one wake-day but cannot leak
@@ -912,7 +936,10 @@ fun AlkeTodayExperience(
     val rest = day?.let { RestScorer.restFromDaily(it) }
     val focusCharge = recovery.takeIf { focusDay != null }
     val focusRest = rest.takeIf { focusDay != null }
-    val focusSignature = AlkeSynthesisAi.signature(vm.activeStrapId, focusDay?.day, focusCharge, focusDay?.strain, focusRest)
+    val runna = runnaState()
+    val runnaKey = if (runna.share && !runna.stale && runna.error.isEmpty())
+        listOf(runna.entries.filter { it.day == LocalDate.now() }, readinessLabel, todayWorkouts.map { it.startTs to it.endTs }).hashCode() else 0
+    val focusSignature = runnaKey.toString() + AlkeSynthesisAi.signature(vm.activeStrapId, focusDay?.day, focusCharge, focusDay?.strain, focusRest)
     // Recreate the state immediately on a changed snapshot, not after an asynchronous effect.
     val aiSynthesis by androidx.compose.runtime.key(focusSignature) {
         produceState<String?>(initialValue = null, key1 = focusSignature) {
@@ -920,7 +947,7 @@ fun AlkeTodayExperience(
             if (metric != null) {
                 delay(2_500)
                 value = try {
-                    AlkeSynthesisAi.generate(context, vm, metric.day, focusCharge, metric.strain, focusRest)
+                    AlkeSynthesisAi.generate(context, vm, metric.day, focusCharge, metric.strain, focusRest, readinessLabel)
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
@@ -987,6 +1014,15 @@ fun AlkeTodayExperience(
             AlkeMetricTile("RHR", day?.restingHr?.let { "$it bpm" } ?: "—", Icons.Filled.Favorite, Modifier.weight(1f), A.gold, { onMetric("rhr") })
             AlkeMetricTile("Sleep time", niceMinutes(day?.totalSleepMin), AlkeIcons.Rest, Modifier.weight(1f), A.blue, onSleep)
         }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AlkeHeartRatePreview(vm, onHeartRateTimeline, compactModifier = Modifier.weight(1f))
+            AlkeMetricTile("Steps",
+                todaysSteps?.let { java.text.NumberFormat.getIntegerInstance().format(it.roundToInt()) } ?: "—",
+                Icons.Filled.DirectionsWalk, Modifier.weight(1f), A.cyan, onSteps)
+            AlkeMetricTile("Active time", workoutMinutes?.let { niceMinutes(it) } ?: "—",
+                AlkeIcons.Pulse, Modifier.weight(1f), A.blue, onTrain)
+        }
+        Text("Active time · Recorded workouts", color = A.muted, fontSize = 11.sp)
         AlkePanel(Modifier.fillMaxWidth(), onClick = onCoach) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.size(44.dp).clip(CircleShape).background(A.gold.copy(alpha = 0.15f)),
@@ -997,7 +1033,7 @@ fun AlkeTodayExperience(
                     Text("TODAY'S FOCUS", color = A.gold, fontSize = 12.sp, letterSpacing = 1.4.sp,
                         fontWeight = FontWeight.SemiBold)
                     Text(
-                        aiSynthesis?.take(280)
+                        aiSynthesis
                             ?: offlineSynthesis,
                         color = A.white, fontSize = 13.sp, lineHeight = 19.sp,
                     )
@@ -1010,21 +1046,9 @@ fun AlkeTodayExperience(
                 Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = A.cyan)
             }
         }
-        AlkeSectionTitle("Today's Activity")
-        // Day Strain is already visible as Effort in the single Daily Outlook hero.
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AlkeMetricTile("Steps",
-                todaysSteps?.let { java.text.NumberFormat.getIntegerInstance().format(it.roundToInt()) } ?: "—",
-                Icons.Filled.DirectionsWalk, Modifier.weight(1f), A.cyan, onSteps)
-            AlkeMetricTile("Active Time", workoutMinutes?.let { niceMinutes(it) } ?: "—",
-                AlkeIcons.Pulse, Modifier.weight(1f), A.blue, onTrain)
-        }
-        Text("Active Time reflects recorded workouts; unavailable activity is never estimated.",
-            color = A.muted, fontSize = 12.sp)
-        // Tapping this compact real/latest BPM card retains the existing detailed
-        // Heart Rate Timeline route, chart, workout icons, sleep bands and gestures.
-        AlkeHeartRatePreview(vm, onHeartRateTimeline)
-        // Fixed ALKE Today order: HEART RATE -> SLEEP IRREGULARITIES -> ARRHYTHMIA RISK -> EXPLORE TRENDS.
+        RunnaToday(runna,workouts,focusCharge,readinessLabel,onCoach)
+        // Keep sleep irregularities and rhythm on Today after Runna; the
+        // live HR, steps and recorded workout time now appear once in Key signals.
         // The card reflects a completed night; an unclassified/in-progress
         // window never makes a false clinical claim or shows "Risk PENDING".
         val selectedBreathingNight = breathingNight?.takeIf { it.wakeDay == hypopneaWakeDay }
@@ -1059,7 +1083,6 @@ fun AlkeTrainingExperience(
     onDevices: () -> Unit,
     onProfile: () -> Unit,
     unreadCount: Int,
-    onIntervals: () -> Unit = {},
 ) {
     val days by vm.recentDays.collectAsStateWithLifecycle()
     val sessions by vm.workouts.collectAsStateWithLifecycle()
@@ -1082,7 +1105,7 @@ fun AlkeTrainingExperience(
     AlkePage {
         Text("Train", color = A.white, fontSize = 32.sp, fontWeight = FontWeight.Bold)
         // Keep the frequent workout controls and Activity Calories visible.
-        AlkeTrainWorkoutActions(vm, onAdd = { showAddDialog = true }, onIntervals = onIntervals)
+        AlkeTrainWorkoutActions(vm, onAdd = { showAddDialog = true })
         AlkeActiveCaloriesCalendar(vm, days) {
             AlkeExpandableSection("Lifetime totals", "Recorded workout calories and most active sport") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1126,7 +1149,7 @@ fun AlkeTrainingExperience(
  * we reuse the original pause/resume/open/end banner and manual Add action.
  */
 @Composable
-private fun AlkeTrainWorkoutActions(vm: AppViewModel, onAdd: () -> Unit, onIntervals: () -> Unit = {}) {
+private fun AlkeTrainWorkoutActions(vm: AppViewModel, onAdd: () -> Unit) {
     val live by vm.live.collectAsStateWithLifecycle()
     val activeWorkout by vm.activeWorkout.collectAsStateWithLifecycle()
     var showStartWorkout by remember { mutableStateOf(false) }
@@ -1152,7 +1175,6 @@ private fun AlkeTrainWorkoutActions(vm: AppViewModel, onAdd: () -> Unit, onInter
             }
         }
     }
-    PremiumLink("Intervals", "Haptic-guided interval training", onIntervals)
     if (showStartWorkout) {
         StartWorkoutSheet(vm = vm, onDismiss = { showStartWorkout = false })
     }
@@ -2275,7 +2297,7 @@ internal fun AlkeMeGroupExperience(
                     MeNavigationRow("Device Capabilities", "Supported readings and limits", AlkeIcons.Pulse) { onNavigate(Destination.AlkeLimitations) }
                 }
                 MeGroup.DATA -> {
-                    MeNavigationRow("Data Sources", "Health Connect and file imports", Icons.Filled.Storage) { onNavigate(Destination.DataSources) }
+                    MeNavigationRow("Data Sources", "Runna, Health Connect and file imports", Icons.Filled.Storage) { onNavigate(Destination.DataSources) }
                     MeNavigationRow("Backup & Restore", "Google Drive or local folder", Icons.Filled.CloudSync) { onNavigate(Destination.BackupSync) }
                     MeNavigationRow("Web Sync", "Private health analytics", Icons.Filled.CloudSync) { onDetail(MeSettingsPage.WEB_SYNC) }
                     MeNavigationRow("Fused Record", "Review merged records", Icons.Filled.Insights) { onNavigate(Destination.FusedRecord) }

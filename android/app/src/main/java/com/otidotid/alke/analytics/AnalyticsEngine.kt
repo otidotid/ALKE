@@ -422,6 +422,7 @@ object AnalyticsEngine {
         effortMethod: StrainScorer.Method = StrainScorer.Method.EDWARDS,
         cloudOwnsStart: ((Long) -> Boolean)? = null,
         skipLocalSleepDetection: Boolean = false,
+        verifiedWorkoutWindows: List<LongRange> = emptyList(),
     ): DayResult {
 
         // Precompute the day's UTC bounds ONCE (#996). isoDay is a FIXED-UTC formatter, so
@@ -856,6 +857,7 @@ object AnalyticsEngine {
             // `workout detect` and `sleep-detect` lines beside it already use.
             diag = strainDiag,
             day = day,
+            verifiedWorkoutWindows = verifiedWorkoutWindows,
         )
         // #2438 step 0 asks two things of a contributed log: whether the day was scored against the
         // user's own setting or against the age formula, and how far the day's own heart rate ran above

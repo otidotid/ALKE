@@ -531,6 +531,7 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
                 // must not be able to survive in memory on the one call that egresses data.
                 val consentNow = AiKeyStore.readConsent(appCtx)
                 _consent.value = consentNow
+                if (consentNow) com.otidotid.alke.ai.RunnaSync.refreshForQuestion(appCtx,question)
                 if (com.otidotid.alke.ai.ChatGptCoachClient.selected(appCtx)) {
                     val history = _messages.value.dropLast(1)
                     fun fallbackAllowed() = usesCloudCoach() &&

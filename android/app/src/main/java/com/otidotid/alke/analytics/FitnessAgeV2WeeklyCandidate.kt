@@ -157,7 +157,8 @@ internal object FitnessAgeV2WeeklyCandidate {
         return when (trace.sourceId) {
             "nes" -> trace.algorithmVersion == FitnessAgeEngine.ALGORITHM_VERSION
             "uth" -> trace.algorithmVersion == "vo2max-uth-hr-ratio-v1"
-            "pace" -> trace.algorithmVersion == WorkoutPaceVo2Engine.ALGORITHM_VERSION
+            "pace" -> trace.algorithmVersion == WorkoutPaceVo2Engine.ALGORITHM_VERSION ||
+                trace.algorithmVersion == WorkoutPaceVo2Engine.LEGACY_VERSION
             else -> false
         }
     }

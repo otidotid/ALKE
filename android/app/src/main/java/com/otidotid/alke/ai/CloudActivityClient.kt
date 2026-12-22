@@ -187,9 +187,9 @@ internal class CloudActivityClient(
     private val base: String = BuildConfig.CLOUD_COACH_BASE_URL,
     private val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(8,TimeUnit.SECONDS)
         .readTimeout(40,TimeUnit.SECONDS).writeTimeout(8,TimeUnit.SECONDS)
-        .followRedirects(false).followSslRedirects(false).build(),
+        .retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build(),
 ) {
-    data class Outcome(val response: CloudActivityProtocol.Response? = null, val code: Int = 0)
+    data class Outcome(val response: CloudActivityProtocol.Response? = null, val code: Int = 0, val reason:String = "", val after:Long? = null)
     suspend fun detect(snapshot: CloudActivityProtocol.Snapshot, token: String): Outcome = withContext(Dispatchers.IO) {
         val url = (base.trimEnd('/') + "/v1/activity/detect").toHttpUrlOrNull()
         if (url == null || !url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
@@ -199,10 +199,15 @@ internal class CloudActivityClient(
             val req = Request.Builder().url(url).header("Authorization","Bearer $token")
                 .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
             http.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@use Outcome(code = res.code)
+                if (!res.isSuccessful) {
+                    val reason=res.header("X-ALKE-Activity-Reason") ?: if(res.code==429 &&
+                        res.peekBody(512).string().contains("Groq rate limit reached")) "provider_rate" else ""
+                    return@use Outcome(code=res.code,reason=reason,after=res.header("Retry-After")?.toLongOrNull())
+                }
                 Outcome(CloudActivityProtocol.parse(res.body?.string().orEmpty(),snapshot,body.getString("requestId")),res.code)
             }
         } catch (e: CancellationException) { throw e }
+        catch (_: java.io.IOException) { Outcome(code = 0) }
         catch (_: Exception) { Outcome(code = 503) }
     }
 }

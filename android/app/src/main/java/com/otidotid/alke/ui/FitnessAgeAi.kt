@@ -329,6 +329,7 @@ internal object FitnessAgeAi {
         }
         val cloud = CloudCoachClient()
         if (!cloud.configured) return null
+        if (!com.otidotid.alke.ai.AutomaticAiBudget.reserve(context,com.otidotid.alke.ai.AutomaticAiBudget.Module.AGE,manual=force)) return null
         var reply = cloud.ask(context, null, PROMPT, emptyList(), allowed, RULES, isolatedContext = true)
         if (!permitted(context) || (labAllowed && !LabInterpretationConsent.read(context))) return null
         var result = parseReview(reply.answer, reply.references)

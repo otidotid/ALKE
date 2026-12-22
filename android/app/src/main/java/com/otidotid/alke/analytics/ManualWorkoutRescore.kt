@@ -47,6 +47,7 @@ object ManualWorkoutRescore {
         restingHR: Double? = null,
         // #1545: see WorkoutDetector.detect — EDWARDS by default, threaded by the app.
         effortMethod: StrainScorer.Method = StrainScorer.Method.EDWARDS,
+        sport: String = "",
     ): Scored? {
         if (windowSamples.size < 2) return null
         val bpms = windowSamples.map { it.bpm }
@@ -58,6 +59,7 @@ object ManualWorkoutRescore {
             windowSamples, maxHR = hrMax,
             restingHR = restingHR ?: StrainScorer.defaultRestingHR,
             method = effortMethod, sex = profile.sex,
+            verifiedWorkoutWindows = EffortWindows.recorded(sport, windowSamples.minOf { it.ts }, windowSamples.maxOf { it.ts } + 1),
         )
         val kcalRaw = Calories.estimateBoutCalories(windowSamples, profile, hrMax, restingHR).first
         return Scored(avg, peak, strain, if (kcalRaw > 0) kcalRaw else null)

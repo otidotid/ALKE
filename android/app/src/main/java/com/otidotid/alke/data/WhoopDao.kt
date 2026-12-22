@@ -9,6 +9,11 @@ import androidx.room.Update
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
+// Only interval identity changes invalidate Effort. A rescore writing kcal/strain cannot trigger itself.
+private const val EFFORT_INPUT_SQL =
+    "SELECT COALESCE(GROUP_CONCAT(k, ';'), '') FROM (SELECT deviceId || ':' || source || ':' || sport || ':' || startTs || ':' || endTs AS k " +
+    "FROM workout WHERE source IN ('manual','health-connect','cloud-ai-alke','auto-detected') ORDER BY deviceId,source,startTs,endTs)"
+
 /** Kept as one compile-time constant so Room and the plain-JVM SQLite regression test execute the exact
  * same statement. Swift's twin lives in WhoopStore.analysisFingerprint(). */
 internal const val ANALYSIS_FINGERPRINT_SQL =
@@ -1299,6 +1304,12 @@ interface WhoopDao : DeviceRegistryDao {
             "ORDER BY startTs ASC"
     )
     suspend fun workoutsOverlapping(candidateStart: Long, candidateEnd: Long): List<WorkoutRow>
+
+    @Query(EFFORT_INPUT_SQL)
+    suspend fun effortInputKey(): String
+
+    @Query(EFFORT_INPUT_SQL)
+    fun observeEffortInputKey(): Flow<String>
 
     /** Scalar COUNT twin of [workouts] (no row limit — a count badge wants the exact total), for
      *  badges that were materializing the row list for `.size`. */

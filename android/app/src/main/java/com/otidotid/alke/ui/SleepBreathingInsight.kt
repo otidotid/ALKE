@@ -123,6 +123,10 @@ internal object SleepBreathingInsight {
             "\nAdditional source-specific observations:\n" + signalEvidence
         val cloud = CloudCoachClient()
         if (!cloud.configured || !allowed(context)) return null
+        val module=com.otidotid.alke.ai.AutomaticAiBudget.Module.BREATHING
+        val key=com.otidotid.alke.ai.AutomaticAiBudget.fingerprint("v732|"+data)
+        com.otidotid.alke.ai.AutomaticAiBudget.cached(context,module,key)?.let { parseSections(it)?.let { parsed -> return parsed } }
+        if (!com.otidotid.alke.ai.AutomaticAiBudget.reserve(context,module)) return null
         return try {
             val result = cloud.ask(
                 context = context, conversationId = null,
@@ -131,7 +135,7 @@ internal object SleepBreathingInsight {
                 systemPrompt = "ALKE Sleep Breathing Insight. Select and explain the final exploratory screening interpretation using only this module's measured evidence. The app validates measured support and displays completeness separately. Never change measurements or scores. CVHR is an exploratory combined disturbance proxy. Distinguish unavailable data from low risk. No other health context or conversation memory.",
                 isolatedContext = true, personalDataConsent = true,
             ).answer
-            if (allowed(context)) parseSections(result) else null
+            if (allowed(context)) parseSections(result)?.also { com.otidotid.alke.ai.AutomaticAiBudget.save(context,module,key,result) } else null
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { null }
     }

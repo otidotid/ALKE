@@ -108,4 +108,50 @@ class WorkoutPaceVo2EngineTest {
         val treadmill = run(1).copy(sport = "Treadmill run")
         assertNull(WorkoutPaceVo2Engine.qualifiedRun(treadmill, 60.0, 180.0))
     }
+    private fun gpsImport(i: Int): WorkoutRow {
+        val route = RouteMath.encode((0..600).map { RouteMath.LatLng(-6.20,106.80 + it * 0.00015) })
+        return run(i).copy(source = "health-connect", distanceM = null, routePolyline = route,
+            durationS = 3600.0, endTs = baseStart + i * 86400L + 3600L)
+    }
+
+    @Test fun recordedRouteRecoversMissingDistanceWithoutMutatingWorkout() {
+        val r = gpsImport(0)
+        val e = WorkoutPaceVo2Engine.qualifiedRun(r, 60.0, 180.0)!!
+        assertTrue(e.fromRoute)
+        assertTrue(e.paceSecPerKm in 350.0..370.0)
+        assertNull(r.distanceM)
+        assertNull(WorkoutPaceVo2Engine.qualifiedRun(r.copy(routePolyline = null), 60.0, 180.0))
+        assertNull(WorkoutPaceVo2Engine.qualifiedRun(r.copy(routePolyline = run(0).routePolyline), 60.0, 180.0))
+        assertNull(WorkoutPaceVo2Engine.qualifiedRun(r.copy(avgHr = null), 60.0, 180.0))
+        assertNull(WorkoutPaceVo2Engine.qualifiedRun(r.copy(source = "manual"), 60.0, 180.0))
+        val jump = r.routePolyline!! + RouteMath.encode(listOf(RouteMath.LatLng(0.0, 0.01)))
+        assertNull(WorkoutPaceVo2Engine.qualifiedRun(r.copy(routePolyline = jump), 60.0, 180.0))
+    }
+
+    @Test fun onlyIndependentDaysCountAndDuplicatesDoNotChangeResult() {
+        val rows = (0..7).map { gpsImport(it) }
+        fun estimate(rs: List<WorkoutRow>) = WorkoutPaceVo2Engine.estimate(rs,52.5,60.0,180.0,baseStart+8*86400L)
+        assertNull(estimate(rows.take(2) + rows.first().copy(deviceId = "copy")))
+        val e = estimate(rows)!!
+        assertEquals(e, estimate(rows.reversed() + rows.map { it.copy(deviceId = "duplicate") }))
+        assertEquals(8, e.gpsDistances)
+        assertTrue(e.value in 51.0..51.99)
+    }
+
+    @Test fun stableRunsCanMoveBothWaysAndOutlierDoesNotControlEstimate() {
+        val rows = (0..7).map { gpsImport(it) }
+        fun estimate(rs: List<WorkoutRow>, base: Double) =
+            WorkoutPaceVo2Engine.estimate(rs,base,60.0,180.0,baseStart+8*86400L)!!
+        val median = estimate(rows,52.5).medianRunVo2max
+        assertEquals(median,estimate(rows, median).value, 1e-9)
+        assertTrue(estimate(rows,median-6).value > median - 5.5)
+        assertEquals(7, estimate(rows.drop(1) + rows.first().copy(avgHr = 126),52.5).runsUsed)
+    }
+
+    @Test fun easyRunsRequireRouteAndEnoughDuration() {
+        val r = gpsImport(0).copy(avgHr = 126)
+        assertNotNull(WorkoutPaceVo2Engine.qualifiedRun(r,60.0,180.0))
+        assertNull(WorkoutPaceVo2Engine.qualifiedRun(r.copy(routePolyline=null,distanceM=10000.0),60.0,180.0))
+        assertNull(WorkoutPaceVo2Engine.qualifiedRun(r.copy(avgHr=115),60.0,180.0))
+    }
 }

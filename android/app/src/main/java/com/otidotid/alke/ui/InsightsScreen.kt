@@ -489,9 +489,8 @@ fun InsightsScreen(vm: AppViewModel, onHydration: () -> Unit = {}, onCoach: () -
         fullBleedBackground = screenBackdropFullBleed(showDayCycleBackground, skyBehindCards),
     ) {
 
-        // Your Signals: temperature and baseline in the signal card; clock and other
-        // nightly observations retain their own existing cards, without a disclosure.
-        item { ConsolidatedInsightSignals(insightDay) }
+        // v733: redundant Your Signals presentation is retired. Insight evidence
+        // above, all physiology stores, and nightly observation cards stay intact.
         item { InsightSkinTemperatureDetails(vm) }
 
         // 3. Log Journal — a premium collapsible disclosure. Existing history,
@@ -654,63 +653,6 @@ private fun InsightDisclosure(
     }
 }
 
-@Composable
-private fun ConsolidatedInsightSignals(day: DailyMetric?) {
-    Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
-        SectionHeader("Your Signals", overline = "Recorded physiology")
-        val skin = day?.skinTempC?.takeIf { it.isFinite() }
-            ?: day?.skinTempDevC?.takeIf {
-                it.isFinite() && com.otidotid.alke.analytics.VitalBands.isAbsoluteSkinTemp(it)
-            }
-        val signals = listOf(
-            Triple("Recovery", "CALCULATED", day?.recovery?.takeIf { it.isFinite() }?.let {
-                String.format(Locale.US, "%.0f%%", it) }),
-            Triple("HRV", "RECORDED", day?.avgHrv?.takeIf { it.isFinite() }?.let {
-                String.format(Locale.US, "%.1f ms", it) }),
-            Triple("Resting HR", "RECORDED", day?.restingHr?.takeIf { it > 0 }?.let { "$it bpm" }),
-            Triple("Sleep performance", "CALCULATED", day?.let { com.otidotid.alke.analytics.RestScorer.restFromDaily(it) }?.takeIf { it.isFinite() }?.let {
-                String.format(Locale.US, "%.0f%%", it) }),
-            Triple("Skin Temperature", "RECORDED", skin?.let { String.format(Locale.US, "%.1f °C", it) }),
-            Triple("Skin Temperature vs baseline", "CALCULATED",
-                day?.skinTempDevC?.takeIf { it.isFinite() && !com.otidotid.alke.analytics.VitalBands.isAbsoluteSkinTemp(it) }
-                    ?.let { String.format(Locale.US, "%+.1f °C", it) }),
-        )
-        // IMPORTANT: AlkeCard's content is a Box, not a Column.
-        // Direct siblings overlap. Nest all signals inside one vertical Column.
-        AlkeCard {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                signals.forEachIndexed { index, (name, provenance, value) ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                name, style = AlkeType.subhead, color = Palette.textSecondary,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                if (value == null) "PENDING DATA" else provenance,
-                                style = AlkeType.caption,
-                                color = Palette.textTertiary,
-                                maxLines = 1,
-                            )
-                        }
-                        Text(
-                            value ?: "Awaiting data", style = AlkeType.subhead,
-                            color = if (value == null) Palette.textTertiary else Palette.textPrimary,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (index < signals.lastIndex) HorizontalDivider(color = Palette.hairline)
-                }
-            }
-        }
-    }
-}
 /** Presentation only. Preserve every existing section and body; unstructured text remains visible. */
 internal fun insightSummaryDisplaySections(text: String): List<Pair<String?, String>> {
     val headings = Regex("(?im)^[ \\t]*(WHAT CHANGED|LIKELY CONTRIBUTOR|WHAT TO DO TODAY|CONFIDENCE)[ \\t]*(?::[ \\t]*|(?=\\r?$))")

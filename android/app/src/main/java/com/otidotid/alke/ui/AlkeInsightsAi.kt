@@ -132,6 +132,7 @@ internal object AlkeInsightsAi {
             "Interpret internal statistics in plain language without displaying r or p values unless explicitly requested. " +
             "No cross-metric causal claim without evidence; never assign a fitness-age number."
 
+        if (!com.otidotid.alke.ai.AutomaticAiBudget.reserve(context,com.otidotid.alke.ai.AutomaticAiBudget.Module.INSIGHTS)) return null
         val answer = try {
             cloud.ask(
                 context = context,
@@ -144,6 +145,9 @@ internal object AlkeInsightsAi {
             ).answer
         } catch (cancel: CancellationException) {
             throw cancel
+        } catch (error: com.otidotid.alke.ai.CloudCoachHttpException) {
+            if(error.status==429) com.otidotid.alke.ai.AutomaticAiBudget.hold(context,com.otidotid.alke.ai.AutomaticAiBudget.Module.INSIGHTS,error.retryAfterSeconds)
+            return null
         } catch (_: Exception) {
             return null
         }

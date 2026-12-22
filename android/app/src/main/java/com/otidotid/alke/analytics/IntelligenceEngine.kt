@@ -1,4 +1,4 @@
-﻿package com.otidotid.alke.analytics
+package com.otidotid.alke.analytics
 
 import java.util.Locale
 import com.otidotid.alke.data.DailyMetric
@@ -17,6 +17,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+
+
+/** One-shot, non-inline cache signature builder keeps the instrumented analysis method bounded. */
+private fun v725BuildCacheSignature(builder: () -> String): String = builder()
+private suspend fun realWorkoutRows(repo: WhoopRepository, importedDeviceId: String, windowStart: Long, nowSeconds: Long) =
+    repo.workouts(importedDeviceId, windowStart, nowSeconds) +
+            repo.workouts("apple-health", windowStart, nowSeconds) +
+            repo.workouts("health-connect", windowStart, nowSeconds)
 /*
  * IntelligenceEngine.kt , on-device "intelligence": computes recovery / day-strain /
  * sleep from the raw strap streams using the same model shape WHOOP uses (HRV vs
@@ -42,6 +50,14 @@ import kotlinx.coroutines.withContext
  * caller (AppViewModel) lets the flow refresh the UI. All `ts` are unix SECONDS (Long).
  */
 object IntelligenceEngine {
+
+    /** Preserve both original pruning gates and their order; only move bytecode out of the hot method. */
+    private fun v725PruneDayScanCache(maxDays: Int, nowLocalMidnight: Long, tzOffsetSeconds: Long) {
+        val dayCacheWindow = (0 until maxDays)
+            .map { AnalyticsEngine.dayString(nowLocalMidnight - it * SECONDS_PER_DAY, tzOffsetSeconds) }.toHashSet()
+        dayScanCache.keys.retainAll(dayCacheWindow)
+        dayScanCache.keys.retainAll(AnalyticsCachePolicy.retainedDays(dayScanCache.keys))
+    }
 
     /** Normal morning analysis window. Full-history repair remains explicit at 4,000 days. */
     const val NORMAL_ANALYSIS_DAYS: Int = 7
@@ -1264,7 +1280,7 @@ object IntelligenceEngine {
         // value list and costs the bytecode ratchet nothing. Add or reorder here and add or reorder there:
         // [changedConfigField] refuses to name anything when the counts disagree, but it cannot see a
         // REORDER, which would quietly label the wrong field.
-        val dayCacheConfigSig = listOf(
+        val dayCacheConfigSig = v725BuildCacheSignature { listOf(
             baselines1.hrv.toString(), baselines1.restingHR.toString(),
             profile.age.toString(), profile.sex.toString(), profile.stepTicksPerStep.toString(),
             maxHROverride?.toString() ?: "nil",
@@ -1277,7 +1293,7 @@ object IntelligenceEngine {
             // window of days scored by a recipe the user just turned off, with nothing to explain it.
             effortMethod.toString(),
             dayCycleMode.persistedValue,
-        ).joinToString("|")
+        ).joinToString("|") }
         // Drop the whole cache on a config change. Under [analyzeGate] (this whole pass runs holding the
         // lock), so mutating the object-level cache here is race-free.
         var dayCacheReused = 0
@@ -1310,8 +1326,10 @@ object IntelligenceEngine {
         val windowStart = nowSeconds - maxDays.toLong() * SECONDS_PER_DAY - StreamReadCap.LOOKBACK_SECONDS
         val sleepHistoryByOwner = mutableMapOf<String, com.otidotid.alke.data.CloudSleepLedger.History?>()
 
+        val effortSpans = repo.effortWindows(importedDeviceId, windowStart, nowSeconds + 1)
         for (offset in 0 until maxDays) {
             val dayStart = nowLocalMidnight - offset * SECONDS_PER_DAY
+            val verified = EffortWindows.slice(effortSpans, dayStart, dayStart + SECONDS_PER_DAY)
             val day = AnalyticsEngine.dayString(dayStart, tzOffsetSeconds)
             // #1005: collect this night's ALWAYS-ON per-day diag lines so a cache HIT can replay them and the
             // strap log is byte-identical to a fresh scoring pass (the Swift twin carries them on its DayScan
@@ -1378,7 +1396,7 @@ object IntelligenceEngine {
                     // midnight and invalidate yesterday, charging EVERY user an extra day's re-score to
                     // protect lines they never see. Gating it keeps the default path exactly as it was and
                     // makes the cost what this change claims: paid only while a trace is on.
-                    hrvWindowDetail = hrvTraceSink != null && dayStart == nowLocalMidnight)
+                    hrvWindowDetail = hrvTraceSink != null && dayStart == nowLocalMidnight) + EffortWindows.key(verified)
                 dayCacheKey = key
                 val cached = reusableDayScan(day, key)
                 if (cached != null) {
@@ -1534,6 +1552,7 @@ object IntelligenceEngine {
                 cloudDay, priorSleep, grav, hr, rr, resp, steps, useExperimentalSleepV2, useMotionAwareWake)
             val res = AnalyticsEngine.analyzeDay(
                 day = day,
+                verifiedWorkoutWindows = verified,
                 // #1770 follow-up: route the Effort funnel through the SAME per-day recorder as the
                 // `workout detect` and `sleep-detect` lines, so a report explains all three the same way.
                 strainDiag = ::dayDiag,
@@ -1721,13 +1740,7 @@ object IntelligenceEngine {
         }
         // #1005: prune the reuse cache to the current window (the oldest day ages out at midnight) and log a
         // one-line reuse count on the same diag channel as the per-day lines.
-        val dayCacheWindow = (0 until maxDays)
-            .map { AnalyticsEngine.dayString(nowLocalMidnight - it * SECONDS_PER_DAY, tzOffsetSeconds) }.toHashSet()
-        dayScanCache.keys.retainAll(dayCacheWindow)
-        // A full-history repair may request thousands of days. Keep only compact scored results for the
-        // newest bounded slice so the process cache cannot become another source of memory pressure.
-        // Normal analyzeRecent remains unchanged because its default 21-day window is below the ceiling.
-        dayScanCache.keys.retainAll(AnalyticsCachePolicy.retainedDays(dayScanCache.keys))
+        v725PruneDayScanCache(maxDays, nowLocalMidnight, tzOffsetSeconds)
         skippedSleepDays.emit(MIN_HR_SAMPLES, diag)
         // #1538: the denominator is the number of CACHEABLE days this pass (reused + freshly cached), not
         // [maxDays]. A day that never reaches the cache — an import/ring owner, an active trace, an
@@ -1843,9 +1856,7 @@ object IntelligenceEngine {
         // the cross-source duplicate (#107): the strap source carries imported WHOOP rows AND manual /
         // re-labelled rows (both under [importedDeviceId]); apple-health / health-connect carry Health
         // imports , a detected bout overlapping ANY of them is skipped below.
-        val realWorkouts = repo.workouts(importedDeviceId, windowStart, nowSeconds) +
-            repo.workouts("apple-health", windowStart, nowSeconds) +
-            repo.workouts("health-connect", windowStart, nowSeconds)
+        val realWorkouts = realWorkoutRows(repo, importedDeviceId, windowStart, nowSeconds)
 
         // ── Pass 2: re-score every offloaded night against the now-seeded baseline. Only the
         // recovery composite is recomputed (cheap, baseline-dependent); every other field was
@@ -2498,7 +2509,7 @@ object IntelligenceEngine {
             val samples = runCatching { repo.hrSamplesForDevice(deviceId, row.startTs, row.endTs, 20_000) }
                 .getOrNull() ?: continue
             val s = ManualWorkoutRescore.scored(
-                samples, profile, hrMax, restingHR, effortMethod) ?: continue
+                samples, profile, hrMax, restingHR, effortMethod, row.sport) ?: continue
             if (!ManualWorkoutRescore.improves(s, row.energyKcal, row.strain, allowStrainOnlyFill = true)) continue
             // Never lower a summed kcal: only take the recomputed kcal when it genuinely beats the stored
             // value; a strain-only fill (merged row) keeps the existing summed energyKcal.
@@ -3003,28 +3014,28 @@ object IntelligenceEngine {
         profile: UserProfile,
         importedDeviceId: String,
         saturdayKey: String,
-    ): Pair<List<MetricSeriesRow>, Boolean> {
-        val original = rows.firstOrNull { it.key == "vo2max_est" } ?: return rows to false
+    ): Pair<List<MetricSeriesRow>, WorkoutPaceVo2Engine.Estimate?> {
+        val original = rows.firstOrNull { it.key == "vo2max_est" } ?: return rows to null
         val rhrs = gateDays.mapNotNull { it.restingHr?.toDouble() }
         if (rhrs.size < FitnessAgeEngine.minCoverageDays || !profile.age.isFinite() || profile.age <= 0.0) {
-            return rows to false
+            return rows to null
         }
         val dayEnd = runCatching {
             java.time.LocalDate.parse(saturdayKey).plusDays(1)
                 .atStartOfDay(java.time.ZoneId.systemDefault()).toEpochSecond()
-        }.getOrNull() ?: return rows to false
+        }.getOrNull() ?: return rows to null
         val historyFrom = dayEnd - WorkoutPaceVo2Engine.LOOKBACK_DAYS * 86400L
         // Source-agnostic: native ALKE GPS, Health Connect (including Zepp), Apple
         // and other registered importers all share the workout table.
-        val sessions = repo.workoutsForPaceCalibration(historyFrom, dayEnd)
+        val sessions = repo.workoutsForPaceCalibration(historyFrom, dayEnd, limit = 1000)
         val estimate = WorkoutPaceVo2Engine.estimate(
             workouts = sessions,
             baseline = original.value,
             restingHr = medianOfDoubles(rhrs),
             hrMax = profile.effectiveMaxHr ?: StrainScorer.tanakaHRmax(profile.age),
             asOfEpochSeconds = dayEnd,
-        ) ?: return rows to false
-        return rows.map { if (it.key == "vo2max_est") it.copy(value = estimate.value) else it } to true
+        ) ?: return rows to null
+        return rows.map { if (it.key == "vo2max_est") it.copy(value = estimate.value) else it } to estimate
     }
 
     internal fun fitnessAgeRows(
@@ -3217,7 +3228,7 @@ object IntelligenceEngine {
         computedId: String,
         gateDays: List<DailyMetric>,
         profile: UserProfile,
-        paceApplied: Boolean = false,
+        paceApplied: WorkoutPaceVo2Engine.Estimate? = null,
     ): List<ScoreInputProvenanceRow> {
         if (rows.isEmpty()) return emptyList()
         val waistSource = labs.body["waist"]
@@ -3287,10 +3298,14 @@ object IntelligenceEngine {
         return rows.mapNotNull { row ->
             val (version, source, summary) = when (row.key) {
                 "vo2max_est" -> Triple(
-                    if (paceApplied) WorkoutPaceVo2Engine.ALGORITHM_VERSION
+                    if (paceApplied != null) WorkoutPaceVo2Engine.ALGORITHM_VERSION
                     else if (hasNes) FitnessAgeEngine.ALGORITHM_VERSION else "vo2max-uth-hr-ratio-v1",
-                    if (paceApplied) "pace" else if (hasNes) "nes" else "uth",
-                    if (paceApplied) weeklyInputs + "; Estimator: GPS running HRR correction, bounded to +/-0.5 ml/kg/min over original baseline"
+                    if (paceApplied != null) "pace" else if (hasNes) "nes" else "uth",
+                    if (paceApplied != null) weeklyInputs +
+                        "; Running HRR v2, baseline=" + paceApplied.baseline +
+                        ", runs=" + paceApplied.runsUsed + ", GPS-derived distances=" + paceApplied.gpsDistances +
+                        ", HRmax=" + paceApplied.hrMax + ", median=" + paceApplied.medianRunVo2max +
+                        ", weight before cap=" + paceApplied.weight + ", correction=" + (paceApplied.value - paceApplied.baseline)
                     else weeklyInputs + if (hasNes) "; Estimator: Nes waist variant" else
                         "; Estimator: Uth HRmax/RHR, HRmax ${profile.effectiveMaxHrSource ?: "tanaka"}"
                 )

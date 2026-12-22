@@ -9,7 +9,7 @@ class PremiumV625DesignLockTest {
     private fun root():File {
         var f=File(System.getProperty("user.dir")?:".").canonicalFile
         repeat(7) {
-            if(File(f,"android/app/src/main/java/com/otidotid/alke/ui/AppRoot.kt").exists()) return f
+            if(File(f,"settings.gradle.kts").isFile && File(f,"app/src/main/java/com/otidotid/alke/ui/AppRoot.kt").isFile) return f.parentFile
             f=f.parentFile?:f
         }
         error("Repository root not found")
@@ -22,7 +22,7 @@ class PremiumV625DesignLockTest {
         digest.update(bytes)
         return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
     }
-    @Test fun shippedV719SurfacesRemainByteIdentical() {
+    @Test fun approvedV733SurfacesRemainByteIdentical() {
         // v679 owner-approved adaptive HR-zone data wiring only: re-bin measured Train HR,
         // label original imports, and use the shared profile Max HR in Today's existing Effort calculation.
         // Reviewed PR #43 diff: no changes to navigation, cards' geometry, actions, or other visual surfaces.
@@ -30,8 +30,9 @@ class PremiumV625DesignLockTest {
         // No composable layout, style, navigation, geometry, or user-action changes. Keep the exact blob lock.
         // These two blobs were verified identical in the signed v719 source and v720 parent.
         // Preserve the shipped baseline, not pre-Helio design hashes.
-        val expected=mapOf("WorkoutsScreen.kt" to "a057ef1839780075376b422b58cd30bc2c026b36",
-            "TodayScreen.kt" to "f600208ff56fb22c64e28fcf70af74de014e8299",
+        // v734 owner-requested single collapsed section; per-sport disclosure and totals unchanged.
+        val expected=mapOf("WorkoutsScreen.kt" to "772abd622a6e362a7619946650826100470da07f",
+            "TodayScreen.kt" to "7e3caa5ca660967672930b3c49421b3ce049f49c",
             "HrEventVisuals.kt" to "d0ded42f01dddf9ad342384e7a6b25f908d8ad26")
         expected.forEach { (name,sha) ->
             assertEquals(name,sha,gitBlob(File(root(),"android/app/src/main/java/com/otidotid/alke/ui/$name")))
@@ -56,9 +57,10 @@ class PremiumV625DesignLockTest {
         val experience=ui("AlkeExperience.kt")
         assertTrue(experience.contains("history = ageHistory.takeLast(12).map { it.fitnessAge }"))
         val insight=ui("InsightsScreen.kt")
-        val keys=listOf("ConsolidatedInsightSignals(insightDay)","Text(\"Daily Journal\"","PremiumJournalTile(\"Journal\"","PremiumJournalTile(\"Mood\"","PremiumJournalTile(\"Caffeine\"","PremiumJournalTile(\"Calories\"","ConsolidatedInsightAiSummary(aiSummary")
+        val keys=listOf("InsightSkinTemperatureDetails(vm)","Text(\"Daily Journal\"","PremiumJournalTile(\"Journal\"","PremiumJournalTile(\"Mood\"","PremiumJournalTile(\"Caffeine\"","PremiumJournalTile(\"Calories\"","ConsolidatedInsightAiSummary(aiSummary")
         val indexes=keys.map { insight.indexOf(it) }
         assertTrue(indexes.all { it>=0 } && indexes.zipWithNext().all { it.first<it.second })
+        assertFalse(insight.contains("ConsolidatedInsightSignals("))
         assertFalse(insight.contains("Text(\"Personal Analytics\""))
         assertTrue(insight.contains("relationships = relationshipsEvidence"))
         val sleep=ui("SleepScreen.kt")

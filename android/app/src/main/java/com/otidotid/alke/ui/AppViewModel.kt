@@ -911,6 +911,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private val analyzeKick = Channel<Unit>(Channel.CONFLATED)
 
+    init {
+        viewModelScope.launch {
+            var initialized = false
+            repository.effortChanges().distinctUntilChanged().collect {
+                if (initialized) analyzeKick.trySend(Unit)
+                initialized = true
+            }
+        }
+    }
+
     /**
      * #78 hole-4: the app-foreground hook for the bond-loop salvage probe. Every activity resume runs
      * [WhoopBleClient.salvageProbeIfBondLoopPaused], which no-ops unless the #747 give-up pause is
@@ -1870,7 +1880,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val strain = if (samples.size >= 2)
             StrainScorer.strain(samples, maxHR = profileStore.hrMax.toDouble(),
                 restingHR = restingHR, method = AlkePrefs.effortMethod(appContext),
-                sex = profileStore.sex) else null
+                sex = profileStore.sex, verifiedWorkoutWindows = com.otidotid.alke.analytics.EffortWindows.recorded(w.sport.name, w.startMs / 1000, endMs / 1000)) else null
         // Estimate calories from the captured HR window (same Keytel/Harris–Benedict model the
         // auto-detector uses) so a manual session shows energy too, not just duration/strain. (#117)
         val energyKcal = if (samples.size >= 2)
@@ -1946,7 +1956,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val s = w.samples + HrSample(deviceId = deviceId, ts = ts, bpm = bpm)
         val strain = StrainScorer.strain(
             s, maxHR = profileStore.hrMax.toDouble(),
-            method = AlkePrefs.effortMethod(appContext), sex = profileStore.sex) ?: 0.0
+            method = AlkePrefs.effortMethod(appContext), sex = profileStore.sex,
+            restingHR = _today.value?.restingHr?.toDouble() ?: StrainScorer.defaultRestingHR,
+            verifiedWorkoutWindows = com.otidotid.alke.analytics.EffortWindows.recorded(w.sport.name, w.startMs / 1000, ts + 1)) ?: 0.0
         val updated = w.copy(
             // Grown by comparison, not recomputed from `s`, so a peak folded in from a repeated second is kept.
             samples = s, avgHr = s.sumOf { it.bpm } / s.size, peakHr = maxOf(w.peakHr, bpm), liveStrain = strain,
@@ -2035,6 +2047,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (prefs.getString(stampKey, null) == rawGeneration && finalForDay != null) continue
                 if (requestsAttempted++ >= 8) break // Retry the rest on the next calibration publication.
 
+                if (!com.otidotid.alke.ai.AutomaticAiBudget.reserve(appContext,com.otidotid.alke.ai.AutomaticAiBudget.Module.STEPS)) break
                 val result = stepsAiValidator.validate(
                     StepsAiValidatorClient.Context(
                         day = rawRow.day, rawSteps = rawSteps, motionVolume = motionVolume,

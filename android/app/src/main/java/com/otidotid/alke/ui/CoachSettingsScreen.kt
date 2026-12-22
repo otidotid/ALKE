@@ -167,6 +167,10 @@ private fun CoachConsentCard(vm: CoachViewModel) {
                     else uiString(R.string.coach_consent_off),
                     style = AlkeType.footnote, color = Palette.textTertiary,
                 )
+                if (consent) Text(
+                    "Personal Cloud Coach can use Workers AI as a backup when explicitly enabled in your Worker. Dedicated lab and medical screening requests do not switch providers.",
+                    style = AlkeType.footnote, color = Palette.textTertiary,
+                )
             }
             androidx.compose.material3.Switch(
                 checked = consent,

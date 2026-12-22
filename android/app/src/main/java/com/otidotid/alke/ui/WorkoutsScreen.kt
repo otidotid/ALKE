@@ -138,6 +138,7 @@ import com.otidotid.alke.data.SessionCorrectionKey
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1434,21 +1435,86 @@ private fun BreakdownSection(
     rows: List<WorkoutRow>,
     collapsible: Boolean = false,
 ) {
-    var expanded by rememberSaveable { mutableStateOf(!collapsible) }
-    Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
-        Box(
-            modifier = if (collapsible) Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                .clickable { expanded = !expanded } else Modifier.fillMaxWidth(),
-        ) {
+    if (collapsible) {
+        var sectionOpen by rememberSaveable { mutableStateOf(false) }
+        if (groups.isNotEmpty()) {
+            AlkeCard(padding = 0.dp, tint = Palette.effortColor) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .semantics { stateDescription = if (sectionOpen) "Expanded" else "Collapsed" }
+                            .clickable { sectionOpen = !sectionOpen }
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(uiString(R.string.l10n_workouts_screen_activity_breakdown_214431d6),
+                            style = AlkeType.headline, color = Palette.textPrimary,
+                            modifier = Modifier.weight(1f))
+                        Icon(Icons.Filled.KeyboardArrowDown,
+                            contentDescription = if (sectionOpen) "Collapse" else "Expand",
+                            tint = Palette.textSecondary,
+                            modifier = Modifier.size(18.dp).rotate(if (sectionOpen) 180f else 0f))
+                    }
+                    if (sectionOpen) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                            groups.forEach { g ->
+                                androidx.compose.runtime.key(g.sport) {
+                                    CardDivider()
+                                    CompactSportCard(vm, g, rows)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
             SectionHeader(
                 title = uiString(R.string.l10n_workouts_screen_activity_breakdown_214431d6),
                 overline = "By sport",
-                trailing = if (collapsible) if (expanded) "Collapse" else "Expand" else null,
+                modifier = Modifier.padding(vertical = 3.dp),
             )
-        }
-        if (!collapsible || expanded) {
             groups.forEach { g ->
-                SportCard(g, zones = rememberMeasuredZoneSummary(vm, rows.filter { it.sport == g.sport }))
+                androidx.compose.runtime.key(g.sport) {
+                    SportCard(g, zones = rememberMeasuredZoneSummary(vm, rows.filter { it.sport == g.sport }))
+                }
+            }
+        }
+    }
+}
+
+/** Shared-card sport row: all totals and the measured-zone detail stay unchanged. */
+@Composable
+private fun CompactSportCard(vm: AppViewModel, g: SportGroup, rows: List<WorkoutRow>) {
+    var expanded by rememberSaveable(g.sport) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth()
+                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                .clickable { expanded = !expanded }
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(sportIcon(g.sport), contentDescription = null,
+                tint = Palette.effortColor, modifier = Modifier.size(18.dp))
+            Text(WorkoutEditing.displaySport(g.sport), style = AlkeType.headline,
+                color = Palette.textPrimary, modifier = Modifier.weight(1f))
+            Icon(Icons.Filled.KeyboardArrowDown,
+                contentDescription = if (expanded) "Collapse" else "Expand",
+                tint = Palette.textSecondary,
+                modifier = Modifier.size(18.dp).rotate(if (expanded) 180f else 0f))
+        }
+        if (expanded) {
+            val sportRows = remember(rows, g.sport) { rows.filter { it.sport == g.sport } }
+            val zones = rememberMeasuredZoneSummary(vm, sportRows)
+            Column(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SportStats(g, zones, compact = true)
             }
         }
     }
@@ -1479,24 +1545,39 @@ private fun SportCard(g: SportGroup, zones: ZoneSummary?) {
                 )
                 Text(uiString(R.string.l10n_workouts_screen_g_count_247d8c10, g.count), style = AlkeType.number(15f), color = Palette.effortBright)
             }
-            if (zones != null) {
-                Text("Measured HR zones · last 90 days", style = AlkeType.footnote, color = Palette.textTertiary)
-                SegmentBar(
-                    segments = zones.minutes.mapIndexed { i, m ->
-                        Palette.hrZoneColor(i + 1) to (m / zones.totalMinutes).toFloat()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    height = 8.dp,
-                )
-            }
-            CardDivider()
-            // Identical 4-up stat strip for every card.
-            Row(modifier = Modifier.fillMaxWidth()) {
-                MiniStat("Sessions", "${g.count}", Modifier.weight(1f))
-                MiniStat("Time", oneDecimal(g.totalTimeH) + "h", Modifier.weight(1f))
-                MiniStat("Kcal", grouped(g.totalKcal), Modifier.weight(1f), tint = Palette.metricAmber)
-                MiniStat("Avg/sess", "${g.avgTimePerSessionMin.roundToInt()}m", Modifier.weight(1f))
-            }
+            SportStats(g, zones, compact = false)
+        }
+    }
+}
+
+@Composable
+private fun SportStats(g: SportGroup, zones: ZoneSummary?, compact: Boolean) {
+    if (zones != null) {
+        Text("Measured HR zones · last 90 days", style = AlkeType.footnote, color = Palette.textTertiary)
+        SegmentBar(
+            segments = zones.minutes.mapIndexed { i, m ->
+                Palette.hrZoneColor(i + 1) to (m / zones.totalMinutes).toFloat()
+            },
+            modifier = Modifier.fillMaxWidth(),
+            height = 8.dp,
+        )
+    }
+    if (!compact || zones != null) CardDivider()
+    if (compact) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MiniStat("Sessions", "${g.count}", Modifier.weight(1f))
+            MiniStat("Time", oneDecimal(g.totalTimeH) + "h", Modifier.weight(1f))
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MiniStat("Kcal", grouped(g.totalKcal), Modifier.weight(1f), tint = Palette.metricAmber)
+            MiniStat("Avg/sess", "${g.avgTimePerSessionMin.roundToInt()}m", Modifier.weight(1f))
+        }
+    } else {
+        Row(modifier = Modifier.fillMaxWidth()) {
+            MiniStat("Sessions", "${g.count}", Modifier.weight(1f))
+            MiniStat("Time", oneDecimal(g.totalTimeH) + "h", Modifier.weight(1f))
+            MiniStat("Kcal", grouped(g.totalKcal), Modifier.weight(1f), tint = Palette.metricAmber)
+            MiniStat("Avg/sess", "${g.avgTimePerSessionMin.roundToInt()}m", Modifier.weight(1f))
         }
     }
 }

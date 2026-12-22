@@ -252,7 +252,7 @@ internal val drawerGroups: List<DrawerGroup> = listOf(
         Destination.LabBook,
     ), defaultExpanded = false),
     DrawerGroup("Activity", R.string.more_group_body, listOf(
-        Destination.Workouts, Destination.Live, Destination.Intervals,
+        Destination.Workouts, Destination.Live,
         Destination.Breathe, Destination.Hydration,
     ), defaultExpanded = false),
     DrawerGroup("Data", R.string.more_group_data, listOf(
@@ -299,7 +299,6 @@ internal val configurableBottomBarDestinations: List<Destination> = listOf(
     Destination.Compare,
     Destination.LabBook,
     Destination.Breathe,
-    Destination.Intervals,
     Destination.FusedRecord,
     Destination.DataSources,
     Destination.BackupSync,
@@ -412,7 +411,7 @@ internal fun alkeAllModulesGroups(pinned: List<Destination>): List<DrawerGroup> 
         Destination.AlkeLimitations, Destination.Notifications, Destination.Automations,
         Destination.TestCentre, Destination.PowerSaving, Destination.SmartAlarm,
         Destination.Explore, Destination.Compare, Destination.Health, Destination.LabBook,
-        Destination.VitalSigns, Destination.Rhythm, Destination.Intervals, Destination.Hydration,
+        Destination.VitalSigns, Destination.Rhythm, Destination.Hydration,
     )
     return visibleMoreGroups(pinned).map { group ->
         group.copy(items = group.items.filterNot { it in meShortcuts }
@@ -935,7 +934,16 @@ fun AppRoot(
                         onOpenSleep = { nav.navigateTopLevel(Destination.Sleep.route) },
                     )
                 }
-                composable(Destination.Intervals.route) { IntervalsScreen(viewModel) }
+                // v733 retires the guided interval module. Preserve a safe target
+                // for old bookmarks/restored back stacks rather than opening a dead page.
+                composable(Destination.Intervals.route) {
+                    LaunchedEffect(Unit) {
+                        nav.navigate(Destination.Workouts.route) {
+                            popUpTo(Destination.Intervals.route) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
+                }
                 composable(Destination.Breathe.route) {
                     PremiumStressBreathe(viewModel, initialMode = "Breathe")
                 }
@@ -968,7 +976,6 @@ fun AppRoot(
                         onDevices = { nav.navigate(Destination.Devices.route) },
                         onProfile = { nav.navigate(Destination.Profile.route) },
                         unreadCount = updateStore.unreadCount,
-                        onIntervals = { nav.navigate(Destination.Intervals.route) },
                     )
                 }
                 // One canonical Insight experience. Earlier two Insights routes

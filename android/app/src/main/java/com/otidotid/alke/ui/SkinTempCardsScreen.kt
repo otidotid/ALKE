@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -229,26 +230,35 @@ fun BodyClockCard(
     val hue = Palette.restColor
     AlkeCard(tint = hue) {
         Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Overline("Body clock")
-                    Text(uiString(R.string.l10n_skin_temp_cards_screen_light_sleep_timing_only_df2a1552), style = AlkeType.footnote, color = Palette.textTertiary)
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(35.dp).clip(CircleShape).background(hue.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.AccessTime, contentDescription = null, tint = hue,
+                        modifier = Modifier.size(20.dp))
                 }
+                Text("Body Clock", style = AlkeType.headline, color = Palette.textPrimary,
+                    modifier = Modifier.weight(1f))
                 StatePill(bodyClockConfidenceLabel(estimate.confidence), tone = bodyClockConfidenceTone(estimate.confidence))
             }
-
-            Text(bodyClockOffsetTitle(estimate), style = AlkeType.title2, color = Palette.textPrimary)
-
-            Text(estimate.note, style = AlkeType.subhead, color = Palette.textSecondary)
-
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Filled.NightsStay, contentDescription = null, tint = hue, modifier = Modifier.size(14.dp))
-                Text(
-                    uiString(R.string.l10n_skin_temp_cards_screen_estimated_body_clock_low_around_clockstring_fb0f0790, clockString(estimate.tempMinHour)),
-                    style = AlkeType.footnote,
-                    color = Palette.textTertiary,
-                )
+            val shift = bodyClockShiftDisplay(estimate.offsetVsScheduleMinutes, estimate.confidence)
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(shift.first, style = AlkeType.number(30f), color = Palette.textPrimary)
+                Text(shift.second, style = AlkeType.subhead, color = Palette.textSecondary)
             }
+            Text(estimate.note, style = AlkeType.footnote, color = Palette.textSecondary)
+            HorizontalDivider(color = Palette.hairline)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Filled.NightsStay, contentDescription = null, tint = hue,
+                    modifier = Modifier.size(18.dp))
+                Text("Estimated body-clock low", style = AlkeType.footnote,
+                    color = Palette.textSecondary, modifier = Modifier.weight(1f))
+                Text(clockString(estimate.tempMinHour), style = AlkeType.number(19f),
+                    color = Palette.textPrimary)
+            }
+            Text(uiString(R.string.l10n_skin_temp_cards_screen_light_sleep_timing_only_df2a1552),
+                style = AlkeType.footnote, color = Palette.textTertiary)
 
             val firstDay = plan?.days?.firstOrNull()
             if (plan != null && plan.direction != CircadianEngine.ShiftDirection.NONE && firstDay != null) {
@@ -409,13 +419,19 @@ private fun cycleConfidenceTone(c: CyclePhaseEngine.Confidence): StrandTone = wh
     CyclePhaseEngine.Confidence.SOLID -> StrandTone.Accent
 }
 
-/** "About 25 min later than your schedule" — a plain, skimmable headline. */
-private fun bodyClockOffsetTitle(e: CircadianEngine.PhaseEstimate): String {
-    if (e.confidence == CircadianEngine.PhaseConfidence.UNREADABLE) return "Hard to read right now"
-    val mins = abs(e.offsetVsScheduleMinutes).roundToInt()
-    if (mins <= 20) return "About in sync with your schedule"
-    val dir = if (e.offsetVsScheduleMinutes > 0) "later" else "earlier"
-    return "About $mins min $dir than your schedule"
+/** Presentation-only duration conversion; keep v732 direction, rounding and
+ * 20-minute in-sync threshold. No change to the circadian estimate. */
+internal fun bodyClockShiftDisplay(
+    offsetMinutes: Double,
+    confidence: CircadianEngine.PhaseConfidence,
+): Pair<String, String> {
+    if (confidence == CircadianEngine.PhaseConfidence.UNREADABLE || !offsetMinutes.isFinite())
+        return "Calibrating" to "Hard to read right now"
+    val mins = abs(offsetMinutes).roundToInt()
+    if (mins <= 20) return "In sync" to "About in sync with your schedule"
+    val duration = if (mins < 60) "${mins}m" else "${mins / 60}h ${(mins % 60).toString().padStart(2, '0')}m"
+    val dir = if (offsetMinutes > 0) "Later" else "Earlier"
+    return duration to "$dir than your schedule"
 }
 
 private fun bodyClockConfidenceLabel(c: CircadianEngine.PhaseConfidence): String = when (c) {

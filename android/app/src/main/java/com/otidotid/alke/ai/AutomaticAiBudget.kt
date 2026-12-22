@@ -8,8 +8,9 @@ import java.security.MessageDigest
 
 /** Request scheduling only: never alters sensor evidence, scores or AI interpretations. */
 internal object AutomaticAiBudget {
-    enum class Module(val max:Int,val spacing:Long) {
-        FOCUS(12, 30*60L), INSIGHTS(6,30*60L), AGE(2,6*3600L),
+    enum class Module(val max:Int?,val spacing:Long) {
+        // Today's Focus has no local daily cap. Keep its 30-minute spacing.
+        FOCUS(null, 30*60L), INSIGHTS(6,30*60L), AGE(2,6*3600L),
         BREATHING(4,15*60L), RHYTHM(4,15*60L), STEPS(8,120L), BRIEF(2,2*3600L)
     }
     data class Counter(val day:String,val count:Int,val next:Long)
@@ -17,7 +18,8 @@ internal object AutomaticAiBudget {
     fun claim(old:Counter,module:Module,now:Long,manual:Boolean=false):Counter? {
         val day=utcDay(now)
         val count=if(old.day==day) old.count else 0
-        if(!manual && ((old.next>now && old.next-now<=86400L) || count>=module.max)) return null
+        val limitReached=module.max?.let { count>=it } ?: false
+        if(!manual && ((old.next>now && old.next-now<=86400L) || limitReached)) return null
         return Counter(day,(count+1).coerceAtMost(10000),now+module.spacing)
     }
     private fun prefs(c:Context)=c.applicationContext.getSharedPreferences("alke_auto_ai_budget_v732",Context.MODE_PRIVATE)

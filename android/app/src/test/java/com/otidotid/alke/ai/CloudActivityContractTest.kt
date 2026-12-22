@@ -198,15 +198,42 @@ class CloudActivityContractTest {
     @Test fun automaticAiRequestLimitsAndUtcReset() {
         val b=AutomaticAiBudget
         val now=java.time.Instant.parse("2026-12-22T00:00:00Z").epochSecond
+        // All original caps except Focus must still apply.
+        for (m in AutomaticAiBudget.Module.entries.filter { it != AutomaticAiBudget.Module.FOCUS }) {
+            val limit=m.max!!
+            val first=b.claim(AutomaticAiBudget.Counter("",0,0),m,now)!!
+            assertEquals(1,first.count)
+            assertNull(b.claim(first,m,now+60))
+            assertNotNull(b.claim(first,m,now+m.spacing))
+            val full=AutomaticAiBudget.Counter(b.utcDay(now),limit,now)
+            assertNull(b.claim(full,m,now+36000))
+            assertEquals(1,b.claim(full,m,now+86400)!!.count)
+            assertNotNull(b.claim(full,m,now+60,manual=true))
+        }
+    }
+    @Test fun todayFocusHasNoDailyCapButRetainsThirtyMinuteSpacing() {
+        val b=AutomaticAiBudget
+        val now=java.time.Instant.parse("2026-12-22T00:00:00Z").epochSecond
         val m=AutomaticAiBudget.Module.FOCUS
-        val first=b.claim(AutomaticAiBudget.Counter("",0,0),m,now)!!
-        assertEquals(1,first.count)
-        assertNull(b.claim(first,m,now+60))
-        assertNotNull(b.claim(first,m,now+m.spacing))
-        val full=AutomaticAiBudget.Counter(b.utcDay(now),m.max,now)
-        assertNull(b.claim(full,m,now+36000))
-        assertEquals(1,b.claim(full,m,now+86400)!!.count)
-        assertNotNull(b.claim(full,m,now+60,manual=true))
+        assertNull(m.max)
+        assertEquals(1800L,m.spacing)
+        // Old v735 persisted daily count >=12 must not block an eligible request.
+        val old=AutomaticAiBudget.Counter(b.utcDay(now),12,now)
+        val resumed=b.claim(old,m,now)!!
+        assertEquals(13,resumed.count)
+        assertNull(b.claim(resumed,m,now+1799))
+        assertEquals(14,b.claim(resumed,m,now+1800)!!.count)
+        // 48 distinct half-hour slots in a day: none fail on the old daily cap.
+        var next=AutomaticAiBudget.Counter("",0,0)
+        for (i in 0 until 48) {
+            val ts=now+i*m.spacing
+            next=b.claim(next,m,ts)!!
+            assertEquals(i+1,next.count)
+            assertNull(b.claim(next,m,ts+1799))
+        }
+        assertEquals(1,b.claim(next,m,now+86400)!!.count)
+        // A persisted provider/backoff hold still wins, even past 12 requests.
+        assertNull(b.claim(old.copy(next=now+3600),m,now+1800))
     }
     @Test fun evidenceHashDoesNotReuseChangedSnapshot() {
         val a=AutomaticAiBudget.fingerprint("day=22: sleep=480")

@@ -66,7 +66,7 @@ internal object RunnaSync {
             val day=LocalDate.now()
             val matches=try {
                 val app=c.applicationContext as AlkeApplication
-                val rows=app.repository.workoutsForPaceCalibration(day.minusDays(6).atStartOfDay(ZoneId.systemDefault()).toEpochSecond(),
+                val rows=TrainingEvidence.rows(app,day.minusDays(6).atStartOfDay(ZoneId.systemDefault()).toEpochSecond(),
                     System.currentTimeMillis()/1000,500)
                 RunnaCalendar.comparison(state.entries,rows)
             } catch(e:CancellationException){throw e} catch(_:Exception){emptyMap()}
@@ -158,13 +158,13 @@ internal object RunnaSync {
         val candidates=s.entries.filter { !it.done && !it.rest && it.id !in sent && now-it.due(s.lead) in 0L..1799L &&
             (it.allDay || now<it.at.toEpochSecond()) }
         if(candidates.isEmpty()) return@withLock
-        val rows=app.repository.workoutsForPaceCalibration(now-86400,now,100)
+        val rows=TrainingEvidence.rows(app,now-86400,now,100)
         val matches=RunnaCalendar.comparison(candidates,rows)
-        val due=candidates.filter { it.id !in matches }
+        val due=candidates.filter { e -> matches[e.id]?.let { RunnaCalendar.completion(e,it)==RunnaCalendar.Completion.COMPLETED_LOCAL } != true }
         if(due.isEmpty()) return@withLock
         val charge=runCatching { app.repository.dayMerged(app.activeDeviceId,LocalDate.now().toString())?.recovery }.getOrNull()
         currentCoroutineContext().ensureActive()
-        val message=due.joinToString(" · ") { it.time+" "+it.title } +
+        val message=due.joinToString(" · ") { e -> if(e.id in matches) "Review recorded activity before additional "+RunnaCalendar.summary(e) else e.time+" "+e.title } +
             (charge?.takeIf { it in 0.0..100.0 }?.let { " · Charge "+it.toInt()+"%" } ?: "")
         val open=PendingIntent.getActivity(c,727,android.content.Intent(c,com.otidotid.alke.ui.MainActivity::class.java)
             .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),

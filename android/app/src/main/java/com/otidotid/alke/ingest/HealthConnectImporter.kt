@@ -96,7 +96,7 @@ object HealthConnectImporter {
     /** Slack (seconds) when matching a DistanceRecord to a workout session — a relay app can write the
      *  distance record offset by up to a few minutes from the session it belongs to (#215). Overlap
      *  clipping keeps a neighbouring activity inside this window from over-counting. */
-    private const val DISTANCE_MATCH_BUFFER_S = 300L
+    private const val DISTANCE_MATCH_BUFFER_S = HealthConnectDistance.BUFFER
 
     /**
      * User-selectable Health Connect read scopes (#645). Each record type belongs to exactly one
@@ -393,6 +393,8 @@ object HealthConnectImporter {
         // silently fall back to the phone's zone and undo the fix for exactly the travelled sessions
         // it exists for. Index-parallel to [workouts] — append to both together.
         val workoutDays = ArrayList<String>()
+        val workoutProviders = ArrayList<String>()
+        val legacyWorkoutSports = ArrayList<String>()
         // (startEpochS, endEpochS, kcal) of every active-calorie record, so an imported exercise
         // session can be credited with the calories burned inside its window (#117). Garmin/Fit write
         // ActiveCaloriesBurned as interval records; ExerciseSessionRecord itself carries no energy.
@@ -569,6 +571,8 @@ object HealthConnectImporter {
                 // Count exercises per local day on the start day for the WHOOP daily backfill.
                 val startDay = dayOf(r.startTime, r.startZoneOffset)
                 workoutDays.add(startDay)   // #1002: index-parallel to the add() just above
+                workoutProviders.add(r.metadata.dataOrigin.packageName)
+                legacyWorkoutSports.add(legacyExerciseName(r))
                 bucket(startDay).exerciseCount += 1
             }
 
@@ -631,44 +635,24 @@ object HealthConnectImporter {
                 }
             }
 
-            // Fill per-workout distance (#215): an ExerciseSessionRecord carries no distance, so
-            // distanceM was stored null and the "(Total) Distance" tile read 0. Sum the DistanceRecord
-            // metres inside each session window — a targeted per-session read, bounded by workout count,
-            // mirroring the HR fill above. readAll swallows a per-session failure / revoked permission
-            // (partial-permissions design, #150), so one bad session can't fail the import. iOS/macOS
-            // already source workout distance from Apple Health; this is the Android-only equivalent.
+            // DistanceRecord is independent of ExerciseSessionRecord. Never persist a
+            // partially read page set, or sum competing source apps' copies of a session.
             for (i in workouts.indices) {
                 val w = workouts[i]
                 if (w.endTs <= w.startTs) continue
-                var meters = 0.0
-                // #215: a relay app (e.g. Suunto → Health Sync) often writes the cumulative DistanceRecord
-                // with start/end offset by seconds-to-minutes from the ExerciseSession it belongs to, so a
-                // strict between(session.start, session.end) read returned nothing and distance stayed 0
-                // even though the distance was in Health Connect. Read a buffered window so an offset record
-                // is found, then count only the portion of each record that OVERLAPS the actual session —
-                // so a neighbouring activity's record inside the buffer can't over-count.
-                val ws = w.startTs
-                val we = w.endTs
-                readSelected(
+                val readings = mutableListOf<HealthConnectDistance.Reading>()
+                val complete = readSelected(
                     DistanceRecord::class,
                     TimeRangeFilter.between(
-                        Instant.ofEpochSecond(ws - DISTANCE_MATCH_BUFFER_S),
-                        Instant.ofEpochSecond(we + DISTANCE_MATCH_BUFFER_S),
+                        Instant.ofEpochSecond(w.startTs - DISTANCE_MATCH_BUFFER_S),
+                        Instant.ofEpochSecond(w.endTs + DISTANCE_MATCH_BUFFER_S),
                     ),
                 ) { d ->
-                    val rs = d.startTime.epochSecond
-                    val re = d.endTime.epochSecond
-                    val overlap = (minOf(re, we) - maxOf(rs, ws)).coerceAtLeast(0)
-                    meters += when {
-                        re > rs && overlap > 0 -> d.distance.inMeters * (overlap.toDouble() / (re - rs))
-                        re <= rs && rs in (ws - DISTANCE_MATCH_BUFFER_S)..(we + DISTANCE_MATCH_BUFFER_S) ->
-                            d.distance.inMeters // degenerate zero-length record near the session
-                        else -> 0.0
-                    }
+                    readings.add(HealthConnectDistance.Reading(d.metadata.dataOrigin.packageName,
+                        d.startTime.epochSecond, d.endTime.epochSecond, d.distance.inMeters))
                 }
-                if (meters > 0.0) {
-                    workouts[i] = w.copy(distanceM = round1(meters))
-                }
+                if (complete) HealthConnectDistance.resolve(workoutProviders[i],w.startTs,w.endTs,readings)
+                    ?.let { workouts[i]=w.copy(distanceM=round1(it)) }
             }
             // --- Water (#949) ---
             // Its own short window (see HYDRATION_WINDOW_DAYS) and its own accumulator, because this
@@ -892,11 +876,10 @@ object HealthConnectImporter {
                 val prior = repo.workouts(
                     HC_DEVICE, start.epochSecond, end.epochSecond, limit = 3000,
                 )
-                val (newWorkouts, enrichments) =
-                    HealthConnectWorkoutEnrichment.split(workouts, prior)
-                val added = repo.saveCandidateWorkoutsNoOverlap(newWorkouts)
-                repo.persistWorkoutBackfills(enrichments)
-                acceptedWorkouts = added + enrichments
+                val plan = HealthConnectWorkoutEnrichment.split(workouts, prior, legacyWorkoutSports)
+                val added = repo.saveCandidateWorkoutsNoOverlap(plan.additions)
+                val enriched = repo.persistHealthConnectEnrichments(plan)
+                acceptedWorkouts = added + enriched
             }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -924,9 +907,9 @@ object HealthConnectImporter {
         val touchedDays = sortedSetOf<String>().apply {
             addAll(appleRows.map { it.day })
             addAll(dailyRows.map { it.day })
-            val acceptedKeys = acceptedWorkouts.mapTo(hashSetOf()) { Triple(it.deviceId, it.startTs, it.sport) }
+            val acceptedKeys = acceptedWorkouts.mapTo(hashSetOf()) { Triple(it.deviceId, it.startTs, it.endTs) }
             workouts.forEachIndexed { index, workout ->
-                if (Triple(workout.deviceId, workout.startTs, workout.sport) in acceptedKeys) add(workoutDays[index])
+                if (Triple(workout.deviceId, workout.startTs, workout.endTs) in acceptedKeys) add(workoutDays[index])
             }
         }
         val firstDay = touchedDays.firstOrNull()
@@ -945,7 +928,8 @@ object HealthConnectImporter {
             lastDay = lastDay,
             message = (if (total == 0) "Nothing new to import from Health Connect."
                 else "Imported $total rows from Health Connect.") +
-                if (failedSelectedReads == 0) "" else " Some selected data could not be read; retry to complete the import.",
+                (if (failedSelectedReads == 0) "" else " Some selected data could not be read; retry to complete the import.") +
+                (if (workouts.isNotEmpty() && DistanceRecord::class !in selectedRecordTypes) " Distance access not granted; allow Distance in Health Connect and import again." else ""),
             successful = failedSelectedReads == 0,
         )
     }
@@ -1401,7 +1385,15 @@ object HealthConnectImporter {
      * A short, human sport name for a Health Connect exercise session. Uses the user's title
      * if present, else maps the EXERCISE_TYPE_* int to a readable label, else "Workout".
      */
-    private fun exerciseName(r: ExerciseSessionRecord): String {
+    internal fun runningTypeName(type: Int): String? = when(type) {
+        ExerciseSessionRecord.EXERCISE_TYPE_RUNNING -> "Running"
+        ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL -> "Treadmill run"
+        else -> null
+    }
+    private fun exerciseName(r: ExerciseSessionRecord): String =
+        runningTypeName(r.exerciseType) ?: legacyExerciseName(r)
+
+    private fun legacyExerciseName(r: ExerciseSessionRecord): String {
         val title = r.title?.trim()
         if (!title.isNullOrEmpty()) return title
         return EXERCISE_TYPE_NAMES[r.exerciseType] ?: "Workout"

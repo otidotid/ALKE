@@ -452,16 +452,15 @@ fun InsightsScreen(vm: AppViewModel, onHydration: () -> Unit = {}, onCoach: () -
             "Journal behaviour effect: " + effectSentence(it, outcome)
         },
     )
-    // Keep a meaningful, evidence-grounded summary visible immediately.
-    // Cloud AI refines it when consent, connectivity and the endpoint permit.
     var insightAiRetry by remember { mutableStateOf(0) }
-    val aiSummary by produceState<InsightAiResult>(
-        initialValue = AlkeInsightsAi.localSummary(evidence),
-        key1 = evidence, key2 = insightAiRetry,
-    ) {
-        value = AlkeInsightsAi.localSummary(evidence)
-        delay(650) // let mood/journal/hub hydration settle before a cloud request
-        value = AlkeInsightsAi.generateDetailed(ctx, evidence)
+    val evidenceKey = remember(evidence) { AlkeInsightsAi.key(evidence) }
+    val lastInsight = rememberAiSummary(vm, com.otidotid.alke.ai.AutomaticAiBudget.Module.INSIGHTS,
+        evidence to insightAiRetry, evidenceKey) { scope ->
+        AlkeInsightsAi.generate(ctx, vm, scope, evidence)
+    }
+    val consented = summaryAllowed(ctx)
+    val aiSummary = remember(evidence, lastInsight, consented) {
+        AlkeInsightsAi.display(evidence, lastInsight, consented)
     }
 
     // The lazy scaffold supplies the same 20.dp spacing between visible cards.
@@ -677,7 +676,8 @@ private fun ConsolidatedInsightAiSummary(
     var showDetails by rememberSaveable { mutableStateOf(false) }
     val sections = remember(summary.text) { insightSummaryDisplaySections(summary.text) }
     val preview = sections.firstOrNull { it.second.isNotBlank() }?.second ?: summary.text
-    val sourceLabel = if (summary.isCloudAi) "AI interpretation · based on Insight data only"
+    val sourceLabel = if (summary.isCloudAi) summary.generatedTime?.let { "AI interpretation · $it · Insights only" }
+            ?: "AI interpretation · based on Insight data only"
         else "Local evidence summary · AI interpretation adds detail when available"
     val gold = Palette.gold
     val cyan = Palette.accent

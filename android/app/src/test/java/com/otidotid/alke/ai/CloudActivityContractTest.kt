@@ -2,6 +2,7 @@ package com.otidotid.alke.ai
 
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.coroutines.*
 import com.otidotid.alke.data.HrSample
 import com.otidotid.alke.data.GravitySample
 import com.otidotid.alke.data.StepSample
@@ -195,27 +196,76 @@ class CloudActivityContractTest {
         assertEquals("AI Detection Unavailable",ActivityRetryPolicy.displayStatus(true,false,"Activity hold · Cooldown · 07:01"))
     }
 
-    @Test fun automaticAiRequestLimitsAndUtcReset() {
+    @Test fun automaticAiUsesElapsedSpacingEvenAfterHighUsageAndUtcRollover() {
         val b=AutomaticAiBudget
-        val now=java.time.Instant.parse("2026-12-22T00:00:00Z").epochSecond
-        // All original caps except Focus must still apply.
-        for (m in AutomaticAiBudget.Module.entries.filter { it != AutomaticAiBudget.Module.FOCUS }) {
-            val limit=m.max!!
-            val first=b.claim(AutomaticAiBudget.Counter("",0,0),m,now)!!
-            assertEquals(1,first.count)
-            assertNull(b.claim(first,m,now+60))
-            assertNotNull(b.claim(first,m,now+m.spacing))
-            val full=AutomaticAiBudget.Counter(b.utcDay(now),limit,now)
-            assertNull(b.claim(full,m,now+36000))
-            assertEquals(1,b.claim(full,m,now+86400)!!.count)
-            assertNotNull(b.claim(full,m,now+60,manual=true))
+        val now=java.time.Instant.parse("2026-12-22T23:59:50Z").epochSecond
+        for (m in AutomaticAiBudget.Module.entries) {
+            val old=AutomaticAiBudget.Counter(b.utcDay(now),9999,now)
+            val first=b.claim(old,m,now)!!
+            assertEquals(10000,first.count)
+            assertNull(b.claim(first,m,now+m.spacing-1))
+            assertEquals(1,b.claim(first,m,now+m.spacing)!!.count)
+            assertNotNull(b.claim(first,m,now+60,manual=true))
         }
+    }
+    @Test fun insightsWaitsOneHourFromTheActualRequest() {
+        val b=AutomaticAiBudget
+        val m=AutomaticAiBudget.Module.INSIGHTS
+        val now=java.time.Instant.parse("2026-12-22T00:00:00Z").epochSecond
+        assertEquals(3600L,m.spacing)
+        assertEquals(2700L,AutomaticAiBudget.Module.STEPS.spacing)
+        assertEquals(now+3600,b.deadline(m,now+1800,false,now))
+        assertEquals(now+3600,b.deadline(m,now+1800,false,now+3000))
+        assertEquals(now+1800,b.deadline(m,now+1800,true,now))
+        assertEquals(now+7200,b.deadline(m,now+7200,false,now))
+        var old=AutomaticAiBudget.Counter(b.utcDay(now),6,now)
+        for(i in 0 until 24) {
+            val ts=now+i*3600L
+            old=b.claim(old,m,ts)!!
+            assertNull(b.claim(old,m,ts+3599L))
+        }
+        assertEquals(30,old.count)
+    }
+    @Test fun workerRequestsAreSerialAndInteractiveCallsCanUseTheGap() = runBlocking {
+        var now=0L
+        val events=mutableListOf<String>()
+        val waiting=CompletableDeferred<Unit>()
+        val resume=CompletableDeferred<Unit>()
+        val q=CloudRequestQueue(2000,{now}) { ms ->
+            waiting.complete(Unit)
+            resume.await()
+            now+=ms
+        }
+        val started=CompletableDeferred<Unit>()
+        val release=CompletableDeferred<Unit>()
+        val first=launch { q.send { events.add("activity"); started.complete(Unit);release.await();events.add("done") } }
+        started.await()
+        val summary=launch { q.send { events.add("insights");assertTrue(now>=2000) } }
+        yield()
+        assertEquals(listOf("activity"),events)
+        release.complete(Unit)
+        waiting.await()
+        q.send(false) { events.add("chat") }
+        resume.complete(Unit)
+        joinAll(first,summary)
+        assertEquals(listOf("activity","done","chat","insights"),events)
+    }
+    @Test fun cancelledOrFailedRequestDoesNotJamOtherModules() = runBlocking {
+        val q=CloudRequestQueue(0)
+        val ready=CompletableDeferred<Unit>()
+        val active=launch { q.send { ready.complete(Unit);awaitCancellation() } }
+        ready.await()
+        val waiting=launch { q.send { fail("Cancelled request was sent") } }
+        yield()
+        waiting.cancelAndJoin()
+        active.cancelAndJoin()
+        assertTrue(runCatching { q.send { error("simulated transport failure") } }.isFailure)
+        assertEquals("ready",withTimeout(1000) { q.send { "ready" } })
     }
     @Test fun todayFocusHasNoDailyCapButRetainsThirtyMinuteSpacing() {
         val b=AutomaticAiBudget
         val now=java.time.Instant.parse("2026-12-22T00:00:00Z").epochSecond
         val m=AutomaticAiBudget.Module.FOCUS
-        assertNull(m.max)
         assertEquals(1800L,m.spacing)
         // Old v735 persisted daily count >=12 must not block an eligible request.
         val old=AutomaticAiBudget.Counter(b.utcDay(now),12,now)

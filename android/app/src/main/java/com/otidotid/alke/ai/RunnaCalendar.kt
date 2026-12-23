@@ -22,9 +22,9 @@ internal object RunnaCalendar {
         val t=text.lowercase(Locale.ROOT).replace("runna"," ").trim()
         return when {
             (Regex("""\b(rest day|day off|hari istirahat)\b""").containsMatchIn(t) || t=="rest") && !t.contains("interval") -> "Rest day"
-            "strength" in t || "gym" in t || "weightlift" in t -> "Strength"
+            "strength" in t || "gym" in t || "weightlift" in t || "weight training" in t || "resistance training" in t -> "Strength"
             "mobility" in t || "yoga" in t || "pilates" in t -> "Mobility"
-            "interval" in t || "repeat" in t || "speed" in t -> "Intervals"
+            "interval" in t || "repeat" in t || "speed" in t || "fartlek" in t || "hill reps" in t || "progressive" in t -> "Intervals"
             "tempo" in t || "threshold" in t -> "Tempo"
             "long run" in t -> "Long run"
             "easy" in t || "recovery run" in t -> "Easy run"
@@ -102,23 +102,87 @@ internal object RunnaCalendar {
     }
     class Recurring:Exception()
 
+    enum class Completion { COMPLETED_LOCAL, PARTIAL, RECORDED_UNVERIFIED }
+    private val runKinds=setOf("Run","Long run","Easy run","Race","Intervals","Tempo","Hills","Fartlek","Progression")
+    private fun matchKind(e:Entry):String {
+        if(e.kind!="Session") return e.kind
+        // Generic Runna titles can have the actual sport/interval type in the description.
+        val name=summary(e).substringBefore(" ·").replace(Regex(""" [0-9].*$"""),"")
+        return if(name in runKinds || name in setOf("Strength","Mobility","Walk")) name else e.kind
+    }
+    private fun actualKind(w:WorkoutRow):String {
+        val name=w.sport.lowercase(Locale.ROOT)
+        if(name.contains("treadmill") && name.contains("walk")) return "Walk"
+        return kindOf(w.sport)
+    }
+    private fun actualMinutes(w:WorkoutRow):Double = (w.durationS?.takeIf {
+        it.isFinite() && it>0 && it <= w.endTs-w.startTs+2
+    } ?: (w.endTs-w.startTs).toDouble())/60
+    private fun targets(e:Entry):Pair<Double?,Double?> {
+        val text=summary(e)
+        val km=if(matchKind(e) in runKinds || matchKind(e)=="Walk")
+            Regex("""^[A-Za-z ]+ ([0-9]+(?:\.[0-9]+)?) km(?: ·|$)""").find(text)?.groupValues?.get(1)?.toDoubleOrNull() else null
+        val min=Regex(""" · ([0-9]+)(?:[–-][0-9]+)? min(?: ·|$)""").find(text)?.groupValues?.get(1)?.toDoubleOrNull()
+        return km to min
+    }
+    fun completion(e:Entry,w:WorkoutRow):Completion {
+        val (km,minutes)=targets(e)
+        val distance=w.distanceM?.takeIf { it.isFinite() && it>0 }?.div(1000)
+        val duration=actualMinutes(w)
+        // A short jog cannot complete a long run. The 5% distance / 10% time tolerances
+        // allow rounding or a watch/treadmill calibration difference, not unmeasured targets.
+        if((km!=null && distance!=null && distance<km*0.95) ||
+            (minutes!=null && duration<minutes*0.90)) return Completion.PARTIAL
+        if(km==null && minutes==null || km!=null && distance==null)
+            return Completion.RECORDED_UNVERIFIED
+        if(w.source.endsWith("-alke",true) || w.source.equals("auto-detected",true))
+            return Completion.RECORDED_UNVERIFIED
+        return Completion.COMPLETED_LOCAL
+    }
     fun comparison(entries:List<Entry>, workouts:List<WorkoutRow>):Map<String,WorkoutRow> {
-        val available=workouts.distinctBy { it.startTs to it.endTs }.toMutableList()
+        // Preserve strongest measured distance when identical intervals were supplied by duplicate feeds.
+        val available=workouts.groupBy { it.startTs to it.endTs }.values.map { copies ->
+            copies.maxWithOrNull(compareBy<WorkoutRow> { it.distanceM?.takeIf { d->d.isFinite() && d>0 }!=null }
+                .thenBy { it.avgHr!=null })!!
+        }.toMutableList()
         val result=mutableMapOf<String,WorkoutRow>()
-        for(e in entries.sortedBy { it.allDay }) {
-            if(e.rest || e.kind=="Session") continue
+        for(e in entries.sortedWith(compareBy<Entry> { it.allDay }.thenBy { !it.done })) {
+            val kind=matchKind(e)
+            if(e.rest || kind=="Session") continue
             val candidates=available.filter { w ->
                 val start=Instant.ofEpochSecond(w.startTs).atZone(e.at.zone)
                 start.toLocalDate()==e.day && w.endTs>w.startTs &&
-                    (if(e.kind in listOf("Strength","Mobility","Walk")) kindOf(w.sport)==e.kind
-                    else kindOf(w.sport) in listOf("Run","Long run","Easy run","Race","Intervals","Tempo"))
+                    (if(kind in runKinds) actualKind(w) in runKinds else actualKind(w)==kind)
             }
-            val match=if(e.allDay) candidates.singleOrNull() else candidates.minByOrNull {
-                kotlin.math.abs(it.startTs-e.at.toEpochSecond())
-            }?.takeIf { kotlin.math.abs(it.startTs-e.at.toEpochSecond())<=3*3600L }
+            val sufficient=candidates.filter { completion(e,it)==Completion.COMPLETED_LOCAL }
+            val nearby=candidates.filter { kotlin.math.abs(it.startTs-e.at.toEpochSecond())<=3*3600L }
+            val match=when {
+                sufficient.size==1 -> sufficient.single() // early or late is OK if the actual target matches
+                e.allDay -> candidates.singleOrNull()
+                else -> (if(sufficient.isNotEmpty()) sufficient.filter { it in nearby } else nearby)
+                    .minByOrNull { kotlin.math.abs(it.startTs-e.at.toEpochSecond()) }
+            }
             if(match!=null) { available.remove(match); result[e.id]=match }
         }
         return result
+    }
+    fun actualEvidence(e:Entry,w:WorkoutRow):String = buildString {
+        val status=completion(e,w)
+        append(when(status) {
+            Completion.COMPLETED_LOCAL -> " completed locally (planned volume met; no duplicate workout)"
+            Completion.PARTIAL -> " partially completed (review remaining target, do not repeat full session)"
+            Completion.RECORDED_UNVERIFIED -> " possible recorded match"
+        })
+        append(" ").append(actualMinutes(w).toInt()).append(" min")
+        w.distanceM?.takeIf { it.isFinite() && it>0 }?.let { append(String.format(Locale.US,", actual %.2f km",it/1000)) }
+        if(actualKind(w) in runKinds) {
+            com.otidotid.alke.analytics.WorkoutPaceVo2Engine.paceSecPerKm(w)?.let {
+                append(" average pace ").append(com.otidotid.alke.ui.UnitFormatter.paceFromSecPerKm(it,com.otidotid.alke.ui.UnitSystem.METRIC))
+            }
+            if(e.km!=null && w.distanceM?.takeIf { it.isFinite() && it>0 }==null) append("; distance unknown")
+        }
+        if(status==Completion.COMPLETED_LOCAL) append("; interval splits, exercise sets and exact prescribed pace not verified")
+        if(status==Completion.RECORDED_UNVERIFIED) append("; target not verifiable, account for the recorded activity before prescribing more")
     }
     // Extract numbers and fixed labels only. No UID, free text or URL in model input.
     private val reps = Regex("""(?i)\b([1-9]\d?)\s*[x×]\s*(\d{1,4}(?:[.,]\d{1,2})?)\s*(km|m|mi|min|s|sec|minutes?|seconds?|metres?|meters?)\b""")
@@ -220,7 +284,7 @@ internal object RunnaCalendar {
         "Movement names within a strength workout are not separate walks or runs. "+
         "Calendar details are extracted and may be partial. Distinguish scheduled work from any advice based on Charge, sleep, effort and goals. "+
         "Saved ALKE plans, memory and earlier chat are background only. If different, identify the conflict; never add both workouts or fill missing Runna fields from memory. "+
-        "Do not treat a schedule as measured activity. Respect explicit rest days. Missing dates are unknown. Do not edit Runna or save daily sessions as lasting preferences."
+        "Do not treat a schedule as measured activity. Locally completed means the recorded workout matches the planned volume; treat it as done and never prescribe it again. Partial sessions are not zero activity; advise only a sensible remaining amount, never repeat the whole plan. A possible recorded match is already activity, but exact completion is unknown. Do not infer splits, sets, prescribed pace or external Runna completion from average pace or duration. Respect explicit rest days. Missing dates are unknown. Do not edit Runna or save daily sessions as lasting preferences."
     const val NO_FEED = "No current Runna data in this request. Never attribute memory, a saved plan or chat history to Runna. If relevant, label ALKE advice separately and say Runna is unverified."
     fun facts(entries:List<Entry>, today:LocalDate, matches:Map<String,WorkoutRow> = emptyMap()):String {
         val rows=entries.filter { it.day>=today.minusDays(6) && it.day<=today.plusDays(7) }
@@ -230,7 +294,7 @@ internal object RunnaCalendar {
             (if(rows.none { it.day==today }) " · no entry today, not confirmed rest" else "")+"\n"+
             rows.joinToString("; ") { e -> (if(e.day==today) "TODAY " else "")+e.day+" "+e.time+" "+summary(e)+
                 (if(e.done) " marked completed" else if(e.rest) "" else " planned")+
-                (matches[e.id]?.let { " possible recorded match "+((it.endTs-it.startTs)/60)+" min" } ?: "") }+
+                (matches[e.id]?.let { actualEvidence(e,it) } ?: if(!e.done && !e.rest && e.day<=today) " · no matched recorded session" else "") }+
             "\nEnd Runna calendar."
     }
 }

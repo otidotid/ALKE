@@ -938,22 +938,11 @@ fun AlkeTodayExperience(
     val focusRest = rest.takeIf { focusDay != null }
     val runna = runnaState()
     val runnaKey = if (runna.share && !runna.stale && runna.error.isEmpty())
-        listOf(runna.entries.filter { it.day == LocalDate.now() }, readinessLabel, todayWorkouts.map { it.startTs to it.endTs }).hashCode() else 0
-    val focusSignature = runnaKey.toString() + AlkeSynthesisAi.signature(vm.activeStrapId, focusDay?.day, focusCharge, focusDay?.strain, focusRest)
-    // Recreate the state immediately on a changed snapshot, not after an asynchronous effect.
-    val aiSynthesis by androidx.compose.runtime.key(focusSignature) {
-        produceState<String?>(initialValue = null, key1 = focusSignature) {
-            val metric = focusDay
-            if (metric != null) {
-                delay(2_500)
-                value = try {
-                    AlkeSynthesisAi.generate(context, vm, metric.day, focusCharge, metric.strain, focusRest, readinessLabel)
-                } catch (cancel: kotlinx.coroutines.CancellationException) {
-                    throw cancel
-                } catch (_: Exception) {
-                    null
-                }
-            }
+        listOf(runna.entries.filter { it.day == LocalDate.now() }, readinessLabel, todayWorkouts.map { listOf(it.startTs,it.endTs,it.sport,it.distanceM,it.durationS) }).hashCode() else 0
+    val focusSignature = todayWorkouts.map { listOf(it.startTs,it.endTs,it.sport,it.distanceM,it.durationS) }.hashCode().toString() + "|" + runnaKey.toString() + AlkeSynthesisAi.signature(vm.activeStrapId, focusDay?.day, focusCharge, focusDay?.strain, focusRest)
+    val aiSynthesis = rememberAiSummary(vm, com.otidotid.alke.ai.AutomaticAiBudget.Module.FOCUS, focusSignature) { scope ->
+        if (focusDay != null && focusDay.day == scope.day) {
+            AlkeSynthesisAi.generate(context, vm, scope, focusDay.day, focusCharge, focusDay.strain, focusRest, readinessLabel)
         }
     }
     AlkePage {
@@ -1033,12 +1022,12 @@ fun AlkeTodayExperience(
                     Text("TODAY'S FOCUS", color = A.gold, fontSize = 12.sp, letterSpacing = 1.4.sp,
                         fontWeight = FontWeight.SemiBold)
                     Text(
-                        aiSynthesis
-                            ?: offlineSynthesis,
+                        aiSynthesis?.text ?: offlineSynthesis,
                         color = A.white, fontSize = 13.sp, lineHeight = 19.sp,
                     )
                     Text(
-                        if (aiSynthesis != null) "ALKE AI Coach · Open conversation"
+                        if (aiSynthesis != null) aiSynthesis.localTime()?.let { "ALKE AI Coach · $it · Open chat" }
+                            ?: "ALKE AI Coach · Open conversation"
                         else "ALKE Synthesis · Explore with AI Coach",
                         color = A.cyan, fontSize = 11.sp,
                     )
@@ -1973,8 +1962,9 @@ fun AlkeInsightExperience(
         skinDeviationC = deviationSkinC,
     )
     val context = LocalContext.current
-    val aiSummary by produceState<String?>(initialValue = null, key1 = evidence) {
-        value = AlkeInsightsAi.generate(context, evidence)
+    val aiSummary = rememberAiSummary(vm, com.otidotid.alke.ai.AutomaticAiBudget.Module.INSIGHTS,
+        evidence, remember(evidence) { AlkeInsightsAi.key(evidence) }) { scope ->
+        AlkeInsightsAi.generate(context, vm, scope, evidence)
     }
     AlkePage {
         AlkeHeading("Insight", "Your data, made meaningful.")
@@ -2027,7 +2017,7 @@ fun AlkeInsightExperience(
                 }
             }
             Text(
-                aiSummary ?: when {
+                aiSummary?.text ?: when {
                     !evidence.hasEvidence() -> "No Insights evidence recorded yet. No conclusions are generated."
                     !com.otidotid.alke.ai.AiKeyStore.readConsent(context) ||
                         !AlkePrefs.coachEnabled(context) || !AlkePrefs.coachSignals(context) ->

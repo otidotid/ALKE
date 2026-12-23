@@ -759,6 +759,19 @@ private fun UnifiedSessionCard(vm:AppViewModel,entry:UnifiedSession,selectionMod
                 }
             }
         }
+        if (row.sport.equals("Running",true) || row.sport.equals("Treadmill run",true)) {
+            val units = UnitPrefs.distanceSystem(LocalContext.current)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(measured.distanceM?.takeIf { it.isFinite() && it>0 }?.let { UnitFormatter.distanceFromMeters(it,units) } ?: "—",color=sessionWhite,fontSize=15.sp,fontWeight=FontWeight.SemiBold)
+                    Text("Distance",color=sessionMuted,fontSize=10.sp)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(UnitFormatter.paceFromSecPerKm(WorkoutPaceVo2Engine.paceSecPerKm(measured),units),color=sessionWhite,fontSize=15.sp,fontWeight=FontWeight.SemiBold)
+                    Text("Average pace",color=sessionMuted,fontSize=10.sp)
+                }
+            }
+        }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF234655)))
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically) {

@@ -1,17 +1,14 @@
 package com.otidotid.alke.ui
 
 import android.content.Context
-import com.otidotid.alke.ai.AiKeyStore
 import com.otidotid.alke.ai.CloudCoachClient
 import com.otidotid.alke.ai.CloudCoachHttpException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
-import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -57,34 +54,39 @@ internal object AlkeSynthesisAi {
     internal fun signature(strap: String, dayKey: String?, charge: Double?, effort: Double?, rest: Double?): String =
         listOf("today-focus-v726", strap, dayKey ?: "-", integer(charge), decimal(effort), integer(rest)).joinToString("|")
 
-    private fun allowed(context: Context): Boolean =
-        AiKeyStore.readConsent(context) && AlkePrefs.coachEnabled(context) && AlkePrefs.coachSignals(context)
+    internal fun retryDelay(context: Context): Long {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return (prefs.getLong(KEY_NEXT_REQUEST_AT, 0L) - System.currentTimeMillis()).coerceAtLeast(0L)
+    }
 
     suspend fun generate(
         context: Context,
         vm: AppViewModel,
+        scope: SummaryScope,
         dayKey: String,
         charge: Double?,
         effort: Double?,
         rest: Double?,
         readiness: String = "",
     ): String? = requestMutex.withLock {
-        val strap = vm.activeStrapId
-        fun current() = allowed(context) && vm.activeStrapId == strap && dayKey == LocalDate.now().toString()
+        val strap = scope.strap
+        fun current() = scope.current(context, vm, focus = true) && dayKey == scope.day
         if (!current() || listOf(charge, effort, rest).none { it?.isFinite() == true }) return@withLock null
 
         val plan = com.otidotid.alke.ai.RunnaSync.context(context)
+        val training = com.otidotid.alke.ai.TrainingEvidence.today(context)
         val planContext = if (plan.isBlank()) "" else " Readiness=" + readiness + ". " + plan
-        val signature = signature(strap, dayKey, charge, effort, rest) + "|" + planContext.hashCode()
+        val signature = signature(strap, dayKey, charge, effort, rest) + "|" + training.hashCode() + "|" + planContext.hashCode()
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (prefs.getString(KEY_SIGNATURE, null) == signature) {
+        if (prefs.getString(KEY_SIGNATURE, null) == signature &&
+            AiSummarySnapshot.read(prefs.all, scope, true, System.currentTimeMillis()) != null) {
             prefs.getString(KEY_TEXT, null)?.takeIf { it.isNotBlank() }?.let { return@withLock it }
         }
 
         val readings = "Charge=${integer(charge)}, Effort=${decimal(effort)}, Rest=${integer(rest)}"
         // Preserve the exact legacy router prefix, but send only this module's current data.
         val prompt = "Create a concise ALKE Today's Focus insight from the latest Synthesis health recap. " +
-            readings + "." + " Use the current health context available with this request, including the available Runna plan. " +
+            readings + "." + " Use the current health context available with this request, including recorded workouts, their distance/pace, and the available Runna plan. Never prescribe a locally completed session again. " +
             "Write two complete short sentences, under 45 words total. Give one observation and one practical action. Avoid unsupported physiological explanations. " +
             "Do not diagnose, invent readings, add headings, bullets, or Markdown."
         val cloud = CloudCoachClient()
@@ -92,12 +94,12 @@ internal object AlkeSynthesisAi {
 
         for (attempt in 0 until MAX_ATTEMPTS) {
             // Persist cooldown across navigation, changed inputs and process restarts.
-            val waitMs = (prefs.getLong(KEY_NEXT_REQUEST_AT, 0L) - System.currentTimeMillis()).coerceAtLeast(0L)
+            val waitMs = retryDelay(context)
             if (waitMs > 0) return@withLock null
             currentCoroutineContext().ensureActive()
             if (!current()) return@withLock null
-            if (!com.otidotid.alke.ai.AutomaticAiBudget.reserve(context,com.otidotid.alke.ai.AutomaticAiBudget.Module.FOCUS)) return@withLock null
-            prefs.edit().putLong(KEY_NEXT_REQUEST_AT, System.currentTimeMillis() + MIN_REQUEST_INTERVAL_MS).apply()
+            val module = com.otidotid.alke.ai.AutomaticAiBudget.Module.FOCUS
+            if (com.otidotid.alke.ai.AutomaticAiBudget.remaining(context,module) > 0) return@withLock null
             try {
                 if (plan.isNotEmpty() && com.otidotid.alke.ai.RunnaSync.context(context) != plan) return@withLock null
                 val answer = cloud.ask(
@@ -105,16 +107,22 @@ internal object AlkeSynthesisAi {
                     conversationId = null,
                     question = prompt,
                     recentMessages = emptyList(),
-                    healthContext = readings + planContext,
-                    systemPrompt = "ALKE Today's Focus: use only the explicit current readings; do not repeat displayed metrics or invent values. Give concise plain-text interpretation and one practical action.",
+                    healthContext = readings + "\n" + training + "\n" + planContext,
+                    systemPrompt = "ALKE Today's Focus: use only the explicit current readings and recorded workouts/plan evidence; do not repeat a locally completed session or invent values. Give concise plain-text interpretation and one practical action.",
                     isolatedContext = true,
+                    beforeDispatch = {
+                        current() && (plan.isEmpty() || com.otidotid.alke.ai.RunnaSync.context(context) == plan) &&
+                            com.otidotid.alke.ai.AutomaticAiBudget.reserve(context,module)
+                    },
                 ).answer
                 currentCoroutineContext().ensureActive()
                 if (!current()) return@withLock null
                 val cleaned = focusText(clean(answer)).takeIf { it.isNotBlank() } ?: return@withLock null
                 // Old/out-of-date results never overwrite a fresh snapshot after cancellation.
-                prefs.edit().putString(KEY_SIGNATURE, signature).putString(KEY_TEXT, cleaned).apply()
+                prefs.edit().putString(KEY_SIGNATURE, signature).putString(KEY_TEXT, cleaned).stampSummary(scope).apply()
                 return@withLock cleaned
+            } catch (_: com.otidotid.alke.ai.CloudRequestDeferred) {
+                return@withLock null
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: CloudCoachHttpException) {

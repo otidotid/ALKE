@@ -61,7 +61,7 @@ internal object CoachSnapshotMatrix {
         "; skin temp stored " + num(d.skinTempDevC)
     private fun workouts(rows: List<WorkoutRow>): String = rows.groupBy { it.sport }.toSortedMap()
         .entries.joinToString("; ") { (sport, sessions) ->
-            val d = sessions.mapNotNull { it.distanceM?.takeIf { v -> v.isFinite() && v >= 0 } }
+            val d = sessions.mapNotNull { it.distanceM?.takeIf { v -> v.isFinite() && v > 0 } }
             val t = sessions.mapNotNull { it.durationS?.takeIf { v -> v.isFinite() && v >= 0 } }
             sport + " " + sessions.size + "x, " +
                 (if (d.isEmpty()) "km ?" else num(d.sum()/1000) + "km (" + d.size + "/" + sessions.size + ")") +
@@ -109,7 +109,8 @@ internal object CoachSnapshotMatrix {
             todaySessions.takeLast(20).forEach { w ->
                 append(Instant.ofEpochSecond(w.startTs).atZone(now.zone).toLocalTime().toString().take(5))
                     .append(" ").append(w.sport).append(" ").append(num(w.durationS?.div(60))).append("min ")
-                    .append(num(w.distanceM?.div(1000))).append("km HR ").append(num(w.avgHr)).append("; ")
+                    .append(num(w.distanceM?.takeIf { it>0 }?.div(1000))).append("km HR ").append(num(w.avgHr))
+                    .append(if(com.otidotid.alke.analytics.WorkoutSport.isOnFoot(w.sport)) " avg pace "+num(com.otidotid.alke.analytics.WorkoutPaceVo2Engine.paceSecPerKm(w))+" sec/km" else "").append("; ")
             }
         }
         val monthKeys = days.keys.map { it.take(7) }.distinct().sortedDescending()

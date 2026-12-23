@@ -248,11 +248,11 @@ internal object CoachDataContext {
             }
             sections += sleep ?: "SLEEP: data read unavailable."
         }
-        if(recap || has("""\b(workout|training|exercise|activity|jalan|lari|latihan|aktivitas|steps|langkah)\b""")) {
+        if(recap || has("""\b(workout|training|exercise|activity|jalan|lari|latihan|aktivitas|steps|langkah|distance|jarak|pace|treadmill)\b""")) {
             val rows=attempt { workouts(w.from,w.until-1) }?.filter{it.endTs>w.from && it.startTs<w.until && it.endTs<=now.toEpochSecond()}
             sections += if(rows==null) "WORKOUT: local query unavailable." else if(rows.isEmpty()) "WORKOUT: no visible completed sessions in requested interval; incidental activity may not be logged."
             else "WORKOUT: ${rows.size} visible sessions overlapping interval (max 20 shown; complete session values, not clipped to query):\n"+
-                rows.take(20).joinToString("\n"){r->"${safe(r.sport)} ${stamp(r.startTs,zone)} to ${stamp(r.endTs,zone)}; duration ${num(r.durationS?.div(60))} min; avg HR ${r.avgHr ?: "unknown"}; max HR ${r.maxHr ?: "unknown"}; distance ${num(r.distanceM)} m; energy ${num(r.energyKcal)} kcal; effort ${num(r.strain)}"}
+                rows.take(20).joinToString("\n"){r->"${safe(r.sport)} ${stamp(r.startTs,zone)} to ${stamp(r.endTs,zone)}; duration ${num(r.durationS?.div(60))} min; avg HR ${r.avgHr ?: "unknown"}; max HR ${r.maxHr ?: "unknown"}; distance ${num(r.distanceM?.takeIf { it>0 && it.isFinite() })} m; average pace ${num(com.otidotid.alke.analytics.WorkoutPaceVo2Engine.paceSecPerKm(r).takeIf { com.otidotid.alke.analytics.WorkoutSport.isOnFoot(r.sport) })} sec/km; energy ${num(r.energyKcal)} kcal; effort ${num(r.strain)}"}
         }
         if(w.days==1 && (recap || has("""\b(steps|langkah|calories|calorie|kalori|energy|expenditure|burn)\b"""))) {
             val activity=attempt {

@@ -203,7 +203,7 @@ internal fun RunnaToday(s:RunnaSync.State,workouts:List<WorkoutRow>,charge:Doubl
                 color=Palette.textSecondary,style=AlkeType.footnote)
             if(actual!=null) {
                 val km=actual.distanceM?.let { String.format(Locale.US," · %.2f km",it/1000.0) }.orEmpty()
-                Text("Possible match · "+actual.sport+" · "+((actual.endTs-actual.startTs)/60)+" min"+km,
+                Text((when(RunnaCalendar.completion(e,actual)) { RunnaCalendar.Completion.COMPLETED_LOCAL -> "Completed in ALKE"; RunnaCalendar.Completion.PARTIAL -> "Partial"; else -> "Recorded match" })+" · "+actual.sport+" · "+((actual.endTs-actual.startTs)/60)+" min"+km,
                     color=Palette.accent,style=AlkeType.footnote)
             }
             if(expanded) SessionSteps(e)

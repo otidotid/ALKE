@@ -317,7 +317,12 @@ class CloudActivityWorker(context: Context, params: WorkerParameters): Coroutine
                         val snapshot = CloudActivityProtocol.Snapshot(from,bins,resting,excluded,sensitivity,gait)
                         if (CloudActivitySettings.token(c) != token) return@withContext Result.success()
                         readiness("Waiting for cloud analysis")
-                        val result = CloudActivityClient().detect(snapshot,token)
+                        val result = cloudRequests.send {
+                            if (CloudActivitySettings.token(c) != token || app.activeDeviceId != id ||
+                                manualRecordingActive() || CloudActivitySettings.sensitivity(c) != sensitivity)
+                                return@send null
+                            CloudActivityClient().detect(snapshot,token)
+                        } ?: return@withContext Result.success()
                         Log.i(LOG_TAG,"outcome code=${result.code} validated=${result.response != null}")
                         if (CloudActivitySettings.token(c) != token) return@withContext Result.success()
                         val reply = result.response

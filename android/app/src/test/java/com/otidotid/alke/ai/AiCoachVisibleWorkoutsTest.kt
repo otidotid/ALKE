@@ -51,6 +51,7 @@ class AiCoachVisibleWorkoutsTest {
             arrayOf(WhoopDao::class.java),
         ) { _, method, args ->
             when (method.name) {
+                "sessionCorrections" -> emptyList<com.otidotid.alke.data.EventRow>()
                 "workouts" -> byDevice[args[0] as String].orEmpty()
                 "dismissedWorkouts" -> dismissed
                 "pairedDevices" -> listOf(
@@ -128,6 +129,7 @@ class AiCoachVisibleWorkoutsTest {
             WhoopDao::class.java.classLoader, arrayOf(WhoopDao::class.java),
         ) { _, method, args ->
             when (method.name) {
+                "sessionCorrections" -> emptyList<com.otidotid.alke.data.EventRow>()
                 "workouts" -> {
                     seenWindows += (args[1] as Long) to (args[2] as Long)
                     emptyList<WorkoutRow>()

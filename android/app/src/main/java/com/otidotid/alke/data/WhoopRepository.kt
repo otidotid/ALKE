@@ -1478,6 +1478,35 @@ class WhoopRepository(
     suspend fun persistWorkoutBackfills(rows: List<WorkoutRow>) {
         if (rows.isNotEmpty()) dao.upsertWorkouts(rows)
     }
+    /** Re-read exact rows in one transaction. Explicit treadmill reclassification changes
+     * only the natural key of the same imported session. A user correction always wins. */
+    internal suspend fun persistHealthConnectEnrichments(
+        plan: com.otidotid.alke.ingest.HealthConnectWorkoutEnrichment.Plan,
+    ): List<WorkoutRow> {
+        val saved = transactor.run {
+            val result=mutableListOf<WorkoutRow>()
+            val edits=sessionCorrections()
+            for (change in plan.changes) {
+                val old=change.original
+                val incoming=change.incoming
+                val rows=dao.workoutsOverlapping(old.startTs,old.endTs)
+                val current=rows.singleOrNull { it.deviceId==old.deviceId && it.startTs==old.startTs &&
+                    it.endTs==old.endTs && it.sport==old.sport && it.source.equals("health-connect",true) } ?: continue
+                val merged=com.otidotid.alke.ingest.HealthConnectWorkoutEnrichment.merge(current,incoming)
+                val canRekey=current.sport!=incoming.sport && SessionCorrectionKey.of(current) !in edits &&
+                    rows.none { it.deviceId==current.deviceId && it.startTs==current.startTs && it.sport==incoming.sport }
+                val updated=if(canRekey) merged.copy(sport=incoming.sport) else merged
+                if(updated!=current) {
+                    dao.upsertWorkouts(listOf(updated))
+                    if(canRekey) dao.deleteWorkoutByKey(current.deviceId,current.startTs,current.sport)
+                    result.add(updated)
+                }
+            }
+            result
+        }
+        if(saved.isNotEmpty()) com.otidotid.alke.ai.CloudActivitySettings.changed()
+        return saved
+    }
     suspend fun upsertAppleDaily(rows: List<AppleDaily>) = dao.upsertAppleDaily(rows)
 
     // MARK: - Live Sessions (silent guardian, v22). The runner banks the row at start (endTs null) and
@@ -2221,7 +2250,7 @@ class WhoopRepository(
 
     /** Existing workout records irrespective of import provider; bounded read, no mutations. */
     suspend fun workoutsForPaceCalibration(from: Long, to: Long, limit: Int = 250): List<WorkoutRow> =
-        dao.workoutsAllSources(from, to, limit)
+        applySessionCorrections(dao.workoutsAllSources(from, to, limit))
 
     /** Scalar COUNT twin of [workouts] (exact total, no row limit) for count badges. */
     suspend fun workoutsCount(deviceId: String, from: Long, to: Long): Int =

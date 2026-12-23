@@ -2047,16 +2047,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (prefs.getString(stampKey, null) == rawGeneration && finalForDay != null) continue
                 if (requestsAttempted++ >= 8) break // Retry the rest on the next calibration publication.
 
-                if (!com.otidotid.alke.ai.AutomaticAiBudget.reserve(appContext,com.otidotid.alke.ai.AutomaticAiBudget.Module.STEPS)) break
-                val result = stepsAiValidator.validate(
-                    StepsAiValidatorClient.Context(
-                        day = rawRow.day, rawSteps = rawSteps, motionVolume = motionVolume,
-                        walkMinutes = walkMinutes, runMinutes = runMinutes, stillMinutes = stillMinutes,
-                        workoutType = workoutType, workoutMinutes = workoutMinutes, meanHeartRate = null,
-                        sensorCoverage = sensorCoverage, recentDailySteps = recentSteps,
-                        algorithmConfidence = algorithmConfidence,
+                if (com.otidotid.alke.ai.AutomaticAiBudget.remaining(appContext,com.otidotid.alke.ai.AutomaticAiBudget.Module.STEPS) > 0) break
+                val result = com.otidotid.alke.ai.cloudRequests.send {
+                    if (activeStrapId != activeId ||
+                        !com.otidotid.alke.ai.AutomaticAiBudget.reserve(appContext,com.otidotid.alke.ai.AutomaticAiBudget.Module.STEPS)) return@send null
+                    stepsAiValidator.validate(
+                        StepsAiValidatorClient.Context(
+                            day = rawRow.day, rawSteps = rawSteps, motionVolume = motionVolume,
+                            walkMinutes = walkMinutes, runMinutes = runMinutes, stillMinutes = stillMinutes,
+                            workoutType = workoutType, workoutMinutes = workoutMinutes, meanHeartRate = null,
+                            sensorCoverage = sensorCoverage, recentDailySteps = recentSteps,
+                            algorithmConfidence = algorithmConfidence,
+                        )
                     )
-                )
+                } ?: break
                 // Network, HTTP, schema and confidence failures are LOCAL_FALLBACK, not validated KEEP.
                 // Leave the queue pending and never write success metadata for them.
                 if (!result.remoteAccepted) break // Do not hammer cloud during outage/disabled AI.

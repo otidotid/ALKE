@@ -247,4 +247,24 @@ class RunnaCalendarTest {
         val days=RunnaTodayList.upcoming(read(event(":20270102",id="a"),event(":20270103",id="b")),LocalDate.of(2026,12,30))
         assertEquals(listOf(LocalDate.of(2027,1,2)),days.keys.toList())
     }
+    @Test fun actualRunVolumeCompletesOnlyMatchingTarget() {
+        val plan=read(event(title="Easy Run 10 km"))
+        val e=plan.single()
+        val workout=runAt(15).copy(distanceM=10000.0,sport="Treadmill run")
+        val matches=RunnaCalendar.comparison(plan,listOf(workout))
+        assertEquals(workout,matches[e.id])
+        assertEquals(RunnaCalendar.Completion.COMPLETED_LOCAL,RunnaCalendar.completion(e,workout))
+        assertTrue(RunnaCalendar.facts(plan,day,matches).contains("completed locally"))
+        assertTrue(RunnaCalendar.facts(plan,day,matches).contains("actual 10.00 km"))
+        assertEquals(RunnaCalendar.Completion.PARTIAL,RunnaCalendar.completion(e,workout.copy(distanceM=5000.0)))
+        assertEquals(RunnaCalendar.Completion.RECORDED_UNVERIFIED,RunnaCalendar.completion(e,workout.copy(distanceM=null)))
+        assertFalse(e.done)
+    }
+    @Test fun strengthDurationAndUnverifiedSets() {
+        val e=read(event(title="Legs And Core • 55m - 65m",extra="DESCRIPTION:"+legs)).single()
+        val actual=runAt(6).copy(sport="Strength training",durationS=3600.0)
+        assertEquals(RunnaCalendar.Completion.COMPLETED_LOCAL,RunnaCalendar.completion(e,actual))
+        assertTrue(RunnaCalendar.actualEvidence(e,actual).contains("sets and exact prescribed pace not verified"))
+        assertEquals(RunnaCalendar.Completion.PARTIAL,RunnaCalendar.completion(e,actual.copy(durationS=900.0)))
+    }
 }

@@ -29,6 +29,8 @@ internal class CloudCoachHttpException(
     message: String,
 ) : Exception(message)
 
+internal class CloudRequestDeferred : Exception("Deferred before dispatch")
+
 class CloudCoachClient(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -72,66 +74,20 @@ class CloudCoachClient(
     suspend fun interpretLabs(
         labRequest: LabInterpretation.Request,
         consent: () -> Boolean,
-    ): String? = suspendCancellableCoroutine { continuation ->
-        if (!configured || labServiceUnavailable || !consent()) {
-            continuation.resume(null)
-        } else {
-            val payload = JSONObject().put("labConsent", true).put("labRequest", JSONObject(labRequest.json))
-            val request = Request.Builder().url("$baseUrl/v1/labs/interpret")
-                .header("Accept", "application/json")
-                .post(payload.toString().toRequestBody(JSON)).build()
-            val call = client.newCall(request)
-            call.timeout().timeout(20, TimeUnit.SECONDS)
-            continuation.invokeOnCancellation { call.cancel() }
-            // Re-read at the actual dispatch boundary, after preparing the request body.
-            if (!continuation.isActive || !consent()) {
-                call.cancel()
-                if (continuation.isActive) continuation.resume(null)
-            } else call.enqueue(object : Callback {
-                override fun onFailure(call: Call, error: IOException) {
-                    if (continuation.isActive) continuation.resume(null)
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    response.use {
-                        if (response.code in setOf(401, 403, 404, 429, 503)) labServiceUnavailable = true
-                        val result = if (!response.isSuccessful) null else runCatching {
-                            val body = response.body ?: return@runCatching null
-                            if (body.contentLength() > 128 * 1024) return@runCatching null
-                            val source = body.source()
-                            // Bound streaming/unknown-length bodies before allocating a response String.
-                            if (source.request(128 * 1024L + 1)) return@runCatching null
-                            JSONObject(source.readUtf8()).optJSONObject("labInterpretation")?.toString()
-                        }.getOrNull()
-                        if (continuation.isActive) continuation.resume(result)
-                    }
-                }
-            })
-        }
-    }
-
-    /** One separately consented scalar estimate. Its envelope cannot override the expected model/prompt. */
-    suspend fun metabolicEstimate(
-        metabolicRequest: MetabolicEstimate.Request,
-        consent: () -> Boolean,
-    ): String? = suspendCancellableCoroutine { continuation ->
-        fun permitted() = runCatching { consent() }.getOrDefault(false)
-        if (!configured || metabolicServiceUnavailable || !permitted()) {
-            continuation.resume(null)
-        } else {
-            val payload = JSONObject().put("labConsent", true).put("metabolicConsent", true)
-                .put("metabolicRequest", JSONObject(metabolicRequest.json))
-            // The snapshot has its own 120k-byte cap; include the complete transport envelope here.
-            if (payload.toString().toByteArray(Charsets.UTF_8).size > 128 * 1024) {
+    ): String? = cloudRequests.send(background = false) {
+        suspendCancellableCoroutine<String?> { continuation ->
+            if (!configured || labServiceUnavailable || !consent()) {
                 continuation.resume(null)
             } else {
-                val request = Request.Builder().url("$baseUrl/v1/labs/metabolic")
+                val payload = JSONObject().put("labConsent", true).put("labRequest", JSONObject(labRequest.json))
+                val request = Request.Builder().url("$baseUrl/v1/labs/interpret")
                     .header("Accept", "application/json")
                     .post(payload.toString().toRequestBody(JSON)).build()
                 val call = client.newCall(request)
                 call.timeout().timeout(20, TimeUnit.SECONDS)
                 continuation.invokeOnCancellation { call.cancel() }
-                if (!continuation.isActive || !permitted()) {
+                // Re-read at the actual dispatch boundary, after preparing the request body.
+                if (!continuation.isActive || !consent()) {
                     call.cancel()
                     if (continuation.isActive) continuation.resume(null)
                 } else call.enqueue(object : Callback {
@@ -141,22 +97,72 @@ class CloudCoachClient(
 
                     override fun onResponse(call: Call, response: Response) {
                         response.use {
-                            if (response.code in setOf(401, 403, 404, 429, 503)) metabolicServiceUnavailable = true
-                            val wire = if (!response.isSuccessful) null else runCatching {
+                            if (response.code in setOf(401, 403, 404, 429, 503)) labServiceUnavailable = true
+                            val result = if (!response.isSuccessful) null else runCatching {
                                 val body = response.body ?: return@runCatching null
                                 if (body.contentLength() > 128 * 1024) return@runCatching null
                                 val source = body.source()
+                                // Bound streaming/unknown-length bodies before allocating a response String.
                                 if (source.request(128 * 1024L + 1)) return@runCatching null
-                                val envelope = JSONObject(source.readUtf8())
-                                if (envelope.keys().asSequence().toSet() != setOf("metabolicEstimate", "model", "promptVersion") ||
-                                    envelope.get("model") != MetabolicEstimate.MODEL ||
-                                    envelope.get("promptVersion") != MetabolicEstimate.PROMPT_VERSION) return@runCatching null
-                                envelope.optJSONObject("metabolicEstimate")?.toString()
+                                JSONObject(source.readUtf8()).optJSONObject("labInterpretation")?.toString()
                             }.getOrNull()
-                            if (continuation.isActive) continuation.resume(if (permitted()) wire else null)
+                            if (continuation.isActive) continuation.resume(result)
                         }
                     }
                 })
+            }
+        }
+    }
+
+    /** One separately consented scalar estimate. Its envelope cannot override the expected model/prompt. */
+    suspend fun metabolicEstimate(
+        metabolicRequest: MetabolicEstimate.Request,
+        consent: () -> Boolean,
+    ): String? = cloudRequests.send(background = false) {
+        suspendCancellableCoroutine<String?> { continuation ->
+            fun permitted() = runCatching { consent() }.getOrDefault(false)
+            if (!configured || metabolicServiceUnavailable || !permitted()) {
+                continuation.resume(null)
+            } else {
+                val payload = JSONObject().put("labConsent", true).put("metabolicConsent", true)
+                    .put("metabolicRequest", JSONObject(metabolicRequest.json))
+                // The snapshot has its own 120k-byte cap; include the complete transport envelope here.
+                if (payload.toString().toByteArray(Charsets.UTF_8).size > 128 * 1024) {
+                    continuation.resume(null)
+                } else {
+                    val request = Request.Builder().url("$baseUrl/v1/labs/metabolic")
+                        .header("Accept", "application/json")
+                        .post(payload.toString().toRequestBody(JSON)).build()
+                    val call = client.newCall(request)
+                    call.timeout().timeout(20, TimeUnit.SECONDS)
+                    continuation.invokeOnCancellation { call.cancel() }
+                    if (!continuation.isActive || !permitted()) {
+                        call.cancel()
+                        if (continuation.isActive) continuation.resume(null)
+                    } else call.enqueue(object : Callback {
+                        override fun onFailure(call: Call, error: IOException) {
+                            if (continuation.isActive) continuation.resume(null)
+                        }
+
+                        override fun onResponse(call: Call, response: Response) {
+                            response.use {
+                                if (response.code in setOf(401, 403, 404, 429, 503)) metabolicServiceUnavailable = true
+                                val wire = if (!response.isSuccessful) null else runCatching {
+                                    val body = response.body ?: return@runCatching null
+                                    if (body.contentLength() > 128 * 1024) return@runCatching null
+                                    val source = body.source()
+                                    if (source.request(128 * 1024L + 1)) return@runCatching null
+                                    val envelope = JSONObject(source.readUtf8())
+                                    if (envelope.keys().asSequence().toSet() != setOf("metabolicEstimate", "model", "promptVersion") ||
+                                        envelope.get("model") != MetabolicEstimate.MODEL ||
+                                        envelope.get("promptVersion") != MetabolicEstimate.PROMPT_VERSION) return@runCatching null
+                                    envelope.optJSONObject("metabolicEstimate")?.toString()
+                                }.getOrNull()
+                                if (continuation.isActive) continuation.resume(if (permitted()) wire else null)
+                            }
+                        }
+                    })
+                }
             }
         }
     }
@@ -172,6 +178,8 @@ class CloudCoachClient(
         isolatedContext: Boolean = false,
         requestedContext: String = "",
         personalDataConsent: Boolean? = null,
+        background: Boolean = isolatedContext,
+        beforeDispatch: suspend () -> Boolean = { true },
     ): Reply = withContext(Dispatchers.IO) {
         // Insight Summary must never reuse a Coach user identity, conversation memory,
         // earlier messages or other modules' health context.
@@ -233,70 +241,74 @@ class CloudCoachClient(
                 if (payload.toString().toByteArray(Charsets.UTF_8).size > 128 * 1024) payload.remove("hrZoneContext")
             }
         }
-        // Recheck after any suspendable local zone queries, immediately before egress.
-        if (personalDataConsent == true && !AiKeyStore.readConsent(context)) {
-            payload.put("personalDataConsent", false)
-            payload.put("healthContext", AiCoach.NO_CONSENT_NOTE)
-            payload.put("baseHealthContext", AiCoach.NO_CONSENT_NOTE)
-            payload.put("requestedContext", "")
-            payload.remove("hrZoneContext")
-        }
-        val request = Request.Builder()
-            .url("$baseUrl/v1/coach/chat")
-            .header("Accept", "application/json")
-            .post(payload.toString().toRequestBody(JSON))
-            .build()
-        client.newCall(request).execute().use { response ->
-            val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                val details = runCatching { JSONObject(text) }.getOrNull()
-                val message = details?.optString("error")?.takeIf { it.isNotBlank() }
-                    ?: "Cloud Coach gagal (${response.code})."
-                val retryAfter = response.header("Retry-After")?.trim()?.toLongOrNull()
-                    ?: Regex("(?i)retry after\\s+(\\d+)s").find(message)?.groupValues?.get(1)?.toLongOrNull()
-                throw CloudCoachHttpException(
-                    response.code,
-                    retryAfter?.takeIf { it >= 0 },
-                    response.code == 429 || (details?.optBoolean("retryable", response.code in 500..599)
-                        ?: (response.code in 500..599)),
-                    message,
+        return@withContext cloudRequests.send(background) {
+            // Consent and request clocks are checked after waiting, at the send boundary.
+            if (!beforeDispatch()) throw CloudRequestDeferred()
+            // Recheck after any suspendable local zone queries, immediately before egress.
+            if (personalDataConsent == true && !AiKeyStore.readConsent(context)) {
+                payload.put("personalDataConsent", false)
+                payload.put("healthContext", AiCoach.NO_CONSENT_NOTE)
+                payload.put("baseHealthContext", AiCoach.NO_CONSENT_NOTE)
+                payload.put("requestedContext", "")
+                payload.remove("hrZoneContext")
+            }
+            val request = Request.Builder()
+                .url("$baseUrl/v1/coach/chat")
+                .header("Accept", "application/json")
+                .post(payload.toString().toRequestBody(JSON))
+                .build()
+            client.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val details = runCatching { JSONObject(text) }.getOrNull()
+                    val message = details?.optString("error")?.takeIf { it.isNotBlank() }
+                        ?: "Cloud Coach gagal (${response.code})."
+                    val retryAfter = response.header("Retry-After")?.trim()?.toLongOrNull()
+                        ?: Regex("(?i)retry after\\s+(\\d+)s").find(message)?.groupValues?.get(1)?.toLongOrNull()
+                    throw CloudCoachHttpException(
+                        response.code,
+                        retryAfter?.takeIf { it >= 0 },
+                        response.code == 429 || (details?.optBoolean("retryable", response.code in 500..599)
+                            ?: (response.code in 500..599)),
+                        message,
+                    )
+                }
+                val json = JSONObject(text)
+                val answer = json.optString("answer").trim()
+                check(answer.isNotEmpty()) { "Cloud Coach mengembalikan jawaban kosong." }
+                val nutrition = json.optJSONObject("nutrition")?.let { item ->
+                    NutritionEstimate(
+                        mealType = normalizeMealType(
+                            item.optString("mealType", json.optString("mealType", "other")),
+                        ),
+                        foodName = item.optString("foodName").trim(),
+                        servingDescription = item.optString("servingDescription").trim(),
+                        servingGrams = item.optDoubleOrNull("servingGrams"),
+                        caloriesKcal = item.optDouble("caloriesKcal", Double.NaN),
+                        minimumCaloriesKcal = item.optDoubleOrNull("minimumCaloriesKcal"),
+                        maximumCaloriesKcal = item.optDoubleOrNull("maximumCaloriesKcal"),
+                        proteinGrams = item.optDoubleOrNull("proteinGrams"),
+                        carbohydrateGrams = item.optDoubleOrNull("carbohydrateGrams"),
+                        fatGrams = item.optDoubleOrNull("fatGrams"),
+                        fiberGrams = item.optDoubleOrNull("fiberGrams"),
+                        confidence = item.optString("confidence").trim().takeIf { it.isNotEmpty() },
+                        assumptions = item.optJSONArray("assumptions").toStringList(),
+                        sources = item.optJSONArray("sources").toStringList(),
+                    ).takeIf { it.foodName.isNotBlank() && it.caloriesKcal.isFinite() && it.caloriesKcal >= 0.0 }
+                }
+                val intent = json.optString("intent", "chat")
+                    .takeIf { it in SUPPORTED_INTENTS }
+                    ?: "chat"
+                val references = json.optJSONArray("references").toReferenceList()
+                Reply(
+                    answer = answer,
+                    conversationId = json.optString("conversationId", id),
+                    intent = intent,
+                    nutrition = nutrition.takeIf { intent == "food_log" },
+                    references = references,
+                    labInterpretation = json.optJSONObject("labInterpretation")?.toString(),
                 )
             }
-            val json = JSONObject(text)
-            val answer = json.optString("answer").trim()
-            check(answer.isNotEmpty()) { "Cloud Coach mengembalikan jawaban kosong." }
-            val nutrition = json.optJSONObject("nutrition")?.let { item ->
-                NutritionEstimate(
-                    mealType = normalizeMealType(
-                        item.optString("mealType", json.optString("mealType", "other")),
-                    ),
-                    foodName = item.optString("foodName").trim(),
-                    servingDescription = item.optString("servingDescription").trim(),
-                    servingGrams = item.optDoubleOrNull("servingGrams"),
-                    caloriesKcal = item.optDouble("caloriesKcal", Double.NaN),
-                    minimumCaloriesKcal = item.optDoubleOrNull("minimumCaloriesKcal"),
-                    maximumCaloriesKcal = item.optDoubleOrNull("maximumCaloriesKcal"),
-                    proteinGrams = item.optDoubleOrNull("proteinGrams"),
-                    carbohydrateGrams = item.optDoubleOrNull("carbohydrateGrams"),
-                    fatGrams = item.optDoubleOrNull("fatGrams"),
-                    fiberGrams = item.optDoubleOrNull("fiberGrams"),
-                    confidence = item.optString("confidence").trim().takeIf { it.isNotEmpty() },
-                    assumptions = item.optJSONArray("assumptions").toStringList(),
-                    sources = item.optJSONArray("sources").toStringList(),
-                ).takeIf { it.foodName.isNotBlank() && it.caloriesKcal.isFinite() && it.caloriesKcal >= 0.0 }
-            }
-            val intent = json.optString("intent", "chat")
-                .takeIf { it in SUPPORTED_INTENTS }
-                ?: "chat"
-            val references = json.optJSONArray("references").toReferenceList()
-            Reply(
-                answer = answer,
-                conversationId = json.optString("conversationId", id),
-                intent = intent,
-                nutrition = nutrition.takeIf { intent == "food_log" },
-                references = references,
-                labInterpretation = json.optJSONObject("labInterpretation")?.toString(),
-            )
         }
     }
 

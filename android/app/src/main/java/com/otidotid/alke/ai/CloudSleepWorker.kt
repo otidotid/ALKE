@@ -104,8 +104,11 @@ class CloudSleepWorker(c: Context, params: WorkerParameters): CoroutineWorker(c,
                     return@withContext Result.success()
                 }
                 if (!current()) return@withContext Result.success()
-                state.edit().putLong("lastAttempt", now).apply()
-                val result = CloudSleepClient().detect(snapshot, token, consent = true)
+                val result = cloudRequests.send {
+                    if (!current()) return@send null
+                    state.edit().putLong("lastAttempt", System.currentTimeMillis() / 1000).apply()
+                    CloudSleepClient().detect(snapshot, token, consent = true)
+                } ?: return@withContext Result.success()
                 if (!current()) return@withContext Result.success()
                 val response = result.response
                 val status = when {

@@ -184,7 +184,7 @@ class AiCoach(
         val normalized = question.trim().trimEnd('!', '.', '?', ' ').lowercase(java.util.Locale.ROOT)
         val initial = normalized in setOf("read my data", "read all my data", "baca data saya", "baca semua data saya", "pelajari data saya")
         val detailed = initial || RunnaCalendar.trainingQuestion(question) || Regex("""(?i)\b(training plan|training block|periodization|program latihan|rencana latihan|evaluasi|review|recap|rekap|weekly|monthly|minggu lalu|bulan lalu|last week|last month|trend|historical|history|riwayat|detail|analisa|analysis)\b""").containsMatchIn(question)
-        val targeted = !initial && Regex("""(?i)\b(hrv|heart rate|detak jantung|stress|stres|spo2|apnea|hypopnea|vo2|fitness age|journal|jurnal|mood|caffeine|kafein|nutrition|kalori|yesterday|kemarin|last week|minggu lalu|last month|bulan lalu|pace|sleep stages)\b|\d{4}-\d{2}-\d{2}""").containsMatchIn(question)
+        val targeted = !initial && Regex("""(?i)\b(distance|jarak|treadmill|hrv|heart rate|detak jantung|stress|stres|spo2|apnea|hypopnea|vo2|fitness age|journal|jurnal|mood|caffeine|kafein|nutrition|kalori|yesterday|kemarin|last week|minggu lalu|last month|bulan lalu|pace|sleep stages)\b|\d{4}-\d{2}-\d{2}""").containsMatchIn(question)
         fun snapshotAllowed() = allowed() && ChatGptCoachClient.selected(ctx) &&
             source == activeStrapId() && PersonalCoachMemory.version(ctx) == memoryVersion &&
             PersonalCoachPlan.updatedAt(ctx) == planVersion &&
@@ -313,6 +313,7 @@ class AiCoach(
 
         check(extraConsent()) { "Coach provider fallback is disabled." }
         val cloud = CloudCoachClient()
+        val signalsAtEnqueue = includeSignals && AlkePrefs.coachSignals(ctx)
         val reply = cloud.ask(
             context = ctx,
             conversationId = conversationId,
@@ -325,6 +326,8 @@ class AiCoach(
             requestedContext = if (consent && AiKeyStore.readConsent(ctx) &&
                 (!includeSignals || AlkePrefs.coachSignals(ctx))) requestedContext else "",
             personalDataConsent = consent && AiKeyStore.readConsent(ctx),
+            background = history.last().text == BRIEF_INSTRUCTION,
+            beforeDispatch = { extraConsent() && (!signalsAtEnqueue || AlkePrefs.coachSignals(ctx)) },
         )
         if (labPlan != null) {
             val findings = LabInterpretationBatcher.run(labPlan, ::labConsentNow,
@@ -831,7 +834,7 @@ class AiCoach(
         // Dismissed first, then dedup: the same order the screen uses, so a dismissed row cannot be the
         // one a cross-source collapse decides to keep.
         return WorkoutEditing.dedupCrossSource(
-            WorkoutEditing.filterDismissed(all, repo.dismissedDetected(id)),
+            WorkoutEditing.filterDismissed(repo.applySessionCorrections(all), repo.dismissedDetectedUnion(id)),
         ).sortedByDescending { it.startTs }
     }
 
@@ -859,7 +862,9 @@ class AiCoach(
             w.strain?.let { parts.add("effort ${fmt1(it)}") }
             w.avgHr?.let { parts.add("avg HR $it") }
             w.energyKcal?.let { parts.add("${it.roundToInt()} kcal") }
-            w.distanceM?.let { parts.add(UnitFormatter.distanceFromMeters(it, distanceSystem)) }
+            w.distanceM?.takeIf { it.isFinite() && it>0 }?.let { parts.add(UnitFormatter.distanceFromMeters(it, distanceSystem)) }
+            if(w.source.equals("health-connect",true) && com.otidotid.alke.analytics.WorkoutSport.isOnFoot(w.sport))
+                com.otidotid.alke.analytics.WorkoutPaceVo2Engine.paceSecPerKm(w)?.let { parts.add("avg pace "+UnitFormatter.paceFromSecPerKm(it,distanceSystem)) }
             sb.append("\n").append(parts.joinToString(", "))
         }
         return sb.toString()

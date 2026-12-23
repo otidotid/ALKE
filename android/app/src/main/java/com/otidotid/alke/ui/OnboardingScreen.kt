@@ -848,7 +848,9 @@ private fun ImportStep(viewModel: AppViewModel) {
             val granted = runCatching {
                 HealthConnectImporter.client(context).permissionController.getGrantedPermissions()
             }.getOrDefault(emptySet())
-            if (granted.any { it in selectedPermissions }) {
+            // v739: existing Exercise access must not bypass requesting the new Distance grant.
+            if (granted.any { it in selectedPermissions } &&
+                "android.permission.health.READ_DISTANCE" in granted) {
                 confirmHealthConnectImport = true
             } else {
                 HealthConnectImporter.markPermissionsAsked(context, hcReadCategories)

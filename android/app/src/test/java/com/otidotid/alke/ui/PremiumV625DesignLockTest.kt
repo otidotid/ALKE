@@ -31,7 +31,7 @@ class PremiumV625DesignLockTest {
         // These two blobs were verified identical in the signed v719 source and v720 parent.
         // Preserve the shipped baseline, not pre-Helio design hashes.
         // v734 owner-requested single collapsed section; per-sport disclosure and totals unchanged.
-        val expected=mapOf("WorkoutsScreen.kt" to "772abd622a6e362a7619946650826100470da07f",
+        val expected=mapOf("WorkoutsScreen.kt" to "bfd10e76ff01740af2474b965a1a58ac8ef46a7c",
             "TodayScreen.kt" to "7e3caa5ca660967672930b3c49421b3ce049f49c",
             "HrEventVisuals.kt" to "d0ded42f01dddf9ad342384e7a6b25f908d8ad26")
         expected.forEach { (name,sha) ->
@@ -42,7 +42,9 @@ class PremiumV625DesignLockTest {
         // v629: owner-approved post-sync cloud activity evidence and classification update.
         // Pin the reviewed Worker blob independently of approved UI revisions.
         // v686 owner-approved Coach-only time/evidence transport; other pinned surfaces unchanged.
-        assertEquals("9d47111d421ff2a2811b8b986980e517b9e6d0cf",gitBlob(File(root(),"cloud-coach/worker.js")))
+        // This source bundle ships v739 training-completion policy. Keep the exact byte lock.
+        // ALKE-Worker-v739.txt SHA-256 902e7f151b43e17b2d5bc77b874663a01e138bc6a18092f696c05732ec395f1d
+        assertEquals("476bdc45ec891e3d3621ab05b926635b5454c289",gitBlob(File(root(),"cloud-coach/worker.js")))
     }
     @Test fun consolidatedRoutesAndExistingPinIds() {
         val nav=ui("AppRoot.kt")

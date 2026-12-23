@@ -1,0 +1,55 @@
+name: ALKE v739 verified F34C release
+on:
+  push:
+    branches: [alke/publish-v739-f34c]
+    paths: [.github/workflows/alke-v739-publish.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: alke-v739-f34c-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'otidotid/ALKE' && github.ref == 'refs/heads/alke/publish-v739-f34c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v739
+      SOURCE_COMMIT: 1d308e168109f70a824acf9dc120444442dcb4a9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Reconstruct and verify the already signed APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$SOURCE_COMMIT"
+          test -z "$(git diff --name-only "$SOURCE_COMMIT" HEAD -- android cloud-coach)"
+          mkdir -p "$RUNNER_TEMP/v739"
+          cd "$RUNNER_TEMP/v739"
+          test "$(find "$GITHUB_WORKSPACE/release-exchange/v739" -maxdepth 1 -type f -name 'apk.part-*' | wc -l)" -eq 15
+          cat "$GITHUB_WORKSPACE"/release-exchange/v739/apk.part-* > ALKE-v739-F34C.apk
+          printf '%s  %s\n' '2fb7e39c62ac892e13ad3244a8ca3766bf59d99bc2ebe3e736f26c11f6625b08' 'ALKE-v739-F34C.apk' > ALKE-v739-F34C.apk.sha256
+          sha256sum -c ALKE-v739-F34C.apk.sha256
+          cp "$GITHUB_WORKSPACE/cloud-coach/worker.js" ALKE-Worker-v739.txt
+          printf '%s  %s\n' '902e7f151b43e17b2d5bc77b874663a01e138bc6a18092f696c05732ec395f1d' 'ALKE-Worker-v739.txt' | sha256sum -c -
+          bt="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$bt/apksigner" verify --print-certs ALKE-v739-F34C.apk | tee signer.txt
+          grep -Fq 'f34c6210ef774d588a426a784a09bb452f01b6c5f18bec64b03e209a0420e877' signer.txt
+          "$bt/aapt" dump badging ALKE-v739-F34C.apk > badging.txt
+          grep -Fq "name='com.otidotid.alke.personal.debug'" badging.txt
+          grep -Fq "versionCode='739'" badging.txt
+          "$bt/aapt" dump permissions ALKE-v739-F34C.apk | grep -F 'android.permission.health.READ_DISTANCE'
+      - name: Publish the pre-release without overwriting existing releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/v739"
+          gh release create "$TAG" ALKE-v739-F34C.apk ALKE-v739-F34C.apk.sha256 ALKE-Worker-v739.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$SOURCE_COMMIT" \
+            --title "ALKE v739 — Health Connect Distance & Runna Training Evidence" \
+            --notes-file "$GITHUB_WORKSPACE/release-exchange/v739/RELEASE_NOTES.md" --prerelease
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets,isPrerelease,targetCommitish

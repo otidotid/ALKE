@@ -353,11 +353,12 @@ internal fun FitnessAgeAiCard(vm: AppViewModel, profile: ProfileStore, days: Lis
         }
         loading = answer == null
         try {
-            answer = FitnessAgeAi.generate(context, vm, profile.age.toDouble(), day, strap, days, force = refresh > 0)
+            val refreshed = FitnessAgeAi.generate(context, vm, profile.age.toDouble(), day, strap, days, force = refresh > 0)
+            if (refreshed != null) answer = refreshed
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            answer = null
+            // A transient refresh failure must never erase the last successful review.
         } finally { loading = false }
     }
     // Same visual tokens and panel as Today's Focus; tap opens only scoped

@@ -161,8 +161,25 @@ internal object FitnessAgeAi {
         return Review(compact, well, improve, dynamic.ifEmpty { fallback }, dynamic.isNotEmpty())
     }
 
+    private const val MIN_REFRESH_INTERVAL_MS = 6L * 60L * 60L * 1000L
+    private const val PREFS_NAME = "alke_fitness_age_ai"
+
     fun permitted(context: Context): Boolean = AiKeyStore.readConsent(context) &&
         AlkePrefs.coachEnabled(context) && AlkePrefs.coachSignals(context)
+
+    internal fun shouldReuseCachedReview(
+        hasCachedReview: Boolean, signatureMatches: Boolean, lastGeneratedAtMs: Long, nowMs: Long,
+    ): Boolean = hasCachedReview && (signatureMatches ||
+        (lastGeneratedAtMs > 0L && nowMs - lastGeneratedAtMs < MIN_REFRESH_INTERVAL_MS))
+
+    /** Return the last successful review immediately, but only for the same active strap. */
+    fun cachedReview(context: Context, strap: String): Review? {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getString("strap", null) != strap) return null
+        val saved = prefs.getString("answer", null) ?: return null
+        val refs = prefs.getString("references", "").orEmpty().split('\n').filter { it.isNotBlank() }
+        return parseReview(saved, refs)
+    }
 
     private fun fmt(v: Double) = String.format(Locale.US, "%.1f", v)
     private fun validDay(day: String, from: LocalDate, through: LocalDate): Boolean =
@@ -289,13 +306,18 @@ internal object FitnessAgeAi {
         val allowed = evidence(day, zone, age, daily, scores, vo2, workouts, trace, body, labAllowed, aiMetabolic) ?: return null
         // Never send exact lab-derived factors without their separate consent.
         if (!permitted(context) || (labAllowed && !LabInterpretationConsent.read(context))) return null
-        val prefs = context.applicationContext.getSharedPreferences("alke_fitness_age_ai", Context.MODE_PRIVATE)
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val signature = java.security.MessageDigest.getInstance("SHA-256").digest(("$POLICY|v679-hr-integrity|$strap|$allowed|${ProfileStore.from(context).physiologicalHrModel}|${repo.analysisFingerprint()}").toByteArray())
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        if (!force && prefs.getString("signature", null) == signature) {
-            val saved = prefs.getString("answer", null)
-            val refs = prefs.getString("references", "").orEmpty().split('\n').filter { it.isNotBlank() }
-            if (saved != null) parseReview(saved, refs)?.let { return it }
+        val savedReview = cachedReview(context, strap)
+        val lastGeneratedAt = prefs.getLong("generatedAtMs", 0L)
+        if (!force && shouldReuseCachedReview(
+                hasCachedReview = savedReview != null,
+                signatureMatches = prefs.getString("signature", null) == signature,
+                lastGeneratedAtMs = lastGeneratedAt,
+                nowMs = System.currentTimeMillis(),
+            )) {
+            return savedReview!!
         }
         val cloud = CloudCoachClient()
         if (!cloud.configured) return null
@@ -310,7 +332,10 @@ internal object FitnessAgeAi {
         }
         if (result == null) return null
         prefs.edit().putString("signature", signature).putString("answer", reply.answer)
-            .putString("references", reply.references.joinToString("\n")).apply()
+            .putString("references", reply.references.joinToString("\n"))
+            .putString("strap", strap)
+            .putLong("generatedAtMs", System.currentTimeMillis())
+            .apply()
         return result
     }
 }
@@ -324,18 +349,23 @@ internal fun FitnessAgeAiCard(vm: AppViewModel, profile: ProfileStore, days: Lis
     val labConsent = LabInterpretationConsent.read(context)
     var refresh by remember(strap, day) { mutableIntStateOf(0) }
     var showDetails by remember(strap, day, consent, labConsent) { mutableStateOf(false) }
-    var answer by remember(strap, day, consent, labConsent) { mutableStateOf<FitnessAgeAi.Review?>(null) }
+    var answer by remember(strap, consent, labConsent) {
+        mutableStateOf(if (consent) FitnessAgeAi.cachedReview(context, strap) else null)
+    }
     var loading by remember(strap, day, consent, labConsent) { mutableStateOf(false) }
     LaunchedEffect(strap, day, consent, labConsent, refresh, days.isNotEmpty()) {
-        answer = null
-        if (!consent) return@LaunchedEffect
-        loading = true
+        if (!consent) {
+            answer = null
+            return@LaunchedEffect
+        }
+        loading = answer == null
         try {
-            answer = FitnessAgeAi.generate(context, vm, profile.age.toDouble(), day, strap, days, force = refresh > 0)
+            val refreshed = FitnessAgeAi.generate(context, vm, profile.age.toDouble(), day, strap, days, force = refresh > 0)
+            if (refreshed != null) answer = refreshed
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            answer = null
+            // A transient refresh failure must never erase the last successful review.
         } finally { loading = false }
     }
     // Same visual tokens and panel as Today's Focus; tap opens only scoped
@@ -352,7 +382,7 @@ internal fun FitnessAgeAiCard(vm: AppViewModel, profile: ProfileStore, days: Lis
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(44.dp).clip(CircleShape).background(gold.copy(alpha = 0.15f)),
                 contentAlignment = Alignment.Center) {
-                if (loading) CircularProgressIndicator(modifier = Modifier.size(20.dp), color = gold)
+                if (loading && answer == null) CircularProgressIndicator(modifier = Modifier.size(20.dp), color = gold)
                 else Icon(AlkeIcons.Spark, contentDescription = null, tint = gold)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {

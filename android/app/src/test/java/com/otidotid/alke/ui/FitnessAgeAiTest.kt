@@ -11,6 +11,13 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 class FitnessAgeAiTest {
+    @Test fun cachedReviewIsReusedForAtLeastSixHoursWhenEvidenceChanges() {
+        val generatedAt = 1_000_000L
+        assertTrue(FitnessAgeAi.shouldReuseCachedReview(true, false, generatedAt, generatedAt + 6 * 60 * 60 * 1000L - 1L))
+        assertFalse(FitnessAgeAi.shouldReuseCachedReview(true, false, generatedAt, generatedAt + 6 * 60 * 60 * 1000L))
+        assertTrue(FitnessAgeAi.shouldReuseCachedReview(true, true, generatedAt, generatedAt + 24 * 60 * 60 * 1000L))
+        assertFalse(FitnessAgeAi.shouldReuseCachedReview(false, false, generatedAt, generatedAt + 1L))
+    }
     @Test fun onlyFitnessEvidenceAndCompleteDaysAreSent() {
         val today = LocalDate.parse("2026-11-29")
         val days = listOf(

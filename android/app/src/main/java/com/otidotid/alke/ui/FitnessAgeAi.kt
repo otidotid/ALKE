@@ -167,6 +167,11 @@ internal object FitnessAgeAi {
     fun permitted(context: Context): Boolean = AiKeyStore.readConsent(context) &&
         AlkePrefs.coachEnabled(context) && AlkePrefs.coachSignals(context)
 
+    internal fun shouldReuseCachedReview(
+        hasCachedReview: Boolean, signatureMatches: Boolean, lastGeneratedAtMs: Long, nowMs: Long,
+    ): Boolean = hasCachedReview && (signatureMatches ||
+        (lastGeneratedAtMs > 0L && nowMs - lastGeneratedAtMs < MIN_REFRESH_INTERVAL_MS))
+
     /** Return the last successful review immediately, but only for the same active strap. */
     fun cachedReview(context: Context, strap: String): Review? {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -306,11 +311,13 @@ internal object FitnessAgeAi {
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
         val savedReview = cachedReview(context, strap)
         val lastGeneratedAt = prefs.getLong("generatedAtMs", 0L)
-        val withinRefreshInterval = lastGeneratedAt > 0L &&
-            System.currentTimeMillis() - lastGeneratedAt < MIN_REFRESH_INTERVAL_MS
-        if (!force && savedReview != null &&
-            (prefs.getString("signature", null) == signature || withinRefreshInterval)) {
-            return savedReview
+        if (!force && shouldReuseCachedReview(
+                hasCachedReview = savedReview != null,
+                signatureMatches = prefs.getString("signature", null) == signature,
+                lastGeneratedAtMs = lastGeneratedAt,
+                nowMs = System.currentTimeMillis(),
+            )) {
+            return savedReview!!
         }
         val cloud = CloudCoachClient()
         if (!cloud.configured) return null
